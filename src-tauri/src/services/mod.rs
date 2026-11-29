@@ -5,5 +5,6 @@ pub mod system_metrics;
 pub mod system_events;
 pub mod startup;
 pub mod window_manager;
+pub mod notch_geometry;
 pub mod fullscreen;
 pub mod tray;

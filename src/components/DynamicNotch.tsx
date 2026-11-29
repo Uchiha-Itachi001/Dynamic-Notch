@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { CalendarDays, LayoutDashboard, Music2, Volume2 } from "lucide-react";
 import { useSystemMetrics } from "../hooks/useSystemMetrics";
-import { useMediaSession } from "../hooks/useMediaSession";
+import { useMediaProgress, useMediaSession } from "../hooks/useMediaSession";
 import { useBluetooth } from "../hooks/useBluetooth";
 import { useOSDEvents } from "../hooks/useOSDEvents";
 import { useSystemEvents } from "../hooks/useSystemEvents";
@@ -10,6 +10,9 @@ import { tauriBridge } from "../services/tauriBridge";
 import { calcNetPercent, formatBytes, formatRate, formatTime, getBatteryColor, getTrackColor } from "../services/notchFormatters";
 import { NotchOsd } from "./NotchOsd";
 import { CalendarPanel } from "./CalendarPanel";
+import { NotchContent } from "./NotchContent";
+import { useNotchRegion } from "../hooks/useNotchRegion";
+import "../styles/notch-surface.css";
 
 /* ─── Priority ordering for OSD states ──────────────────────────────────────
    Higher priority states take over the notch, lower ones queue/dismiss.
@@ -17,13 +20,47 @@ import { CalendarPanel } from "./CalendarPanel";
    notification > volume > brightness > dnd > (media/settings)
    ────────────────────────────────────────────────────────────────────────── */
 
+const MediaScrubber: React.FC<{
+  durationSec: number;
+  onSeek: (seconds: number) => void;
+}> = ({ durationSec, onSeek }) => {
+  const progress = useMediaProgress();
+  const duration = progress.durationSec > 0 ? progress.durationSec : durationSec;
+  const currentSec = duration > 0
+    ? Math.min(duration, Math.max(0, progress.currentSec || 0))
+    : Math.max(0, progress.currentSec || 0);
+  const progressPercent = Math.min(100, Math.max(0, progress.progressPercent || 0));
+
+  const handleClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    if (duration <= 0) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const clickX = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
+    const ratio = rect.width > 0 ? clickX / rect.width : 0;
+    onSeek(Math.round(ratio * duration));
+  }, [duration, onSeek]);
+
+  return (
+    <div className="notch-card-scrubber-row">
+      <span className="notch-time-label">{formatTime(currentSec)}</span>
+      <div className="notch-scrubber-track" onClick={handleClick}>
+        <div className="notch-scrubber-fill" style={{ width: progressPercent + "%" }} />
+        <div className="notch-scrubber-thumb" style={{ left: progressPercent + "%" }} />
+      </div>
+      <span className="notch-time-label">{formatTime(duration)}</span>
+    </div>
+  );
+};
+
 export const DynamicNotch: React.FC = () => {
   const showBattery = true;
-  const [mediaBgMode, setMediaBgMode] = useState<"black" | "cover">(() => {
+  const [mediaBgMode, setMediaBgMode] = useState<"cover" | "tint" | "plain">(() => {
     try {
-      return localStorage.getItem("notch_media_background") === "cover" ? "cover" : "black";
+      const saved = localStorage.getItem("notch_media_background");
+      if (saved === "black") return "plain";
+      return saved === "tint" || saved === "plain" || saved === "cover" ? saved : "cover";
     } catch {
-      return "black";
+      return "plain";
     }
   });
 
@@ -36,52 +73,8 @@ export const DynamicNotch: React.FC = () => {
     }
   });
 
-  const [morphAnimation, setMorphAnimation] = useState<"to-island" | "to-notch" | null>(null);
-  const [justMorphed, setJustMorphed] = useState(false);
-  const morphTimeoutRef = useRef<number | null>(null);
-  const justMorphedTimeoutRef = useRef<number | null>(null);
-  const activeTargetRef = useRef<"notch" | "island">(displayStyle);
-
   const transitionToStyle = useCallback((targetStyle: "notch" | "island") => {
-    // Prevent duplicate rapid-fire events from restarting mid-flight animation
-    if (activeTargetRef.current === targetStyle) {
-      return;
-    }
-
-    activeTargetRef.current = targetStyle;
-
-    if (morphTimeoutRef.current) {
-      window.clearTimeout(morphTimeoutRef.current);
-      morphTimeoutRef.current = null;
-    }
-
-    setMorphAnimation(targetStyle === "island" ? "to-island" : "to-notch");
-
-    morphTimeoutRef.current = window.setTimeout(() => {
-      setDisplayStyle(targetStyle);
-      setMorphAnimation(null);
-      setJustMorphed(true);
-      morphTimeoutRef.current = null;
-
-      if (justMorphedTimeoutRef.current) {
-        window.clearTimeout(justMorphedTimeoutRef.current);
-      }
-      justMorphedTimeoutRef.current = window.setTimeout(() => {
-        setJustMorphed(false);
-        justMorphedTimeoutRef.current = null;
-      }, 350);
-    }, 720);
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      if (morphTimeoutRef.current) {
-        window.clearTimeout(morphTimeoutRef.current);
-      }
-      if (justMorphedTimeoutRef.current) {
-        window.clearTimeout(justMorphedTimeoutRef.current);
-      }
-    };
+    setDisplayStyle(targetStyle);
   }, []);
 
   useEffect(() => {
@@ -107,7 +100,6 @@ export const DynamicNotch: React.FC = () => {
     isPlaying: activeIsPlaying,
     currentSec: activeCurrentSec,
     durationSec: activeDuration,
-    progressPercent,
     hasLiveMedia,
     togglePlay: handleTogglePlay,
     nextTrack: handleNextTrack,
@@ -234,12 +226,12 @@ export const DynamicNotch: React.FC = () => {
   // Sync settings when modified from the dedicated Settings window
   useEffect(() => {
     let unlistenSettings: (() => void) | null = null;
-    listen<{ key: string; value: any }>("notch-settings-updated", (event) => {
+    listen<{ key: string; value: unknown }>("notch-settings-updated", (event) => {
       const { key, value } = event.payload;
-      if (key === "expandOnHover") setExpandOnHover(Boolean(value));
-      if (key === "peekKey") setPeekKey(value);
-      if (key === "mediaBgMode") setMediaBgMode(value);
-      if (key === "displayStyle") transitionToStyle(value === "notch" ? "notch" : "island");
+      if (key === "expandOnHover" && typeof value === "boolean") setExpandOnHover(value);
+      if (key === "peekKey" && (value === "Shift" || value === "Control")) setPeekKey(value);
+      if (key === "mediaBgMode" && (value === "cover" || value === "tint" || value === "plain")) setMediaBgMode(value);
+      if (key === "displayStyle" && (value === "notch" || value === "island")) transitionToStyle(value);
     }).then((un) => {
       unlistenSettings = un;
     });
@@ -251,18 +243,14 @@ export const DynamicNotch: React.FC = () => {
 
   useEffect(() => {
     tauriBridge.setNotchExpanded(expandedType !== null);
-  }, [expandedType]);
+    if (expandedType !== null) tauriBridge.setNotchHoverActive(true, peekKey);
+  }, [expandedType, peekKey]);
 
   const hasMediaSession = hasLiveMedia;
   const isMultiActivity = hasMediaSession && isBtConnected && activeBtDevice !== null;
 
   const activeTitle = liveMedia?.title?.trim() || (hasLiveMedia ? "Connecting Audio..." : "No Media Playing");
   const activeArtist = liveMedia?.artist?.trim() || (hasLiveMedia ? "Resolving Stream..." : "Ready to play");
-  const boundedCurrentSec = activeDuration > 0
-    ? Math.min(activeDuration, Math.max(0, activeCurrentSec || 0))
-    : Math.max(0, activeCurrentSec || 0);
-  const boundedProgress = Math.min(100, Math.max(0, progressPercent || 0));
-
   // ── Expand/Collapse handlers ──────────────────────────────────────────────
   const handleExpandMedia = (e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
@@ -315,8 +303,25 @@ export const DynamicNotch: React.FC = () => {
     setExpandedType(null);
     setHoveredMetric(null);
     tauriBridge.setNotchExpanded(false);
+    tauriBridge.setNotchPeek(false);
     tauriBridge.setNotchHoverActive(false, peekKey);
   };
+
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    tauriBridge.onNotchOutsidePointerDown(() => handleCollapse()).then((stop) => {
+      if (disposed) stop(); else unlisten = stop;
+    });
+    return () => { disposed = true; unlisten?.(); };
+  }, [peekKey]);
+
+  useEffect(() => {
+    if (isPeekActive && collapseTimeoutRef.current) {
+      window.clearTimeout(collapseTimeoutRef.current);
+      collapseTimeoutRef.current = null;
+    }
+  }, [isPeekActive]);
 
   useEffect(() => {
     if (!hasMediaSession && expandedType === "media") {
@@ -355,25 +360,16 @@ export const DynamicNotch: React.FC = () => {
     }
     hoverTargetRef.current = null;
     if (hoverTimeoutRef.current) { window.clearTimeout(hoverTimeoutRef.current); hoverTimeoutRef.current = null; }
-    if (isHoverExpanded && expandedType !== null) {
+    if (isHoverExpanded && expandedType !== null && !isPeekActive) {
       if (collapseTimeoutRef.current) window.clearTimeout(collapseTimeoutRef.current);
       collapseTimeoutRef.current = window.setTimeout(() => handleCollapse(), 280);
     }
   };
 
-  const handleScrubberClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    e.stopPropagation();
-    if (activeDuration <= 0) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const clickX = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
-    const ratio = rect.width > 0 ? clickX / rect.width : 0;
-    seekTrack(Math.round(ratio * activeDuration));
-  };
-
   const [volumeFeedbackVisible, setVolumeFeedbackVisible] = useState(false);
   const [inlineVolumePct, setInlineVolumePct] = useState<number>(() => osd.volumePct);
   const volumeFeedbackTimerRef = useRef<number | null>(null);
-  const isInitialVolumeMount = useRef(true);
+  const lastVolumeRef = useRef(osd.volumePct);
 
   const showInlineVolumeFeedback = useCallback((pct: number) => {
     setInlineVolumePct(pct);
@@ -394,10 +390,8 @@ export const DynamicNotch: React.FC = () => {
   }, [inlineVolumePct, osd.volumePct, volumeUp, volumeDown, showInlineVolumeFeedback]);
 
   useEffect(() => {
-    if (isInitialVolumeMount.current) {
-      isInitialVolumeMount.current = false;
-      return;
-    }
+    if (lastVolumeRef.current === osd.volumePct) return;
+    lastVolumeRef.current = osd.volumePct;
     showInlineVolumeFeedback(osd.volumePct);
   }, [osd.volumePct, showInlineVolumeFeedback]);
 
@@ -541,19 +535,12 @@ export const DynamicNotch: React.FC = () => {
       }
     };
 
-    const handleBlur = () => {
-      setIsPeekActive(false);
-      tauriBridge.setNotchPeek(false);
-    };
-
     window.addEventListener("keydown", handleKeyDown);
     window.addEventListener("keyup", handleKeyUp);
-    window.addEventListener("blur", handleBlur);
 
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("keyup", handleKeyUp);
-      window.removeEventListener("blur", handleBlur);
     };
   }, [hasMediaSession, handleTogglePlay, handleNextTrack, handlePrevTrack, triggerVolumeStep, toggleMute, seekTrack, activeDuration, activeCurrentSec, peekKey]);
 
@@ -630,10 +617,10 @@ export const DynamicNotch: React.FC = () => {
   );
 
   const renderNotchBgCover = (isMedia = false) => {
-    const showCover = isMedia && mediaBgMode === "cover" && Boolean(liveMedia?.album_art_base64);
+    const showCover = isMedia && mediaBgMode !== "plain" && Boolean(liveMedia?.album_art_base64);
     if (!showCover) return null;
     return (
-      <div className="notch-bg-cover notch-bg-cover--media" aria-hidden="true">
+      <div className={"notch-bg-cover notch-bg-cover--media notch-bg-cover--" + mediaBgMode} aria-hidden="true">
         <img
           key={liveMedia?.album_art_base64 || activeTitle}
           src={liveMedia?.album_art_base64}
@@ -680,37 +667,53 @@ export const DynamicNotch: React.FC = () => {
   const showDualSplit = expandedType === null && !showingOSD && !isMultiActivity && !hasMediaSession && isBtConnected && activeBtDevice !== null;
   const showMultiSplit = expandedType === null && !showingOSD && isMultiActivity;
 
-  // ── Hover expanded state for network info in idle ─────────────────────────
-
+  const surfaceKey = expandedType ?? (showingOSD ? `osd-${activeOSD}` : showMultiSplit ? `split-${splitViewMode}` : showDualSplit ? "split-idle" : showMediaCompact ? "activity" : "compact");
+  const surfaceClass = expandedType === "media" ? "dynamic-notch--expanded"
+    : expandedType === "calendar" ? "dynamic-notch--ios-active dynamic-notch--calendar"
+    : expandedType === "settings" ? "dynamic-notch--ios-active"
+    : expandedType === "bluetooth" ? "dynamic-notch--bluetooth-expanded"
+    : showingOSD ? `dynamic-notch--osd dynamic-notch--${activeOSD === "call_incoming" ? "call" : activeOSD === "mic_muted" ? "mic" : activeOSD}`
+    : showMultiSplit ? `notch-split-main notch-split-main--${splitViewMode === "media_main" ? "media" : "bluetooth"}`
+    : showDualSplit ? "notch-split-main notch-split-main--default"
+    : showMediaCompact ? "dynamic-notch--activity" : "dynamic-notch--compact";
+  const wrapperRef = useRef<HTMLDivElement>(null);
+  useNotchRegion(wrapperRef, `${surfaceKey}-${displayStyle}-${volumeFeedbackVisible}`);
 
   return (
     <>
-      {/* Backdrop */}
-      {expandedType !== null && (
-        <div className="island-backdrop" onPointerDown={handleCollapse} />
-      )}
-
       <div
-        className={`dynamic-notch-wrapper ${
-          morphAnimation === "to-island"
-            ? "dynamic-notch-wrapper--morph-to-island"
-            : morphAnimation === "to-notch"
-            ? "dynamic-notch-wrapper--morph-to-notch"
-            : displayStyle === "island"
-            ? "dynamic-notch-wrapper--island"
-            : ""
-        } ${isPeekActive ? "dynamic-notch-wrapper--peek-through" : ""} ${
-          isNotchHovered ? "dynamic-notch-wrapper--hovered" : ""
-        } ${justMorphed ? "dynamic-notch-wrapper--no-bounce" : ""}`}
+        ref={wrapperRef}
+        className={`dynamic-notch-wrapper notch-continuous ${displayStyle === "island" ? "dynamic-notch-wrapper--island" : ""} ${isPeekActive ? "dynamic-notch-wrapper--peek-through" : ""} ${isNotchHovered ? "dynamic-notch-wrapper--hovered" : ""}`}
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
         onWheel={handleWheel}
       >
 
+        <div
+          data-notch-surface
+          className={`dynamic-notch notch-surface ${surfaceClass}`}
+          onClick={(event) => {
+            if (expandedType !== null || showingOSD || isPeekActive) return;
+            if (showMultiSplit) handleMainPillClick(event);
+            else if (showMediaCompact) handleExpandMedia(event);
+            else handleExpandSettings(event);
+          }}
+          onMouseEnter={() => scheduleHoverExpand(showMultiSplit ? (splitViewMode === "media_main" ? "media" : "bluetooth") : showMediaCompact ? "media" : "settings")}
+          style={{
+            ["--wave-color" as string]: trackTheme.waveColor,
+            ["--wave-gradient" as string]: trackTheme.waveGradient,
+            ["--wave-gradient-top" as string]: trackTheme.waveGradientTop,
+            ["--wave-gradient-bottom" as string]: trackTheme.waveGradientBottom,
+            ["--wave-glow" as string]: trackTheme.glowColor,
+          }}
+        >
+          <div className="notch-ear notch-ear--left" /><div className="notch-ear notch-ear--right" />
+          {renderLightBorder()}
+          {renderNotchBgCover(expandedType === "media" || showMediaCompact || (showMultiSplit && splitViewMode === "media_main"))}
+          <NotchContent stateKey={surfaceKey}>
         <NotchOsd
           osd={osd}
           showing={showingOSD}
-          renderLightBorder={renderLightBorder}
           renderSliderBar={renderSliderBar}
           formatTimer={formatTimer}
           formatBytes={formatBytes}
@@ -722,12 +725,9 @@ export const DynamicNotch: React.FC = () => {
         />
 
         {expandedType === "calendar" && (
-          <div key="calendar" className="dynamic-notch dynamic-notch--ios-active dynamic-notch--calendar"
-            onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}>
-            <div className="notch-ear notch-ear--left" /><div className="notch-ear notch-ear--right" />
-            {renderLightBorder()}
+          <>
             <CalendarPanel />
-          </div>
+          </>
         )}
 
         {/* ════════════════════════════════════════════════════════════════════
@@ -736,17 +736,7 @@ export const DynamicNotch: React.FC = () => {
 
         {/* ── CASE 1: Expanded Media Player ── */}
         {expandedType === "media" && (
-          <div key="expanded-media" className="dynamic-notch dynamic-notch--expanded"
-            onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}
-            style={{
-              ["--wave-color" as any]: trackTheme.waveColor,
-              ["--wave-gradient" as any]: trackTheme.waveGradient,
-              ["--wave-gradient-top" as any]: trackTheme.waveGradientTop,
-              ["--wave-gradient-bottom" as any]: trackTheme.waveGradientBottom,
-              ["--wave-glow" as any]: trackTheme.glowColor,
-            }}>
-            <div className="notch-ear notch-ear--left" /><div className="notch-ear notch-ear--right" />
-            {renderLightBorder()}{renderNotchBgCover(true)}
+          <>
             <div className="notch-expanded-card">
               <div className="notch-card-top-row">
                 <div className="notch-card-media-left">
@@ -771,14 +761,7 @@ export const DynamicNotch: React.FC = () => {
                   </div>
                 </div>
               </div>
-              <div className="notch-card-scrubber-row">
-                <span className="notch-time-label">{formatTime(boundedCurrentSec)}</span>
-                <div className="notch-scrubber-track" onClick={handleScrubberClick}>
-                  <div className="notch-scrubber-fill" style={{ width: `${boundedProgress}%` }} />
-                  <div className="notch-scrubber-thumb" style={{ left: `${boundedProgress}%` }} />
-                </div>
-                <span className="notch-time-label">{formatTime(activeDuration)}</span>
-              </div>
+              <MediaScrubber durationSec={activeDuration} onSeek={seekTrack} />
               <div className="notch-card-controls-row">
                 <button className="notch-btn-icon" onClick={focusMediaApp} aria-label="Open Playing App">
                   <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
@@ -816,7 +799,7 @@ export const DynamicNotch: React.FC = () => {
                 </button>
               </div>
             </div>
-          </div>
+          </>
         )}
 
         {/* ── CASE 2: Expanded System Stats / Dashboard ── */}
@@ -826,11 +809,7 @@ export const DynamicNotch: React.FC = () => {
           const isEthernet = netType === "ethernet";
 
           return (
-            <div key="expanded-settings" className="dynamic-notch dynamic-notch--ios-active"
-              onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}
-              style={{ ["--wave-color" as any]: "#22c55e", ["--wave-glow" as any]: "rgba(34, 197, 94, 0.45)" }}>
-              <div className="notch-ear notch-ear--left" /><div className="notch-ear notch-ear--right" />
-              {renderLightBorder()}{renderNotchBgCover(false)}
+            <>
               <div className="notch-expanded-settings-card" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
                 <div className="apple-full-header">
                   <div className="apple-full-actions">
@@ -1086,17 +1065,13 @@ export const DynamicNotch: React.FC = () => {
                 )}
 
               </div>
-            </div>
+            </>
           );
         })()}
 
         {/* ── CASE 3: Expanded Bluetooth Card ── */}
         {expandedType === "bluetooth" && (
-          <div key="expanded-bluetooth" className="dynamic-notch dynamic-notch--bluetooth-expanded"
-            onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}
-            style={{ ["--wave-color" as any]: "#22c55e", ["--wave-glow" as any]: "rgba(34, 197, 94, 0.45)" }}>
-            <div className="notch-ear notch-ear--left" /><div className="notch-ear notch-ear--right" />
-            {renderLightBorder()}{renderNotchBgCover(false)}
+          <>
             <div className="notch-bluetooth-expanded-card">
               <div className="notch-bt-badge">
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#e2e8f0" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
@@ -1123,7 +1098,7 @@ export const DynamicNotch: React.FC = () => {
                 </span>
               </div>
             </div>
-          </div>
+          </>
         )}
 
         {/* ════════════════════════════════════════════════════════════════════
@@ -1132,19 +1107,7 @@ export const DynamicNotch: React.FC = () => {
 
         {/* ── CASE 4: Multi-Activity Split (Media + BT both active) ── */}
         {showMultiSplit && (
-          <div key="split-multi" className="notch-split-container">
-            <div className={`dynamic-notch notch-split-main ${splitViewMode === "media_main" ? "notch-split-main--media" : "notch-split-main--bluetooth"}`}
-              onClick={handleMainPillClick}
-              onMouseEnter={() => scheduleHoverExpand(splitViewMode === "media_main" ? "media" : "bluetooth")}
-              style={{
-                ["--wave-color" as any]: splitViewMode === "media_main" ? trackTheme.waveColor : "#22c55e",
-                ["--wave-gradient" as any]: splitViewMode === "media_main" ? trackTheme.waveGradient : undefined,
-                ["--wave-gradient-top" as any]: splitViewMode === "media_main" ? trackTheme.waveGradientTop : undefined,
-                ["--wave-gradient-bottom" as any]: splitViewMode === "media_main" ? trackTheme.waveGradientBottom : undefined,
-                ["--wave-glow" as any]: splitViewMode === "media_main" ? trackTheme.glowColor : "rgba(34, 197, 94, 0.45)",
-              }}>
-              <div className="notch-ear notch-ear--left" /><div className="notch-ear notch-ear--right" />
-              {renderLightBorder()}{renderNotchBgCover(splitViewMode === "media_main")}
+            <>
               {splitViewMode === "media_main" ? (
                 <div className="notch-split-media-layout" aria-label={activeTitle}>
                   <div className="notch-album-thumb">
@@ -1202,8 +1165,98 @@ export const DynamicNotch: React.FC = () => {
                   </div>
                 </div>
               )}
-            </div>
-            <div className="dynamic-notch notch-split-secondary" onClick={handleSecondaryPillClick}
+            </>
+        )}
+
+        {/* ── CASE 5: Dual Split (Clock+Battery left / BT right, no media) ── */}
+        {showDualSplit && (
+            <>
+              <div className="notch-compact-layout">
+                <div className="notch-compact-left">{renderCompactClock()}</div>
+                <div className="notch-compact-right-morph">
+                  <div className={`notch-swap-layer-compact ${volumeFeedbackVisible ? "notch-swap-layer-compact--hidden" : "notch-swap-layer-compact--active"}`}>
+                    {showBattery && renderCompactBattery()}
+                  </div>
+                  <div className={`notch-swap-layer-compact ${volumeFeedbackVisible ? "notch-swap-layer-compact--active" : "notch-swap-layer-compact--hidden"}`}>
+                    <div className="notch-compact-volume">
+                      <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
+                        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" />
+                        {inlineVolumePct > 0 && <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />}
+                      </svg>
+                      <span>{inlineVolumePct}%</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </>
+        )}
+
+        {/* ── CASE 6 & 7: Compact Single Pill (Idle Clock/Battery <-> Active Media Activity) ── */}
+        {(showMediaCompact || showIdleCompact) && (
+          <>
+            {showMediaCompact ? (
+              <div key="activity-layout" className="notch-activity-layout">
+                <div className="notch-activity-left">
+                  <div className="notch-album-thumb">
+                    <img
+                      key={liveMedia?.album_art_base64 || activeTitle}
+                      src={liveMedia?.album_art_base64 || "/albumcover-placeholder.png"}
+                      alt="Album Art"
+                      className="notch-track-art-fade"
+                      onError={(e) => { (e.target as HTMLImageElement).src = "/albumcover-placeholder.png"; }}
+                    />
+                  </div>
+                </div>
+                <div className="notch-activity-middle">
+                  <div className={`notch-swap-layer notch-swap-layer--title ${volumeFeedbackVisible ? "notch-swap-layer--hidden" : "notch-swap-layer--active"}`}>
+                    <span key={activeTitle} className="notch-activity-title notch-track-text-fade">{activeTitle}</span>
+                  </div>
+                  <div className={`notch-swap-layer notch-swap-layer--volume ${volumeFeedbackVisible ? "notch-swap-layer--active" : "notch-swap-layer--hidden"}`}>
+                    <div className="notch-inline-volume">
+                      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
+                        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" />
+                        {inlineVolumePct > 0 && <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />}
+                        {inlineVolumePct > 50 && <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />}
+                      </svg>
+                      <div className="notch-inline-volume-bar">
+                        <div className="notch-inline-volume-fill" style={{ width: `${inlineVolumePct}%` }} />
+                      </div>
+                      <span className="notch-inline-volume-text">{inlineVolumePct}%</span>
+                    </div>
+                  </div>
+                </div>
+                <div className="notch-activity-right">
+                  <div className={`notch-equalizer-wave ${!activeIsPlaying ? "notch-equalizer-wave--paused" : ""}`}>
+                    <span className="notch-wave-bar" /><span className="notch-wave-bar" /><span className="notch-wave-bar" />
+                    <span className="notch-wave-bar" /><span className="notch-wave-bar" />
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div key="compact-layout" className="notch-compact-layout">
+                <div className="notch-compact-left">{renderCompactClock()}</div>
+                <div className="notch-compact-right-morph">
+                  <div className={`notch-swap-layer-compact ${volumeFeedbackVisible ? "notch-swap-layer-compact--hidden" : "notch-swap-layer-compact--active"}`}>
+                    {showBattery && renderCompactBattery()}
+                  </div>
+                  <div className={`notch-swap-layer-compact ${volumeFeedbackVisible ? "notch-swap-layer-compact--active" : "notch-swap-layer-compact--hidden"}`}>
+                    <div className="notch-compact-volume">
+                      <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
+                        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" />
+                        {inlineVolumePct > 0 && <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />}
+                      </svg>
+                      <span>{inlineVolumePct}%</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+
+          </NotchContent>
+        </div>
+        {showMultiSplit && (<div data-notch-surface className="dynamic-notch notch-split-secondary" onClick={handleSecondaryPillClick}
               onMouseEnter={() => scheduleHoverExpand(splitViewMode === "media_main" ? "bluetooth" : "media")}
               style={{
                 ["--wave-color" as any]: splitViewMode === "media_main" ? "#22c55e" : trackTheme.waveColor,
@@ -1232,38 +1285,8 @@ export const DynamicNotch: React.FC = () => {
                   />
                 </div>
               )}
-            </div>
-          </div>
-        )}
-
-        {/* ── CASE 5: Dual Split (Clock+Battery left / BT right, no media) ── */}
-        {showDualSplit && (
-          <div key="split-dual" className="notch-split-container">
-            <div className="dynamic-notch notch-split-main notch-split-main--default"
-              onClick={handleExpandSettings}
-              onMouseEnter={() => scheduleHoverExpand("settings")}
-              style={{ ["--wave-color" as any]: "#22c55e", ["--wave-glow" as any]: "rgba(34,197,94,0.45)", cursor: "pointer" }}>
-              <div className="notch-ear notch-ear--left" /><div className="notch-ear notch-ear--right" />
-              {renderLightBorder()}{renderNotchBgCover(false)}
-              <div className="notch-compact-layout" style={{ gap: "8px", padding: "0 4px", width: "100%" }}>
-                <div className="notch-compact-left">{renderCompactClock()}</div>
-                <div className="notch-compact-right-morph">
-                  <div className={`notch-swap-layer-compact ${volumeFeedbackVisible ? "notch-swap-layer-compact--hidden" : "notch-swap-layer-compact--active"}`}>
-                    {showBattery && renderCompactBattery()}
-                  </div>
-                  <div className={`notch-swap-layer-compact ${volumeFeedbackVisible ? "notch-swap-layer-compact--active" : "notch-swap-layer-compact--hidden"}`}>
-                    <div className="notch-compact-volume">
-                      <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
-                        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" />
-                        {inlineVolumePct > 0 && <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />}
-                      </svg>
-                      <span>{inlineVolumePct}%</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-            <div className={`dynamic-notch notch-split-secondary ${volumeFeedbackVisible ? "notch-split-secondary--volume" : ""}`}
+            </div>)}
+        {showDualSplit && (<div data-notch-surface className={`dynamic-notch notch-split-secondary ${volumeFeedbackVisible ? "notch-split-secondary--volume" : ""}`}
               onClick={handleExpandBluetooth}
               onMouseEnter={() => scheduleHoverExpand("bluetooth")}
               style={{ ["--wave-color" as any]: "#22c55e", ["--wave-glow" as any]: "rgba(34,197,94,0.45)", cursor: "pointer" }}
@@ -1286,92 +1309,7 @@ export const DynamicNotch: React.FC = () => {
                   </svg>
                 </div>
               )}
-            </div>
-          </div>
-        )}
-
-        {/* ── CASE 6: Media Compact (Active, single activity) ── */}
-        {showMediaCompact && (
-            <div key="compact-media" className={`dynamic-notch dynamic-notch--activity ${volumeFeedbackVisible ? "dynamic-notch--volume-feedback" : ""}`}
-            onClick={(e) => handleExpandMedia(e)}
-            onMouseEnter={() => scheduleHoverExpand("media")}
-            style={{
-              ["--wave-color" as any]: trackTheme.waveColor,
-              ["--wave-gradient" as any]: trackTheme.waveGradient,
-              ["--wave-gradient-top" as any]: trackTheme.waveGradientTop,
-              ["--wave-gradient-bottom" as any]: trackTheme.waveGradientBottom,
-              ["--wave-glow" as any]: trackTheme.glowColor,
-            }}>
-            <div className="notch-ear notch-ear--left" /><div className="notch-ear notch-ear--right" />
-            {renderLightBorder()}{renderNotchBgCover(true)}
-            <div className="notch-activity-layout">
-              <div className="notch-activity-left">
-                <div className="notch-album-thumb">
-                  <img
-                    key={liveMedia?.album_art_base64 || activeTitle}
-                    src={liveMedia?.album_art_base64 || "/albumcover-placeholder.png"}
-                    alt="Album Art"
-                    className="notch-track-art-fade"
-                    onError={(e) => { (e.target as HTMLImageElement).src = "/albumcover-placeholder.png"; }}
-                  />
-                </div>
-              </div>
-              <div className="notch-activity-middle">
-                <div className={`notch-swap-layer notch-swap-layer--title ${volumeFeedbackVisible ? "notch-swap-layer--hidden" : "notch-swap-layer--active"}`}>
-                  <span key={activeTitle} className="notch-activity-title notch-track-text-fade">{activeTitle}</span>
-                </div>
-                <div className={`notch-swap-layer notch-swap-layer--volume ${volumeFeedbackVisible ? "notch-swap-layer--active" : "notch-swap-layer--hidden"}`}>
-                  <div className="notch-inline-volume">
-                    <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
-                      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" />
-                      {inlineVolumePct > 0 && <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />}
-                      {inlineVolumePct > 50 && <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />}
-                    </svg>
-                    <div className="notch-inline-volume-bar">
-                      <div className="notch-inline-volume-fill" style={{ width: `${inlineVolumePct}%` }} />
-                    </div>
-                    <span className="notch-inline-volume-text">{inlineVolumePct}%</span>
-                  </div>
-                </div>
-              </div>
-              <div className="notch-activity-right">
-                <div className={`notch-equalizer-wave ${!activeIsPlaying ? "notch-equalizer-wave--paused" : ""}`}>
-                  <span className="notch-wave-bar" /><span className="notch-wave-bar" /><span className="notch-wave-bar" />
-                  <span className="notch-wave-bar" /><span className="notch-wave-bar" />
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* ── CASE 7: Idle Compact (Clock + Battery) ── */}
-        {showIdleCompact && (
-          <div key="compact-idle" className={`dynamic-notch dynamic-notch--compact ${volumeFeedbackVisible ? "dynamic-notch--volume-feedback" : ""}`}
-            onClick={handleExpandSettings}
-            onMouseEnter={() => scheduleHoverExpand("settings")}
-            style={{ ["--wave-color" as any]: "#22c55e", ["--wave-glow" as any]: "rgba(34,197,94,0.45)", cursor: "pointer" }}>
-            <div className="notch-ear notch-ear--left" /><div className="notch-ear notch-ear--right" />
-            {renderLightBorder()}{renderNotchBgCover(false)}
-            <div className="notch-compact-layout">
-              <div className="notch-compact-left">{renderCompactClock()}</div>
-              <div className="notch-compact-right-morph">
-                <div className={`notch-swap-layer-compact ${volumeFeedbackVisible ? "notch-swap-layer-compact--hidden" : "notch-swap-layer-compact--active"}`}>
-                  {showBattery && renderCompactBattery()}
-                </div>
-                <div className={`notch-swap-layer-compact ${volumeFeedbackVisible ? "notch-swap-layer-compact--active" : "notch-swap-layer-compact--hidden"}`}>
-                  <div className="notch-compact-volume">
-                    <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
-                      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" />
-                      {inlineVolumePct > 0 && <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />}
-                    </svg>
-                    <span>{inlineVolumePct}%</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
+            </div>)}
       </div>
     </>
   );

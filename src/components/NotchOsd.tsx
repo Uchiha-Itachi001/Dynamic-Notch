@@ -4,7 +4,6 @@ import type { OSDState } from "../hooks/useOSDEvents";
 interface NotchOsdProps {
   osd: OSDState;
   showing: boolean;
-  renderLightBorder: () => React.ReactNode;
   renderSliderBar: (pct: number, color: string) => React.ReactNode;
   formatTimer: (secs: number) => string;
   formatBytes: (bytes: number) => string;
@@ -18,7 +17,6 @@ interface NotchOsdProps {
 export const NotchOsd: React.FC<NotchOsdProps> = ({
   osd,
   showing,
-  renderLightBorder,
   renderSliderBar,
   formatTimer,
   formatBytes,
@@ -30,10 +28,8 @@ export const NotchOsd: React.FC<NotchOsdProps> = ({
 }) => {
   if (!showing) return null;
 
-  const shell = (className: string, children: React.ReactNode) => (
-    <div className={`dynamic-notch dynamic-notch--osd ${className}`} onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}>
-      <div className="notch-ear notch-ear--left" /><div className="notch-ear notch-ear--right" />
-      {renderLightBorder()}
+  const shell = (_className: string, children: React.ReactNode) => (
+    <div className="notch-osd-content" onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}>
       {children}
     </div>
   );

@@ -1,5 +1,4 @@
 import { useState, useEffect } from "react";
-import { emit } from "@tauri-apps/api/event";
 import {
   Sliders,
   Eye,
@@ -96,7 +95,6 @@ export function SettingsWindow() {
     setExpandOnHover(nextVal);
     localStorage.setItem("notch_expand_on_hover", JSON.stringify(nextVal));
     await tauriBridge.broadcastSettingChange("expandOnHover", nextVal);
-    await emit("notch-settings-updated", { key: "expandOnHover", value: nextVal });
   };
 
   const handleChangePeekKey = async (key: "Shift" | "Control") => {
@@ -104,14 +102,12 @@ export function SettingsWindow() {
     localStorage.setItem("notch_peek_key", key);
     await tauriBridge.setNotchHoverActive(false, key);
     await tauriBridge.broadcastSettingChange("peekKey", key);
-    await emit("notch-settings-updated", { key: "peekKey", value: key });
   };
 
   const handleChangeMediaBgMode = async (mode: "cover" | "tint" | "plain") => {
     setMediaBgMode(mode);
     localStorage.setItem("notch_media_background", mode);
     await tauriBridge.broadcastSettingChange("mediaBgMode", mode);
-    await emit("notch-settings-updated", { key: "mediaBgMode", value: mode });
   };
 
   const handleChangeDisplayStyle = async (style: "notch" | "island") => {
@@ -524,12 +520,12 @@ export function SettingsWindow() {
                       <Zap size={16} strokeWidth={2.4} />
                     </div>
                     <div className="settings-row-info">
-                      <span className="settings-row-title">RAM Working Set Auto-Flush</span>
-                      <span className="settings-row-desc">Native Win32 EmptyWorkingSet sweeps unneeded memory pages every 45s.</span>
+                      <span className="settings-row-title">Memory Management</span>
+                      <span className="settings-row-desc">Uses Windows memory management without forced working-set trims that can cause playback stutter.</span>
                     </div>
                   </div>
                   <div className="settings-row-right">
-                    <span className="settings-badge">Optimized</span>
+                    <span className="settings-badge">OS Managed</span>
                   </div>
                 </div>
               </div>

@@ -1,17 +1,18 @@
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter};
+use super::notch_geometry::{NotchRegion, polygon_contains};
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::Graphics::Dwm::{
     DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMNCRP_DISABLED,
     DWMWA_NCRENDERING_POLICY, DWMWA_TRANSITIONS_FORCEDISABLED,
 };
-use windows::Win32::Graphics::Gdi::{CreateRectRgn, SetWindowRgn};
+use windows::Win32::Graphics::Gdi::{CombineRgn, CreatePolygonRgn, CreateRectRgn, DeleteObject, SetWindowRgn, ALTERNATE, RGN_OR};
 use windows::Win32::UI::Controls::MARGINS;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_SHIFT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_SHIFT, VK_LBUTTON, VK_RBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetWindowLongW, SetWindowLongW, SetWindowPos, SetWindowTextW, ShowWindow,
-    GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE,
     SW_HIDE, SW_SHOWNOACTIVATE,
     WS_BORDER, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_MAXIMIZEBOX,
     WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME, WS_VISIBLE,
@@ -32,7 +33,10 @@ static NOTCH_CONFIG: Mutex<Option<NotchWindowConfig>> = Mutex::new(None);
 static IS_EXPANDED: AtomicBool = AtomicBool::new(false);
 static IS_PEEK: AtomicBool = AtomicBool::new(false);
 static IS_FULLSCREEN_SUPPRESSED: AtomicBool = AtomicBool::new(false);
-static HOVER_SESSION_ID: AtomicU64 = AtomicU64::new(0);
+static IS_HOVERED: AtomicBool = AtomicBool::new(false);
+static NOTCH_REGIONS: Mutex<Vec<NotchRegion>> = Mutex::new(Vec::new());
+static REGION_UPDATE_LOCK: Mutex<()> = Mutex::new(());
+static HOVER_WATCHER_ACTIVE: AtomicBool = AtomicBool::new(false);
 static CURRENT_PEEK_KEY: Mutex<String> = Mutex::new(String::new());
 
 unsafe extern "system" fn notch_subclass_proc(
@@ -154,7 +158,20 @@ pub fn init_window(
 
 pub fn set_expanded(expanded: bool) {
     IS_EXPANDED.store(expanded, Ordering::Relaxed);
+    // Expansion changes the content, never the window's click-through policy.
+}
+
+pub fn set_regions(regions: Vec<NotchRegion>, scale_factor: f64) -> Result<(), String> {
+    if regions.len() > 2 || regions.iter().any(|region| !region.is_valid())
+        || !scale_factor.is_finite() || !(0.5..=8.0).contains(&scale_factor) {
+        return Err("Invalid notch geometry".into());
+    }
+    if let Ok(mut config) = NOTCH_CONFIG.lock() {
+        if let Some(config) = config.as_mut() { config.scale_factor = scale_factor; }
+    }
+    *NOTCH_REGIONS.lock().map_err(|_| "Notch geometry lock unavailable")? = regions;
     update_region();
+    Ok(())
 }
 
 pub fn set_peek(peek: bool) {
@@ -165,123 +182,63 @@ pub fn set_peek(peek: bool) {
 }
 
 pub fn set_hover_active(app: AppHandle, hovered: bool, peek_key: String) {
-    if let Ok(mut guard) = CURRENT_PEEK_KEY.lock() {
-        *guard = peek_key;
-    }
-
-    if hovered {
-        let session_id = HOVER_SESSION_ID.fetch_add(1, Ordering::SeqCst) + 1;
-        std::thread::Builder::new()
-            .name("notch-peek-watcher".to_string())
-            .spawn(move || {
-                run_peek_watcher(app, session_id);
-            })
-            .ok();
-    } else {
-        // Invalidate any active hover watcher session
-        HOVER_SESSION_ID.fetch_add(1, Ordering::SeqCst);
-        if IS_PEEK.swap(false, Ordering::Relaxed) {
-            update_region();
-            let _ = app.emit("notch-peek-changed", false);
+    let normalized_key = if peek_key == "Control" || peek_key == "Ctrl" { "Control" } else { "Shift" };
+    if let Ok(mut guard) = CURRENT_PEEK_KEY.lock() { *guard = normalized_key.to_string(); }
+    IS_HOVERED.store(hovered, Ordering::Relaxed);
+    // Keep one observer alive for outside clicks and key release, including
+    // while Peek has temporarily removed the entire native region.
+    if !HOVER_WATCHER_ACTIVE.swap(true, Ordering::AcqRel) {
+        if std::thread::Builder::new().name("notch-interaction-watcher".into())
+            .spawn(move || run_peek_watcher(app)).is_err() {
+            HOVER_WATCHER_ACTIVE.store(false, Ordering::Release);
         }
     }
 }
 
-fn run_peek_watcher(app: AppHandle, session_id: u64) {
-    let mut last_key_down = false;
+fn cursor_over_surface(pt: POINT) -> bool {
+    let config = NOTCH_CONFIG.lock().ok().and_then(|guard| *guard);
+    let Some(config) = config else { return false; };
+    let x = pt.x - config.monitor_x;
+    let y = pt.y - config.monitor_y;
+    NOTCH_REGIONS.lock().map(|regions| regions.iter().any(|region|
+        region.polygons(config.scale_factor).iter().any(|polygon| polygon_contains(polygon, x, y))
+    )).unwrap_or(false)
+}
 
-    while HOVER_SESSION_ID.load(Ordering::SeqCst) == session_id {
-        let key_str = CURRENT_PEEK_KEY
-            .lock()
-            .map(|g| g.clone())
-            .unwrap_or_else(|_| "Shift".to_string());
-
-        let vkey = match key_str.as_str() {
-            "Control" | "Ctrl" => VK_CONTROL.0 as i32,
-            _ => VK_SHIFT.0 as i32,
+fn run_peek_watcher(app: AppHandle) {
+    let mut was_pressed = unsafe {
+        (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0
+            || (GetAsyncKeyState(VK_RBUTTON.0 as i32) as u16 & 0x8000) != 0
+    };
+    loop {
+        let key = CURRENT_PEEK_KEY.lock().map(|key| key.clone()).unwrap_or_default();
+        let vkey = if key == "Control" { VK_CONTROL } else { VK_SHIFT };
+        let key_down = unsafe { (GetAsyncKeyState(vkey.0 as i32) as u16 & 0x8000) != 0 };
+        let pressed = unsafe {
+            (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0
+                || (GetAsyncKeyState(VK_RBUTTON.0 as i32) as u16 & 0x8000) != 0
         };
-
-        // 1. Check global physical key state (pure non-action modifiers only)
-        let key_is_down = unsafe { (GetAsyncKeyState(vkey) as u16 & 0x8000) != 0 };
-        last_key_down = key_is_down;
-
-        // 2. Check cursor position relative to notch
+        let expanded = IS_EXPANDED.load(Ordering::Relaxed);
+        let peeking = IS_PEEK.load(Ordering::Relaxed);
         let mut pt = POINT::default();
         let cursor_ok = unsafe { GetCursorPos(&mut pt).is_ok() };
-
-        let cursor_over_notch = if cursor_ok {
-            if let Ok(guard) = NOTCH_CONFIG.lock() {
-                if let Some(c) = *guard {
-                    let scale = c.scale_factor;
-                    let notch_w = (360.0 * scale).round() as i32;
-                    let notch_h = (68.0 * scale).round() as i32;
-                    let notch_left = c.monitor_x + ((c.monitor_w - notch_w) / 2).max(0);
-                    let notch_right = notch_left + notch_w;
-                    let notch_top = c.monitor_y;
-                    let notch_bottom = notch_top + notch_h;
-
-                    // Generous 20px hit-test buffer around compact notch
-                    pt.x >= (notch_left - 20)
-                        && pt.x <= (notch_right + 20)
-                        && pt.y >= (notch_top - 5)
-                        && pt.y <= (notch_bottom + 20)
-                } else {
-                    true
-                }
-            } else {
-                true
-            }
-        } else {
-            true
-        };
-
-        // If card was explicitly expanded, don't interfere with expanded mode
-        if IS_EXPANDED.load(Ordering::Relaxed) {
-            if IS_PEEK.swap(false, Ordering::Relaxed) {
-                update_region();
-                let _ = app.emit("notch-peek-changed", false);
-            }
-            std::thread::sleep(std::time::Duration::from_millis(30));
-            continue;
+        let over = cursor_ok && cursor_over_surface(pt);
+        let should_peek = key_down && (over || peeking)
+            && !IS_FULLSCREEN_SUPPRESSED.load(Ordering::Relaxed);
+        if should_peek != peeking {
+            set_peek(should_peek);
+            let _ = app.emit("notch-peek-changed", should_peek);
         }
-
-        let was_peek = IS_PEEK.load(Ordering::Relaxed);
-
-        if key_is_down && !was_peek {
-            // User pressed peek key while hovering -> empty window region (100% click-through)
-            IS_PEEK.store(true, Ordering::Relaxed);
-            update_region();
-            let _ = app.emit("notch-peek-changed", true);
-        } else if !key_is_down && was_peek {
-            // User released peek key -> restore compact window region
-            IS_PEEK.store(false, Ordering::Relaxed);
-            update_region();
-            let _ = app.emit("notch-peek-changed", false);
-
-            // Re-assert hover state so cursor remains active over the notch
-            let _ = app.emit("notch-hover-state", cursor_over_notch);
+        if IS_HOVERED.swap(over, Ordering::Relaxed) != over {
+            let _ = app.emit("notch-hover-state", over);
         }
-
-        // If key is released and cursor has departed the notch, disarm only this exact session
-        if !key_is_down && !cursor_over_notch {
-            let _ = HOVER_SESSION_ID.compare_exchange(
-                session_id,
-                session_id.wrapping_add(1),
-                Ordering::SeqCst,
-                Ordering::Relaxed,
-            );
-            let _ = app.emit("notch-hover-state", false);
-            break;
+        // Observe the click without capturing it: the underlying application
+        // receives this same press through the area outside our window region.
+        if expanded && cursor_ok && !over && pressed && !was_pressed && !should_peek {
+            let _ = app.emit("notch-outside-pointer-down", ());
         }
-
-        std::thread::sleep(std::time::Duration::from_millis(16)); // ~60fps responsive polling
-    }
-
-    if HOVER_SESSION_ID.load(Ordering::SeqCst) == session_id || !last_key_down {
-        if IS_PEEK.swap(false, Ordering::Relaxed) {
-            update_region();
-            let _ = app.emit("notch-peek-changed", false);
-        }
+        was_pressed = pressed;
+        std::thread::sleep(std::time::Duration::from_millis(if expanded || over || should_peek { 16 } else { 40 }));
     }
 }
 
@@ -289,6 +246,9 @@ pub fn set_fullscreen_suppressed(suppressed: bool) {
     let prev = IS_FULLSCREEN_SUPPRESSED.swap(suppressed, Ordering::Relaxed);
     if prev != suppressed {
         update_region();
+        if let Some(hwnd) = get_notch_hwnd() {
+            unsafe { let _ = ShowWindow(hwnd, if suppressed { SW_HIDE } else { SW_SHOWNOACTIVATE }); }
+        }
     }
 }
 
@@ -315,90 +275,29 @@ pub fn get_notch_monitor() -> Option<(i32, i32, i32, i32)> {
 }
 
 pub fn update_region() {
-    let config = match NOTCH_CONFIG.lock() {
-        Ok(guard) => match *guard {
-            Some(c) => c,
-            None => return,
-        },
-        Err(_) => return,
-    };
-
+    // Serialize watcher and animation updates so a late frame cannot undo Peek.
+    let Ok(_update) = REGION_UPDATE_LOCK.lock() else { return; };
+    let config = NOTCH_CONFIG.lock().ok().and_then(|guard| *guard);
+    let Some(config) = config else { return; };
     let hwnd = HWND(config.hwnd as *mut _);
-    let monitor_w = config.monitor_w;
-    let monitor_h = config.monitor_h;
-    let scale = config.scale_factor;
-
-    let suppressed = IS_FULLSCREEN_SUPPRESSED.load(Ordering::Relaxed);
-    let expanded = IS_EXPANDED.load(Ordering::Relaxed);
-    let peek = IS_PEEK.load(Ordering::Relaxed);
-
+    let hidden = IS_FULLSCREEN_SUPPRESSED.load(Ordering::Relaxed) || IS_PEEK.load(Ordering::Relaxed);
     unsafe {
-        if suppressed {
-            // Fullscreen application active (movie, video, photo viewer, game):
-            // Fully hide notch window and set 0 region so it never blocks the screen
-            let rgn_empty = CreateRectRgn(0, 0, 0, 0);
-            let _ = SetWindowRgn(hwnd, Some(rgn_empty), false);
-            let _ = ShowWindow(hwnd, SW_HIDE);
-            return;
+        let region = CreateRectRgn(0, 0, 0, 0);
+        if !hidden {
+            if let Ok(regions) = NOTCH_REGIONS.lock() {
+                for surface in regions.iter() {
+                    for polygon in surface.clip_polygons(config.scale_factor) {
+                        let points: Vec<POINT> = polygon.into_iter().map(|(x, y)| POINT { x, y }).collect();
+                        let part = CreatePolygonRgn(&points, ALTERNATE);
+                        let _ = CombineRgn(Some(region), Some(region), Some(part), RGN_OR);
+                        let _ = DeleteObject(part.into());
+                    }
+                }
+            }
         }
-
-        // Restore window visibility without stealing focus from active application
-        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-
-        let mut client_rect = windows::Win32::Foundation::RECT::default();
-        let _ = windows::Win32::UI::WindowsAndMessaging::GetClientRect(hwnd, &mut client_rect);
-        let actual_w = if client_rect.right > client_rect.left {
-            client_rect.right - client_rect.left
-        } else {
-            monitor_w
-        };
-        let actual_h = if client_rect.bottom > client_rect.top {
-            client_rect.bottom - client_rect.top
-        } else {
-            monitor_h
-        };
-
-        if peek {
-            // When peek-through is active (hover + Shift), window region is empty (100% click-through)
-            let rgn_empty = CreateRectRgn(0, 0, 0, 0);
-            let _ = SetWindowRgn(hwnd, Some(rgn_empty), true);
-        } else if expanded {
-            // Re-assert HWND_TOPMOST so expanded notch is always above all windows
-            let _ = SetWindowPos(
-                hwnd,
-                Some(HWND_TOPMOST),
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-            );
-
-            // Expanded: capture full monitor for backdrop click-to-dismiss
-            let rgn_full = CreateRectRgn(0, 0, actual_w, actual_h);
-            let _ = SetWindowRgn(hwnd, Some(rgn_full), true);
-        } else {
-            // Re-assert HWND_TOPMOST in compact resting state
-            let _ = SetWindowPos(
-                hwnd,
-                Some(HWND_TOPMOST),
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-            );
-
-            // Compact Notch resting mode:
-            // Centered top notch closely hugging the compact pill (~148-180px width + 8px ears + small buffer)
-            // Leaves 100% of adjacent window tabs, minimize/maximize buttons, and desktop click-through!
-            let notch_w = (360.0 * scale).round() as i32;
-            let notch_h = (68.0 * scale).round() as i32;
-            let notch_left = ((actual_w - notch_w) / 2).max(0);
-            let notch_right = (notch_left + notch_w).min(actual_w);
-
-            let rgn_notch = CreateRectRgn(notch_left, 0, notch_right, notch_h);
-            let _ = SetWindowRgn(hwnd, Some(rgn_notch), true);
+        // SetWindowRgn owns the handle on success; free it ourselves on failure.
+        if SetWindowRgn(hwnd, Some(region), true) == 0 {
+            let _ = DeleteObject(region.into());
         }
     }
 }
@@ -429,6 +328,63 @@ pub fn open_settings_window(app: &AppHandle) -> Result<(), String> {
             }
         });
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::Graphics::Gdi::{GetWindowRgn, PtInRegion, NULLREGION};
+    use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE};
+
+    #[test]
+    fn native_region_stays_local_and_peek_works_while_expanded() {
+        // A hidden test window exercises the real Win32 region API without
+        // displaying an overlay or taking focus from the user's applications.
+        unsafe {
+            let hwnd = CreateWindowExW(WINDOW_EX_STYLE(0), windows::core::w!("STATIC"),
+                windows::core::w!("Notch region test"), WS_POPUP, 0, 0, 1920, 1080,
+                None, None, None, None).unwrap();
+            *NOTCH_CONFIG.lock().unwrap() = Some(NotchWindowConfig {
+                hwnd: hwnd.0 as isize, monitor_x: 0, monitor_y: 0,
+                monitor_w: 1920, monitor_h: 1080, scale_factor: 1.5,
+            });
+            let surface = NotchRegion { x: 484.0, y: 9.0, width: 312.0, height: 136.0,
+                top_radius: 22.0, bottom_radius: 22.0, ear_size: 0.0 };
+            set_regions(vec![surface.clone()], 1.5).unwrap();
+            set_expanded(true);
+            let snapshot = CreateRectRgn(0, 0, 0, 0);
+            GetWindowRgn(hwnd, snapshot);
+            assert!(PtInRegion(snapshot, 960, 60).as_bool());
+            assert!(!PtInRegion(snapshot, 960, 240).as_bool(), "space below panel must be click-through");
+            assert!(!PtInRegion(snapshot, 960, 5).as_bool(), "island gap must be click-through");
+            assert!(!PtInRegion(snapshot, 727, 15).as_bool(), "rounded corner must be click-through");
+            assert!(!PtInRegion(snapshot, 100, 100).as_bool(), "expansion must not capture desktop");
+
+            set_peek(true);
+            assert_eq!(GetWindowRgn(hwnd, snapshot), NULLREGION);
+            // A geometry update during Peek must not make the panel intercept clicks.
+            set_regions(vec![surface], 1.5).unwrap();
+            assert_eq!(GetWindowRgn(hwnd, snapshot), NULLREGION);
+            set_peek(false);
+            GetWindowRgn(hwnd, snapshot);
+            assert!(PtInRegion(snapshot, 960, 60).as_bool());
+
+            // Small circular secondary pill keeps a smooth AA border unclipped while gap stays click-through.
+            let circle = NotchRegion { x: 700.0, y: 9.0, width: 30.0, height: 30.0,
+                top_radius: 15.0, bottom_radius: 15.0, ear_size: 0.0 };
+            set_regions(vec![circle], 1.25).unwrap();
+            GetWindowRgn(hwnd, snapshot);
+            assert!(PtInRegion(snapshot, (715.0 * 1.25_f64).round() as i32, (8.2 * 1.25_f64).round() as i32).as_bool());
+            assert!(PtInRegion(snapshot, (715.0 * 1.25_f64).round() as i32, (39.8 * 1.25_f64).round() as i32).as_bool());
+            assert!(!PtInRegion(snapshot, (695.0 * 1.25_f64).round() as i32, (24.0 * 1.25_f64).round() as i32).as_bool());
+
+            let _ = DeleteObject(snapshot.into());
+            let _ = DestroyWindow(hwnd);
+            *NOTCH_CONFIG.lock().unwrap() = None;
+            NOTCH_REGIONS.lock().unwrap().clear();
+            IS_EXPANDED.store(false, Ordering::Relaxed);
+        }
     }
 }
 

@@ -1,0 +1,226 @@
+/* One persistent silhouette, with destination layouts clipped inside it. */
+.notch-continuous {
+  --surface-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --surface-spring: cubic-bezier(0.22, 1.38, 0.36, 1);
+  --surface-duration: 500ms;
+  gap: 16px;
+  pointer-events: none;
+  transition: transform var(--surface-duration) var(--surface-ease), opacity 160ms ease !important;
+}
+
+.notch-continuous.dynamic-notch-wrapper--island {
+  gap: 8px;
+  transform: translateX(-50%) translateY(9px) !important;
+}
+
+.notch-continuous .notch-surface {
+  --surface-width: 136px;
+  --surface-height: 26px;
+  --surface-radius: 14px;
+  --surface-ear: 8px;
+  --surface-pad-x: 10px;
+  --surface-pad-y: 0px;
+  width: min(var(--surface-width), calc(100vw - 32px)) !important;
+  height: var(--surface-height) !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  padding: 0 !important;
+  flex: none;
+  border-radius: 0 0 var(--surface-radius) var(--surface-radius) !important;
+  transform: none !important;
+  animation: none !important;
+  /* Bounce the actual silhouette; the content stays at its natural size. */
+  transition: width var(--surface-duration) var(--surface-spring),
+    height var(--surface-duration) var(--surface-spring),
+    border-radius var(--surface-duration) var(--surface-ease) !important;
+}
+
+.notch-continuous.dynamic-notch-wrapper--island .notch-surface {
+  --surface-height: 30px;
+  --surface-radius: 15px;
+  border-radius: var(--surface-radius) !important;
+}
+
+.notch-continuous .dynamic-notch.notch-surface:is(:hover, :active) {
+  transform: none !important;
+}
+
+.notch-continuous .notch-surface.dynamic-notch--activity {
+  --surface-width: 184px;
+  --surface-height: 30px;
+  --surface-radius: 16px;
+}
+
+.notch-continuous.dynamic-notch-wrapper--island .notch-surface.dynamic-notch--activity {
+  --surface-width: 196px;
+  --surface-height: 34px;
+  --surface-radius: 17px;
+}
+
+.notch-continuous .notch-surface.dynamic-notch--expanded {
+  --surface-width: 348px;
+  --surface-height: 152px;
+  --surface-radius: 30px;
+  --surface-ear: 18px;
+  --surface-pad-x: 16px;
+  --surface-pad-y: 12px;
+}
+
+.notch-continuous .notch-surface.dynamic-notch--ios-active {
+  --surface-width: 348px;
+  --surface-height: 156px;
+  --surface-radius: 30px;
+  --surface-ear: 18px;
+  --surface-pad-x: 16px;
+  --surface-pad-y: 10px;
+}
+
+.notch-continuous .notch-surface.dynamic-notch--calendar {
+  --surface-width: 304px;
+  --surface-height: 160px;
+}
+
+.notch-continuous .notch-surface.dynamic-notch--bluetooth-expanded {
+  --surface-width: 300px;
+  --surface-height: 72px;
+  --surface-radius: 28px;
+  --surface-ear: 14px;
+  --surface-pad-x: 14px;
+  --surface-pad-y: 10px;
+}
+
+.notch-continuous .notch-surface.notch-split-main--media,
+.notch-continuous .notch-surface.notch-split-main--bluetooth {
+  --surface-width: 148px;
+}
+
+.notch-continuous .notch-surface.dynamic-notch--osd {
+  --surface-width: 220px;
+  --surface-height: 38px;
+  --surface-radius: 18px;
+  --surface-pad-x: 0px;
+}
+
+.notch-continuous .notch-surface.dynamic-notch--call,
+.notch-continuous .notch-surface.dynamic-notch--download,
+.notch-continuous .notch-surface.dynamic-notch--notification {
+  --surface-width: 310px;
+  --surface-height: 56px;
+  --surface-radius: 20px;
+}
+
+.notch-continuous .notch-surface.dynamic-notch--recording { --surface-width: 260px; }
+
+.notch-content-clip {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  z-index: 2;
+}
+
+.notch-content-current,
+.notch-content-outgoing {
+  position: absolute;
+  top: var(--surface-pad-y);
+  left: 50%;
+  width: calc(min(var(--surface-width), 100vw - 32px) - 2 * var(--surface-pad-x));
+  height: calc(var(--surface-height) - 2 * var(--surface-pad-y));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transform: translateX(-50%);
+}
+
+.notch-content-current {
+  animation: notch-content-reveal 260ms var(--surface-ease) both;
+}
+
+.notch-content-outgoing {
+  pointer-events: none;
+  animation: notch-content-retire 120ms ease-out both;
+}
+
+@keyframes notch-content-reveal {
+  0%, 20% { opacity: 0; transform: translateX(-50%) translateY(-3px); }
+  100% { opacity: 1; transform: translateX(-50%) translateY(0); }
+}
+
+@keyframes notch-content-retire {
+  to { opacity: 0; transform: translateX(-50%) translateY(-2px); }
+}
+
+/* Content has one reveal, instead of separate staggered bounce stages. Keep
+   ongoing waveform, charging and progress animations alive. */
+.notch-continuous .notch-content-clip *:not(.notch-wave-bar) {
+  animation: none !important;
+}
+.notch-continuous .notch-content-clip .notch-content-current {
+  animation: notch-content-reveal 260ms var(--surface-ease) both !important;
+}
+.notch-continuous .notch-content-clip .notch-content-outgoing {
+  animation: notch-content-retire 120ms ease-out both !important;
+}
+.notch-continuous .notch-content-clip .osd-rec-dot {
+  animation: notchRecordBlink 1s ease-in-out infinite !important;
+}
+.notch-continuous .notch-content-clip .osd-dl-fill--indeterminate {
+  animation: notchDownloadSweep 1.15s ease-in-out infinite !important;
+}
+
+.notch-continuous .notch-ear {
+  width: var(--surface-ear, 8px);
+  height: var(--surface-ear, 8px);
+  transition: width var(--surface-duration) var(--surface-ease), height var(--surface-duration) var(--surface-ease) !important;
+}
+
+.notch-continuous .notch-split-secondary {
+  position: absolute;
+  left: calc(100% + 16px);
+  top: 0;
+  flex: none;
+  animation: none !important;
+  transform: none !important;
+}
+
+.notch-continuous.dynamic-notch-wrapper--island .notch-split-secondary {
+  left: calc(100% + 8px);
+  width: 30px !important;
+  min-width: 30px !important;
+  height: 30px !important;
+}
+
+.notch-continuous.dynamic-notch-wrapper--island .notch-split-secondary--volume {
+  width: 48px !important;
+  min-width: 48px !important;
+  border-radius: 15px !important;
+}
+
+.notch-continuous .notch-compact-layout { gap: 6px; }
+.notch-continuous .notch-split-media-layout { gap: 6px; }
+.notch-continuous .notch-card-art { width: 48px; height: 48px; border-radius: 12px; }
+.notch-continuous .apple-full-body { column-gap: 8px; grid-template-columns: minmax(0, 1fr) 104px minmax(0, 1fr); height: 108px; }
+.notch-continuous .apple-rings-large-wrap { width: 104px; height: 108px; }
+.notch-continuous .notch-osd-content { width: 100%; height: 100%; }
+.notch-continuous .calendar-panel { padding: 0 2px; }
+.notch-continuous .calendar-day { height: 16px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .notch-continuous { --surface-duration: 0.01ms; }
+  .notch-continuous,
+  .notch-continuous *,
+  .notch-continuous .notch-content-clip * {
+    animation: none !important;
+    transition-duration: 0.01ms !important;
+  }
+  .notch-continuous .notch-content-outgoing { display: none; }
+  .notch-continuous .notch-content-clip .notch-content-current,
+  .notch-continuous .notch-content-clip .notch-content-outgoing,
+  .notch-continuous .notch-content-clip .notch-wave-bar,
+  .notch-continuous .notch-content-clip .osd-rec-dot,
+  .notch-continuous .notch-content-clip .osd-dl-fill--indeterminate {
+    animation: none !important;
+  }
+}

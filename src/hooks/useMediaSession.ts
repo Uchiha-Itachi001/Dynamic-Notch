@@ -13,6 +13,13 @@ export interface MediaSessionState {
   hasLiveMedia: boolean;
 }
 
+export interface MediaProgressState {
+  currentSec: number;
+  durationSec: number;
+  progressPercent: number;
+  hasLiveMedia: boolean;
+}
+
 const DEFAULT_STATE: MediaSessionState = {
   liveMedia: null,
   dynamicTheme: null,
@@ -25,6 +32,7 @@ const DEFAULT_STATE: MediaSessionState = {
 
 let currentState: MediaSessionState = DEFAULT_STATE;
 const listeners = new Set<(state: MediaSessionState) => void>();
+const progressListeners = new Set<(state: MediaProgressState) => void>();
 let pollTimer: number | null = null;
 let progressTimer: number | null = null;
 let unlistenMediaEvents: (() => void) | null = null;
@@ -37,9 +45,14 @@ let disconnectGraceTimer: number | null = null;
 const DISCONNECT_GRACE_MS = 3200;
 
 let lastKnownTrack: MediaSessionInfo | null = null;
-let lastKnownArt: string | undefined = undefined;
+let lastKnownArt: { key: string; url: string } | null = null;
 let activeArtFetchKey = "";
 let artFetchAbortCtrl: AbortController | null = null;
+let mediaFetchInFlight = false;
+
+// The CSS scrubber interpolates between these samples, so quarter-second
+// updates stay visually continuous while avoiding a per-frame React render.
+const PROGRESS_TICK_MS = 250;
 
 const GENERIC_NAMES = new Set([
   "spotify", "chrome", "google chrome", "edge", "microsoft edge",
@@ -52,9 +65,22 @@ function isGenericTitle(title?: string): boolean {
   return GENERIC_NAMES.has(title.trim().toLowerCase());
 }
 
+function isGenericArtist(artist?: string): boolean {
+  if (!artist || !artist.trim()) return true;
+  return GENERIC_NAMES.has(artist.trim().toLowerCase()) || artist.trim().toLowerCase() === "youtube";
+}
+
+function normaliseTrackPart(value: string): string {
+  return value.normalize("NFKC").trim().toLocaleLowerCase();
+}
+
+function trackKey(title: string, artist: string): string {
+  return normaliseTrackPart(title) + "__" + normaliseTrackPart(artist);
+}
+
 function triggerBackgroundArtFetch(title: string, artist: string) {
   if (!title || isGenericTitle(title)) return;
-  const key = `${title.toLowerCase()}__${artist.toLowerCase()}`;
+  const key = trackKey(title, artist);
   if (activeArtFetchKey === key) return;
 
   activeArtFetchKey = key;
@@ -64,34 +90,56 @@ function triggerBackgroundArtFetch(title: string, artist: string) {
   artFetchAbortCtrl = new AbortController();
   const signal = artFetchAbortCtrl.signal;
 
-  albumArtService.fetchAlbumArt(title, artist, signal).then((fetchedArt) => {
-    if (!fetchedArt || signal.aborted) return;
+  albumArtService.fetchAlbumArt(title, artist, signal)
+    .then((fetchedArt) => {
+      if (!fetchedArt || signal.aborted) return;
 
-    if (
-      currentState.liveMedia &&
-      currentState.liveMedia.title === title &&
-      !currentState.liveMedia.album_art_base64
-    ) {
-      lastKnownArt = fetchedArt;
-      const updatedMedia: MediaSessionInfo = {
-        ...currentState.liveMedia,
-        album_art_base64: fetchedArt,
-      };
-      if (lastKnownTrack && lastKnownTrack.title === title) {
-        lastKnownTrack.album_art_base64 = fetchedArt;
+      const liveKey = currentState.liveMedia
+        ? trackKey(currentState.liveMedia.title, currentState.liveMedia.artist)
+        : "";
+
+      // An artwork response can arrive after a track change. Only attach it to
+      // the exact active track; matching the title alone is not sufficient for
+      // covers, remixes, and similarly named songs.
+      if (currentState.liveMedia && liveKey === key && !currentState.liveMedia.album_art_base64) {
+        lastKnownArt = { key, url: fetchedArt };
+        const updatedMedia: MediaSessionInfo = {
+          ...currentState.liveMedia,
+          album_art_base64: fetchedArt,
+        };
+        if (lastKnownTrack && trackKey(lastKnownTrack.title, lastKnownTrack.artist) === key) {
+          lastKnownTrack = { ...lastKnownTrack, album_art_base64: fetchedArt };
+        }
+        currentState = {
+          ...currentState,
+          liveMedia: updatedMedia,
+          dynamicTheme: albumArtService.getColorTheme(title, artist, fetchedArt),
+        };
+        notifyListeners();
       }
-      currentState = {
-        ...currentState,
-        liveMedia: updatedMedia,
-        dynamicTheme: albumArtService.getColorTheme(title, artist, fetchedArt),
-      };
-      notifyListeners();
-    }
-  });
+    })
+    .catch(() => undefined)
+    .finally(() => {
+      // Keep the request deduplicated while it is active, but let the service's
+      // bounded negative cache decide when a failed lookup may be retried.
+      if (activeArtFetchKey === key) {
+        activeArtFetchKey = "";
+      }
+    });
 }
 
 function notifyListeners() {
   listeners.forEach((fn) => fn(currentState));
+}
+
+function notifyProgressListeners() {
+  const progress: MediaProgressState = {
+    currentSec: currentState.currentSec,
+    durationSec: currentState.durationSec,
+    progressPercent: currentState.progressPercent,
+    hasLiveMedia: currentState.hasLiveMedia,
+  };
+  progressListeners.forEach((fn) => fn(progress));
 }
 
 function updatePlaybackTicker() {
@@ -111,13 +159,17 @@ function updatePlaybackTicker() {
         const exactSec = Math.min(duration, Math.max(0, anchorPositionSec + elapsed));
         const pct = duration > 0 ? Math.min(100, Math.max(0, (exactSec / duration) * 100)) : 0;
 
+        const previousCurrentSec = currentState.currentSec;
         currentState = {
           ...currentState,
           currentSec: Math.floor(exactSec),
           progressPercent: pct,
         };
-        notifyListeners();
-      }, 250);
+        notifyProgressListeners();
+        if (currentState.currentSec !== previousCurrentSec) {
+          notifyListeners();
+        }
+      }, PROGRESS_TICK_MS);
     }
   } else {
     if (progressTimer !== null) {
@@ -134,28 +186,43 @@ function processIncomingSession(session: MediaSessionInfo | null) {
       disconnectGraceTimer = null;
     }
 
-    let title = session.title?.trim() || "";
-    let artist = session.artist?.trim() || "";
+    const incomingTitle = session.title?.trim() || "";
+    const incomingArtist = session.artist?.trim() || "";
+    let title = incomingTitle;
+    let artist = incomingArtist;
     let art: string | undefined = session.album_art_base64 || undefined;
 
     // If incoming title is generic (e.g. app name on pause), restore last known valid title/artist
     if (isGenericTitle(title) && lastKnownTrack && !isGenericTitle(lastKnownTrack.title)) {
       title = lastKnownTrack.title;
-      if (!artist || isGenericTitle(artist)) {
+      if (isGenericArtist(artist)) {
         artist = lastKnownTrack.artist;
       }
+    }
+
+    // Some players keep the title but briefly drop the artist while pausing or
+    // changing tracks. Restore it only when the title still identifies the
+    // same track; never borrow metadata from a different song.
+    if (
+      lastKnownTrack
+      && !isGenericTitle(title)
+      && isGenericArtist(artist)
+      && normaliseTrackPart(title) === normaliseTrackPart(lastKnownTrack.title)
+    ) {
+      artist = lastKnownTrack.artist;
     }
 
     const isSameTrack = Boolean(
       lastKnownTrack &&
       !isGenericTitle(title) &&
       !isGenericTitle(lastKnownTrack.title) &&
-      lastKnownTrack.title.trim().toLowerCase() === title.trim().toLowerCase()
+      trackKey(lastKnownTrack.title, lastKnownTrack.artist) === trackKey(title, artist)
     );
 
     // If incoming art is missing (e.g. stream dropped on pause), restore last known art only for same track
-    if (!art && lastKnownTrack && (isSameTrack || isGenericTitle(session.title))) {
-      art = lastKnownTrack.album_art_base64 || lastKnownArt;
+    if (!art && isSameTrack && lastKnownTrack) {
+      const sameTrackArt = trackKey(title, artist) === lastKnownArt?.key ? lastKnownArt.url : undefined;
+      art = lastKnownTrack.album_art_base64 || sameTrackArt;
     }
 
     // Check high-speed albumArtService cache if still missing
@@ -167,7 +234,7 @@ function processIncomingSession(session: MediaSessionInfo | null) {
     }
 
     if (art) {
-      lastKnownArt = art;
+      lastKnownArt = { key: trackKey(title, artist), url: art };
       albumArtService.setCached(title, artist, art);
     } else if (!isGenericTitle(title)) {
       triggerBackgroundArtFetch(title, artist);
@@ -254,6 +321,7 @@ function processIncomingSession(session: MediaSessionInfo | null) {
       hasLiveMedia: true,
     };
 
+    notifyProgressListeners();
     notifyListeners();
     updatePlaybackTicker();
     return;
@@ -266,11 +334,15 @@ function processIncomingSession(session: MediaSessionInfo | null) {
       disconnectGraceTimer = window.setTimeout(() => {
         disconnectGraceTimer = null;
         lastKnownTrack = null;
-        lastKnownArt = undefined;
+        lastKnownArt = null;
+        activeArtFetchKey = "";
+        artFetchAbortCtrl?.abort();
+        artFetchAbortCtrl = null;
         if (currentState.hasLiveMedia) {
           anchorPositionSec = 0;
           anchorTimestamp = performance.now();
           currentState = DEFAULT_STATE;
+          notifyProgressListeners();
           notifyListeners();
           updatePlaybackTicker();
         }
@@ -280,20 +352,23 @@ function processIncomingSession(session: MediaSessionInfo | null) {
   }
 
   lastKnownTrack = null;
-  lastKnownArt = undefined;
+  lastKnownArt = null;
 }
 
 async function fetchAndUpdate() {
-  if (listeners.size === 0) {
+  if (listeners.size === 0 || mediaFetchInFlight) {
     stopPolling();
     return;
   }
 
+  mediaFetchInFlight = true;
   try {
     const session = await tauriBridge.getMediaSessionInfo();
     processIncomingSession(session);
   } catch (err) {
     console.error("Error polling media session:", err);
+  } finally {
+    mediaFetchInFlight = false;
   }
 }
 
@@ -366,6 +441,7 @@ export function useMediaSession(enabled: boolean = true) {
       ...currentState,
       isPlaying: nextPlaying,
     };
+    notifyProgressListeners();
     notifyListeners();
     updatePlaybackTicker();
     tauriBridge.toggleMediaPlayPause().catch(console.error);
@@ -409,6 +485,7 @@ export function useMediaSession(enabled: boolean = true) {
       currentSec: boundedSec,
       progressPercent: pct,
     };
+    notifyProgressListeners();
     notifyListeners();
     tauriBridge.mediaSeek(boundedSec).catch(console.error);
   }, []);
@@ -429,4 +506,28 @@ export function useMediaSession(enabled: boolean = true) {
     seekTrack,
     focusMediaApp,
   };
+}
+
+export function useMediaProgress(): MediaProgressState {
+  const [progress, setProgress] = useState<MediaProgressState>({
+    currentSec: currentState.currentSec,
+    durationSec: currentState.durationSec,
+    progressPercent: currentState.progressPercent,
+    hasLiveMedia: currentState.hasLiveMedia,
+  });
+
+  useEffect(() => {
+    progressListeners.add(setProgress);
+    setProgress({
+      currentSec: currentState.currentSec,
+      durationSec: currentState.durationSec,
+      progressPercent: currentState.progressPercent,
+      hasLiveMedia: currentState.hasLiveMedia,
+    });
+    return () => {
+      progressListeners.delete(setProgress);
+    };
+  }, []);
+
+  return progress;
 }

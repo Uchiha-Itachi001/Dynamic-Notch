@@ -11,18 +11,15 @@
 
 @keyframes notchPillBounce {
   0% {
-    transform: scale3d(0.78, 0.65, 1);
-    opacity: 0.2;
-  }
-  48% {
-    transform: scale3d(1.055, 1.07, 1);
+    transform: scale3d(0.88, 0.88, 1);
     opacity: 1;
   }
-  74% {
-    transform: scale3d(0.985, 0.98, 1);
+  58% {
+    transform: scale3d(1.035, 1.05, 1);
+    opacity: 1;
   }
-  88% {
-    transform: scale3d(1.008, 1.006, 1);
+  82% {
+    transform: scale3d(0.988, 0.988, 1);
   }
   100% {
     transform: scale3d(1, 1, 1);
@@ -60,6 +57,8 @@
   justify-content: center;
   pointer-events: auto;
   user-select: none;
+  isolation: isolate;
+  will-change: transform, opacity;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Roboto, sans-serif;
   transition: opacity 0.2s cubic-bezier(0.16, 1, 0.3, 1),
               transform 0.25s cubic-bezier(0.16, 1, 0.3, 1);
@@ -122,13 +121,13 @@
 
 /* Base Ear Vector: Pure 1:1 Circular Arc Fillet (Tangential at top and side) */
 .notch-ear--left {
-  right: calc(100% - 0px);
+  right: calc(100% - 0.5px);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' preserveAspectRatio='none'%3E%3Cpath d='M0,0 A100,100 0 0,1 100,100 V0 Z' fill='%23000000'/%3E%3C/svg%3E");
 }
 
 /* Right Ear is a 100% exact mathematical horizontal mirror of left (Native Vector SVG, zero transform distortion) */
 .notch-ear--right {
-  left: calc(100% - 0px);
+  left: calc(100% - 0.5px);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' preserveAspectRatio='none'%3E%3Cpath d='M0,100 A100,100 0 0,1 100,0 H0 Z' fill='%23000000'/%3E%3C/svg%3E");
 }
 
@@ -155,10 +154,10 @@
   height: 8px;
 }
 .notch-split-secondary .notch-ear--left {
-  right: calc(100% - 0px);
+  right: calc(100% - 0.5px);
 }
 .notch-split-secondary .notch-ear--right {
-  left: calc(100% - 0px);
+  left: calc(100% - 0.5px);
 }
 
 /* ─── DynamicWin Solid Pitch-Black Body ───────────────────────────────────── */
@@ -184,12 +183,17 @@
   overflow: visible !important;
   cursor: pointer;
   pointer-events: auto;
+  backface-visibility: hidden;
 
-  transition: width var(--glace-duration-base) var(--glace-ease-spring),
-              height var(--glace-duration-base) var(--glace-ease-spring),
-              border-radius var(--glace-duration-base) var(--glace-ease-spring),
-              padding var(--glace-duration-base) var(--glace-ease-spring),
-              transform var(--glace-duration-fast) var(--glace-ease-spring) !important;
+  transition: width var(--notch-duration-bounce, 0.44s) var(--glace-ease-spring, cubic-bezier(0.34, 1.56, 0.64, 1)),
+              height var(--notch-duration-bounce, 0.44s) var(--glace-ease-spring, cubic-bezier(0.34, 1.56, 0.64, 1)),
+              min-width var(--notch-duration-bounce, 0.44s) var(--glace-ease-spring, cubic-bezier(0.34, 1.56, 0.64, 1)),
+              max-width var(--notch-duration-bounce, 0.44s) var(--glace-ease-spring, cubic-bezier(0.34, 1.56, 0.64, 1)),
+              min-height var(--notch-duration-bounce, 0.44s) var(--glace-ease-spring, cubic-bezier(0.34, 1.56, 0.64, 1)),
+              max-height var(--notch-duration-bounce, 0.44s) var(--glace-ease-spring, cubic-bezier(0.34, 1.56, 0.64, 1)),
+              border-radius var(--notch-duration-bounce, 0.44s) var(--glace-ease-spring, cubic-bezier(0.34, 1.56, 0.64, 1)),
+              padding var(--notch-duration-bounce, 0.44s) var(--glace-ease-spring, cubic-bezier(0.34, 1.56, 0.64, 1)),
+              transform var(--glace-duration-fast, 0.18s) var(--glace-ease-spring, cubic-bezier(0.34, 1.56, 0.64, 1)) !important;
 }
 
 .dynamic-notch,
@@ -220,6 +224,10 @@
   background: #000000;
 }
 
+.notch-bg-cover--tint .notch-media-thumbnail-bg {
+  filter: blur(14px) brightness(0.42) saturate(115%);
+}
+
 /* Song Thumbnail Artwork as Notch Background */
 .notch-media-thumbnail-bg {
   position: absolute;
@@ -231,6 +239,7 @@
   filter: blur(6px) brightness(0.62) saturate(130%);
   transform: scale(1.06);
   pointer-events: none;
+  will-change: transform, opacity;
 }
 
 /* Contrast Protection Overlay so all text and playback controls remain crystal sharp */
@@ -299,6 +308,7 @@
     transparent 360deg
   );
   filter: drop-shadow(0 0 5px var(--wave-color, rgba(34, 197, 94, 0.8)));
+  will-change: transform;
   animation: notchCometLeftLinear 2.6s linear infinite;
 }
 
@@ -320,6 +330,7 @@
     transparent 360deg
   );
   filter: drop-shadow(0 0 5px var(--wave-color, rgba(34, 197, 94, 0.8)));
+  will-change: transform;
   animation: notchCometRightLinear 2.6s linear infinite;
 }
 
@@ -417,12 +428,12 @@
 .dynamic-notch--compact {
   width: auto;
   min-width: 148px;
-  max-width: 180px;
+  max-width: 178px;
   height: 26px;
   padding: 0 12px;
   border-bottom-left-radius: 14px;
   border-bottom-right-radius: 14px;
-  animation: notchPillBounce var(--notch-duration-bounce, 0.44s) var(--notch-ease-spring, cubic-bezier(0.175, 0.885, 0.32, 1.275)) both;
+  animation: notchPillBounce var(--notch-duration-bounce, 0.44s) var(--glace-ease-spring, cubic-bezier(0.34, 1.56, 0.64, 1)) both;
 }
 
 .notch-compact-layout {
@@ -433,6 +444,7 @@
   justify-content: space-between;
   width: 100%;
   gap: 12px;
+  animation: notchContentFadeIn 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .notch-compact-left {
@@ -529,13 +541,13 @@
 
 .dynamic-notch--activity {
   width: auto;
-  min-width: 150px;
-  max-width: 185px;
-  height: 26px;
-  padding: 0 9px;
-  border-bottom-left-radius: 14px;
-  border-bottom-right-radius: 14px;
-  animation: notchPillBounce var(--notch-duration-bounce, 0.44s) var(--notch-ease-spring, cubic-bezier(0.175, 0.885, 0.32, 1.275)) both;
+  min-width: 198px;
+  max-width: 246px;
+  height: 30px;
+  padding: 0 10px;
+  border-bottom-left-radius: 16px;
+  border-bottom-right-radius: 16px;
+  animation: notchPillBounce var(--notch-duration-bounce, 0.44s) var(--glace-ease-spring, cubic-bezier(0.34, 1.56, 0.64, 1)) both;
 }
 
 .notch-activity-layout {
@@ -547,6 +559,7 @@
   width: 100%;
   gap: 6px;
   padding: 0 1px;
+  animation: notchContentFadeIn 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .notch-activity-left {
@@ -670,7 +683,8 @@
   gap: 16px; /* Compact separation between main notch and secondary notch */
   position: relative;
   top: 0;
-  transition: all var(--glace-duration-base) var(--glace-ease-spring) !important;
+  transition: transform var(--glace-duration-base) var(--glace-ease-spring),
+              opacity var(--glace-duration-base) var(--glace-ease-spring) !important;
 }
 
 
@@ -679,7 +693,13 @@
   border-bottom-left-radius: 14px;
   border-bottom-right-radius: 14px;
   animation: notchPillBounce var(--notch-duration-bounce, 0.44s) var(--notch-ease-spring, cubic-bezier(0.175, 0.885, 0.32, 1.275)) both;
-  transition: all var(--glace-duration-base) var(--glace-ease-spring) !important;
+  transition: width var(--glace-duration-base) var(--glace-ease-spring),
+              height var(--glace-duration-base) var(--glace-ease-spring),
+              min-width var(--glace-duration-base) var(--glace-ease-spring),
+              max-width var(--glace-duration-base) var(--glace-ease-spring),
+              padding var(--glace-duration-base) var(--glace-ease-spring),
+              border-radius var(--glace-duration-base) var(--glace-ease-spring),
+              transform var(--glace-duration-fast) var(--glace-ease-spring) !important;
 }
 
 /* Compact Left Section when Media is active on main (Matches Ref Image 3) */
@@ -767,7 +787,11 @@
   align-items: center;
   justify-content: center;
   animation: notchPillBounce var(--notch-duration-bounce, 0.44s) var(--notch-ease-spring, cubic-bezier(0.175, 0.885, 0.32, 1.275)) both;
-  transition: all var(--glace-duration-base) var(--glace-ease-spring) !important;
+  transition: width var(--glace-duration-base) var(--glace-ease-spring),
+              height var(--glace-duration-base) var(--glace-ease-spring),
+              padding var(--glace-duration-base) var(--glace-ease-spring),
+              border-radius var(--glace-duration-base) var(--glace-ease-spring),
+              transform var(--glace-duration-fast) var(--glace-ease-spring) !important;
 }
 
 .notch-mini-battery-ring {
@@ -889,8 +913,8 @@
   width: 348px;
   height: 148px;
   padding: 13px 18px 12px;
-  border-bottom-left-radius: 28px;
-  border-bottom-right-radius: 28px;
+  border-bottom-left-radius: 30px;
+  border-bottom-right-radius: 30px;
   cursor: default;
   display: flex;
   flex-direction: column;
@@ -930,19 +954,54 @@
 @keyframes notch-element-spring {
   0% {
     opacity: 0;
-    transform: scale(0.82) translateY(6px);
+    transform: scale(0.85) translateY(4px);
   }
   58% {
     opacity: 1;
-    transform: scale(1.045) translateY(-1.5px);
+    transform: scale(1.04) translateY(-1px);
   }
   80% {
-    transform: scale(0.985) translateY(0.5px);
+    transform: scale(0.99) translateY(0.3px);
   }
   100% {
     opacity: 1;
     transform: scale(1) translateY(0);
   }
+}
+
+/* Staggered spring bounce on active compact notch elements */
+.dynamic-notch--activity .notch-activity-left {
+  animation: notch-element-spring 0.38s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+.dynamic-notch--activity .notch-activity-middle {
+  animation: notch-element-spring 0.40s cubic-bezier(0.34, 1.56, 0.64, 1) 0.03s both;
+}
+
+.dynamic-notch--activity .notch-activity-right {
+  animation: notch-element-spring 0.42s cubic-bezier(0.34, 1.56, 0.64, 1) 0.06s both;
+}
+
+/* Staggered spring bounce on idle compact notch elements */
+.notch-compact-layout .notch-compact-left {
+  animation: notch-element-spring 0.38s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+.notch-compact-layout .notch-compact-right-morph {
+  animation: notch-element-spring 0.42s cubic-bezier(0.34, 1.56, 0.64, 1) 0.04s both;
+}
+
+/* Staggered spring bounce on split idle elements */
+.notch-split-main--default .notch-compact-left {
+  animation: notch-element-spring 0.38s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+.notch-split-main--default .notch-compact-right-morph {
+  animation: notch-element-spring 0.42s cubic-bezier(0.34, 1.56, 0.64, 1) 0.04s both;
+}
+
+.notch-split-secondary .notch-mini-battery-ring {
+  animation: notch-element-spring 0.40s cubic-bezier(0.34, 1.56, 0.64, 1) 0.03s both;
 }
 
 /* Staggered spring bounce on active expanded media card elements */
@@ -1153,18 +1212,18 @@
   box-shadow: 0 0 5px var(--wave-glow, rgba(14, 165, 233, 0.45));
   transform-origin: center center;
   transform: scaleY(0.25);
-  animation: notchWaveMiddleAnim 1.4s ease-in-out infinite alternate;
+  animation: notchWaveMiddleAnim 0.88s ease-in-out infinite;
   transition: background 0.8s ease, box-shadow 0.8s ease;
 }
 
-.notch-wave-bar:nth-child(1) { animation-duration: 1.25s; animation-delay: 0.05s; }
-.notch-wave-bar:nth-child(2) { animation-duration: 1.65s; animation-delay: 0.28s; }
-.notch-wave-bar:nth-child(3) { animation-duration: 1.15s; animation-delay: 0.15s; }
-.notch-wave-bar:nth-child(4) { animation-duration: 1.45s; animation-delay: 0.38s; }
-.notch-wave-bar:nth-child(5) { animation-duration: 1.30s; animation-delay: 0.10s; }
+.notch-wave-bar:nth-child(1) { animation-name: notchWaveSideAnim; animation-duration: 0.92s; animation-delay: -0.18s; }
+.notch-wave-bar:nth-child(2) { animation-name: notchWaveMiddleAnim; animation-duration: 0.78s; animation-delay: -0.46s; }
+.notch-wave-bar:nth-child(3) { animation-name: notchWaveSideAnim; animation-duration: 1.04s; animation-delay: -0.72s; }
+.notch-wave-bar:nth-child(4) { animation-name: notchWaveMiddleAnim; animation-duration: 0.84s; animation-delay: -0.31s; }
+.notch-wave-bar:nth-child(5) { animation-name: notchWaveSideAnim; animation-duration: 0.96s; animation-delay: -0.59s; }
 
 .notch-equalizer-wave--paused .notch-wave-bar {
-  animation-play-state: paused !important;
+  animation: none !important;
   transform: scaleY(0.25) !important;
   opacity: 0.55;
 }
@@ -1212,7 +1271,7 @@
   height: 100%;
   background: #ffffff;
   border-radius: 3px;
-  transition: width 0.1s linear;
+  transition: width 0.28s linear;
 }
 
 .notch-scrubber-thumb {
@@ -1225,7 +1284,7 @@
   transform: translate(-50%, -50%);
   box-shadow: 0 0 6px rgba(255, 255, 255, 0.6);
   pointer-events: none;
-  transition: left 0.1s linear, transform 0.15s ease;
+  transition: left 0.28s linear, transform 0.15s ease;
 }
 
 .notch-scrubber-track:hover .notch-scrubber-thumb {
@@ -1404,9 +1463,17 @@
 }
 
 @keyframes notchWaveMiddleAnim {
-  0% { transform: scaleY(0.2); }
-  50% { transform: scaleY(0.95); }
-  100% { transform: scaleY(0.4); }
+  0%, 100% { transform: scaleY(0.24); }
+  28% { transform: scaleY(0.96); }
+  56% { transform: scaleY(0.42); }
+  80% { transform: scaleY(0.78); }
+}
+
+@keyframes notchWaveSideAnim {
+  0%, 100% { transform: scaleY(0.32); }
+  24% { transform: scaleY(0.68); }
+  52% { transform: scaleY(0.22); }
+  78% { transform: scaleY(0.92); }
 }
 
 /* ─── State 6: Full Expanded Apple Concentric Activity Rings Island (Exact Media Player Size: 348px × 148px) ── */
@@ -1415,8 +1482,8 @@
   width: 348px;
   height: 148px;
   padding: 7px 16px 11px;
-  border-bottom-left-radius: 28px;
-  border-bottom-right-radius: 28px;
+  border-bottom-left-radius: 30px;
+  border-bottom-right-radius: 30px;
   background: #000000 !important;
   cursor: default;
   display: flex;
@@ -2181,7 +2248,7 @@
   font-weight: 700;
   letter-spacing: 0.04em;
   cursor: pointer;
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: background-color 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s cubic-bezier(0.16, 1, 0.3, 1), color 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s cubic-bezier(0.16, 1, 0.3, 1), transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
   line-height: 1;
@@ -2251,7 +2318,7 @@
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: background-color 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s cubic-bezier(0.16, 1, 0.3, 1), color 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s cubic-bezier(0.16, 1, 0.3, 1), transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
 }
@@ -2311,7 +2378,7 @@
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: background-color 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s cubic-bezier(0.16, 1, 0.3, 1), color 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s cubic-bezier(0.16, 1, 0.3, 1), transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
 }
@@ -2826,7 +2893,7 @@
   font-weight: 600;
   color: #e2e8f0;
   cursor: default;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
 }
 
 .bento-glance-pill--vol {
@@ -3084,7 +3151,7 @@
   gap: 9px;
   cursor: pointer;
   padding: 0 12px;
-  transition: all 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: background-color 0.18s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.18s cubic-bezier(0.16, 1, 0.3, 1), color 0.18s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.18s cubic-bezier(0.16, 1, 0.3, 1), transform 0.18s cubic-bezier(0.16, 1, 0.3, 1);
   font-family: inherit;
   z-index: 1;
 }
@@ -3153,7 +3220,7 @@
   gap: 9px;
   cursor: pointer;
   text-align: left;
-  transition: all 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: background-color 0.18s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.18s cubic-bezier(0.16, 1, 0.3, 1), color 0.18s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.18s cubic-bezier(0.16, 1, 0.3, 1), transform 0.18s cubic-bezier(0.16, 1, 0.3, 1);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
 }
 
@@ -3189,7 +3256,7 @@
   justify-content: center;
   flex-shrink: 0;
   color: #f1f5f9;
-  transition: all 0.18s ease;
+  transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease;
 }
 
 .notch-ctrl-tile:hover .notch-ctrl-icon-box {
@@ -3256,7 +3323,7 @@
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
   box-sizing: border-box;
   overflow: hidden;
-  transition: all 0.2s ease;
+  transition: background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease, opacity 0.2s ease;
 }
 
 .bento-card:hover {
@@ -3674,7 +3741,7 @@
   justify-content: center;
   cursor: pointer;
   border-radius: 50%;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, color 0.15s ease, transform 0.15s ease, opacity 0.15s ease;
 }
 
 .bento-vinyl-btn:hover {
@@ -3727,7 +3794,7 @@
   flex-direction: column;
   gap: 4px;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease;
 }
 
 .notch-ws-card:hover {
@@ -3803,7 +3870,7 @@
   height: 6px;
   border-radius: 50%;
   background: #64748b;
-  transition: all 0.2s ease;
+  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease;
 }
 
 .notch-ai-live-dot--active {
@@ -3846,7 +3913,7 @@
   font-size: 9.5px;
   font-weight: 500;
   cursor: pointer;
-  transition: all 0.16s ease;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
 }
 
 .notch-ai-refresh-btn:hover {
@@ -4032,7 +4099,7 @@
   padding: 3px 7px;
   border-radius: 999px;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
 }
 
 .notch-ai-btn:hover {
@@ -4053,7 +4120,7 @@
   padding: 1px 6px;
   margin-left: 2px;
   cursor: pointer;
-  transition: all 0.16s ease;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
 }
 
 .notch-compact-ai-pill:hover {
@@ -4205,7 +4272,7 @@
 .notch-split-secondary.notch-split-secondary--volume {
   min-width: 48px;
   padding: 0 4px;
-  transition: all 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: min-width 0.22s cubic-bezier(0.16, 1, 0.3, 1), padding 0.22s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 /* ─── OSD: Brightness slider layout ─────────────────────────────── */
@@ -4401,7 +4468,7 @@
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, color 0.15s ease, transform 0.15s ease, opacity 0.15s ease;
   color: #fff;
 }
 
@@ -4481,7 +4548,7 @@
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, color 0.15s ease, transform 0.15s ease, opacity 0.15s ease;
 }
 
 .osd-rec-btn:hover {
@@ -4732,36 +4799,49 @@
 
 /* 360-degree border radius and zero shadow */
 .dynamic-notch-wrapper--island .dynamic-notch {
-  transform-origin: center center !important;
-  border-top-left-radius: 18px !important;
-  border-top-right-radius: 18px !important;
-  border-bottom-left-radius: 18px !important;
-  border-bottom-right-radius: 18px !important;
-  border-radius: 18px !important;
+  transform-origin: top center !important;
+  border-radius: 999px !important;
   background: #000000 !important;
   box-shadow: none !important;
+  transition: width var(--notch-duration-bounce, 0.44s) var(--glace-ease-spring, cubic-bezier(0.34, 1.56, 0.64, 1)),
+              height var(--notch-duration-bounce, 0.44s) var(--glace-ease-spring, cubic-bezier(0.34, 1.56, 0.64, 1)),
+              min-width var(--notch-duration-bounce, 0.44s) var(--glace-ease-spring, cubic-bezier(0.34, 1.56, 0.64, 1)),
+              max-width var(--notch-duration-bounce, 0.44s) var(--glace-ease-spring, cubic-bezier(0.34, 1.56, 0.64, 1)),
+              min-height var(--notch-duration-bounce, 0.44s) var(--glace-ease-spring, cubic-bezier(0.34, 1.56, 0.64, 1)),
+              max-height var(--notch-duration-bounce, 0.44s) var(--glace-ease-spring, cubic-bezier(0.34, 1.56, 0.64, 1)),
+              border-radius var(--notch-duration-bounce, 0.44s) var(--glace-ease-spring, cubic-bezier(0.34, 1.56, 0.64, 1)),
+              padding var(--notch-duration-bounce, 0.44s) var(--glace-ease-spring, cubic-bezier(0.34, 1.56, 0.64, 1)),
+              transform var(--glace-duration-fast, 0.18s) var(--glace-ease-spring, cubic-bezier(0.34, 1.56, 0.64, 1)) !important;
 }
 
-/* Plump authentic 35px height for compact idle and media states */
-.dynamic-notch-wrapper--island .dynamic-notch--compact,
-.dynamic-notch-wrapper--island .dynamic-notch--activity,
+/* Plump authentic height for compact idle and media states */
 .dynamic-notch-wrapper--island .dynamic-notch--osd {
   height: 35px !important;
   min-height: 35px !important;
+  max-height: 35px !important;
   border-radius: 18px !important;
   padding: 0 14px !important;
 }
 
 .dynamic-notch-wrapper--island .dynamic-notch--compact {
-  min-width: 175px !important;
-  max-width: 215px !important;
+  height: 32px !important;
+  min-height: 32px !important;
+  max-height: 32px !important;
+  border-radius: 999px !important;
+  padding: 0 13px !important;
+  min-width: 168px !important;
+  max-width: 205px !important;
   animation: islandPillBounce var(--notch-duration-bounce, 0.44s) var(--glace-ease-spring, cubic-bezier(0.34, 1.56, 0.64, 1)) both !important;
 }
 
 .dynamic-notch-wrapper--island .dynamic-notch--activity {
-  min-width: 205px !important;
-  max-width: 255px !important;
-  padding: 0 12px 0 7px !important;
+  height: 37px !important;
+  min-height: 37px !important;
+  max-height: 37px !important;
+  border-radius: 999px !important;
+  min-width: 226px !important;
+  max-width: 276px !important;
+  padding: 0 12px 0 8px !important;
   animation: islandPillBounce var(--notch-duration-bounce, 0.44s) var(--glace-ease-spring, cubic-bezier(0.34, 1.56, 0.64, 1)) both !important;
 }
 
@@ -4774,23 +4854,20 @@
   height: 23px !important;
   border-radius: 50% !important;
   overflow: hidden !important;
-  animation: notchElementPop 0.36s var(--notch-ease-spring, cubic-bezier(0.175, 0.885, 0.32, 1.275)) both !important;
+  animation: notch-element-spring 0.38s cubic-bezier(0.34, 1.56, 0.64, 1) both !important;
 }
 
 @keyframes islandPillBounce {
   0% {
-    transform: scale3d(0.80, 0.72, 1);
-    opacity: 0.25;
-  }
-  48% {
-    transform: scale3d(1.048, 1.055, 1);
+    transform: scale3d(0.88, 0.88, 1);
     opacity: 1;
   }
-  74% {
-    transform: scale3d(0.988, 0.985, 1);
+  58% {
+    transform: scale3d(1.038, 1.05, 1);
+    opacity: 1;
   }
-  88% {
-    transform: scale3d(1.006, 1.004, 1);
+  82% {
+    transform: scale3d(0.988, 0.988, 1);
   }
   100% {
     transform: scale3d(1, 1, 1);
@@ -4824,7 +4901,8 @@
 .dynamic-notch-wrapper--island .dynamic-notch--calendar,
 .dynamic-notch-wrapper--island .dynamic-notch--bluetooth-expanded,
 .dynamic-notch-wrapper--island .dynamic-notch--hardware-expanded {
-  border-radius: 22px !important;
+  transform-origin: top center !important;
+  border-radius: 30px !important;
   box-shadow: none !important;
 }
 
@@ -4988,14 +5066,14 @@
 @keyframes morphNotchToIslandActivity {
   0% {
     width: auto;
-    min-width: 150px;
-    max-width: 185px;
-    height: 26px;
+    min-width: 198px;
+    max-width: 246px;
+    height: 30px;
     border-top-left-radius: 0;
     border-top-right-radius: 0;
-    border-bottom-left-radius: 14px;
-    border-bottom-right-radius: 14px;
-    padding: 0 9px;
+    border-bottom-left-radius: 16px;
+    border-bottom-right-radius: 16px;
+    padding: 0 10px;
     animation-timing-function: cubic-bezier(0.38, 0, 0.24, 1);
   }
   16% {
@@ -5017,20 +5095,20 @@
   }
   78% {
     width: auto;
-    min-width: 210px;
-    max-width: 262px;
-    height: 35px;
-    border-radius: 18px;
-    padding: 0 12px 0 7px;
+    min-width: 230px;
+    max-width: 280px;
+    height: 37px;
+    border-radius: 999px;
+    padding: 0 12px 0 8px;
     animation-timing-function: cubic-bezier(0.25, 1, 0.5, 1);
   }
   90%, 100% {
     width: auto;
-    min-width: 205px;
-    max-width: 255px;
-    height: 35px;
-    border-radius: 18px;
-    padding: 0 12px 0 7px;
+    min-width: 226px;
+    max-width: 276px;
+    height: 37px;
+    border-radius: 999px;
+    padding: 0 12px 0 8px;
   }
 }
 
@@ -5212,11 +5290,11 @@
 @keyframes morphIslandToNotchActivity {
   0% {
     width: auto;
-    min-width: 205px;
-    max-width: 255px;
-    height: 35px;
-    border-radius: 18px;
-    padding: 0 12px 0 7px;
+    min-width: 226px;
+    max-width: 276px;
+    height: 37px;
+    border-radius: 999px;
+    padding: 0 12px 0 8px;
     animation-timing-function: cubic-bezier(0.38, 0, 0.24, 1);
   }
   16% {
@@ -5240,35 +5318,35 @@
     width: 35px;
     min-width: 35px;
     max-width: 35px;
-    height: 26px;
+    height: 30px;
     border-top-left-radius: 0;
     border-top-right-radius: 0;
-    border-bottom-left-radius: 14px;
-    border-bottom-right-radius: 14px;
-    padding: 0 9px;
+    border-bottom-left-radius: 16px;
+    border-bottom-right-radius: 16px;
+    padding: 0 10px;
   }
   78% {
     width: auto;
-    min-width: 154px;
-    max-width: 188px;
-    height: 26px;
+    min-width: 204px;
+    max-width: 252px;
+    height: 30px;
     border-top-left-radius: 0;
     border-top-right-radius: 0;
-    border-bottom-left-radius: 14px;
-    border-bottom-right-radius: 14px;
-    padding: 0 9px;
+    border-bottom-left-radius: 16px;
+    border-bottom-right-radius: 16px;
+    padding: 0 10px;
     animation-timing-function: cubic-bezier(0.25, 1, 0.5, 1);
   }
   90%, 100% {
     width: auto;
-    min-width: 150px;
-    max-width: 185px;
-    height: 26px;
+    min-width: 198px;
+    max-width: 246px;
+    height: 30px;
     border-top-left-radius: 0;
     border-top-right-radius: 0;
-    border-bottom-left-radius: 14px;
-    border-bottom-right-radius: 14px;
-    padding: 0 9px;
+    border-bottom-left-radius: 16px;
+    border-bottom-right-radius: 16px;
+    padding: 0 10px;
   }
 }
 
@@ -5418,6 +5496,27 @@
   border-radius: inherit !important;
 }
 
+/* Keep interaction transitions on compositor-friendly properties. This
+   prevents a hover state from accidentally animating layout or text metrics. */
+.dynamic-notch button,
+.dynamic-notch [role="button"],
+.dynamic-notch .notch-ws-card,
+.dynamic-notch .notch-ctrl-tile,
+.dynamic-notch .bento-glance-pill {
+  transition-property: background-color, border-color, color, box-shadow, transform, opacity, filter;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
 @keyframes morphThumbCircleToSquircle {
   0%, 16% {
     width: 23px;
@@ -5442,8 +5541,3 @@
     border-radius: 3.5px;
   }
 }
-
-
-
-
-

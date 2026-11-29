@@ -2,6 +2,16 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
 import { SystemMetrics, MediaSessionInfo, BluetoothDevice } from "../types";
 
+export interface NotchRegion {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  topRadius: number;
+  bottomRadius: number;
+  earSize: number;
+}
+
 export interface DownloadActivity {
   active: boolean;
   filename: string;
@@ -141,6 +151,14 @@ export const tauriBridge = {
   },
 
   // Dynamic notch window expansion & peek
+  setNotchRegion: async (regions: NotchRegion[]): Promise<void> => {
+    await invoke("set_notch_region", { regions, scaleFactor: window.devicePixelRatio });
+  },
+
+  onNotchOutsidePointerDown: (callback: () => void): Promise<UnlistenFn> => {
+    return listen("notch-outside-pointer-down", callback);
+  },
+
   setNotchExpanded: async (expanded: boolean): Promise<void> => {
     try {
       await invoke("set_notch_expanded", { expanded });
@@ -165,13 +183,6 @@ export const tauriBridge = {
     }
   },
 
-  launchApp: async (cmd: string): Promise<void> => {
-    try {
-      await invoke("launch_app", { cmd });
-    } catch (e) {
-      console.error("launchApp error:", e);
-    }
-  },
 
   openWindowsSettings: async (): Promise<void> => {
     try {
@@ -225,7 +236,7 @@ export const tauriBridge = {
     }
   },
 
-  broadcastSettingChange: async (key: string, value: any): Promise<void> => {
+  broadcastSettingChange: async (key: string, value: unknown): Promise<void> => {
     try {
       await invoke("broadcast_setting_change", { key, value });
     } catch (e) {
@@ -264,4 +275,3 @@ export const tauriBridge = {
     });
   },
 };
-

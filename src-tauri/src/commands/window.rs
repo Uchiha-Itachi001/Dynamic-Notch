@@ -1,6 +1,11 @@
 use crate::services::window_manager;
 
 #[tauri::command]
+pub fn set_notch_region(regions: Vec<crate::services::notch_geometry::NotchRegion>, scale_factor: f64) -> Result<(), String> {
+    window_manager::set_regions(regions, scale_factor)
+}
+
+#[tauri::command]
 pub fn set_notch_expanded(expanded: bool) {
     window_manager::set_expanded(expanded);
 }
@@ -18,73 +23,6 @@ pub fn set_notch_hover_active(app: tauri::AppHandle, hovered: bool, peek_key: Op
 #[link(name = "user32")]
 extern "system" {
     fn LockWorkStation() -> windows::core::BOOL;
-}
-
-#[tauri::command]
-pub fn launch_app(cmd: String) -> Result<(), String> {
-    let trimmed = cmd.trim();
-    if trimmed.is_empty() {
-        return Ok(());
-    }
-
-    // Security Hardening:
-    // 1. Enforce length boundary
-    if trimmed.len() > 260 {
-        return Err("Command exceeds maximum allowed length".to_string());
-    }
-
-    // 2. Reject shell injection & control metacharacters
-    const FORBIDDEN_CHARS: &[char] = &['&', '|', ';', '>', '<', '`', '$', '%', '^', '"', '\'', '\r', '\n', '\t', '\0'];
-    if trimmed.chars().any(|c| FORBIDDEN_CHARS.contains(&c) || c.is_control()) {
-        return Err("Disallowed shell metacharacters detected".to_string());
-    }
-
-    // 3. Reject directory traversal
-    if trimmed.contains("..") {
-        return Err("Directory traversal is forbidden".to_string());
-    }
-
-    // 4. Validate schema/target format:
-    // Only permit safe URI schemes or standalone trusted app executables (no path delimiters)
-    let is_safe_uri = trimmed.starts_with("https://")
-        || trimmed.starts_with("http://")
-        || trimmed.starts_with("spotify:")
-        || trimmed.starts_with("ms-settings:");
-
-    let is_safe_app_name = !trimmed.contains('/')
-        && !trimmed.contains('\\')
-        && trimmed.ends_with(".exe")
-        && trimmed.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-');
-
-    if !is_safe_uri && !is_safe_app_name {
-        return Err("Target is not in the allowlist of safe applications or protocols".to_string());
-    }
-
-    // 5. Execute via ShellExecuteW directly — NEVER invoking cmd.exe shell interpreter
-    let mut wide: Vec<u16> = trimmed.encode_utf16().collect();
-    wide.push(0);
-
-    unsafe {
-        use windows::core::PCWSTR;
-        use windows::Win32::UI::Shell::ShellExecuteW;
-        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-
-        let result = ShellExecuteW(
-            None,
-            windows::core::w!("open"),
-            PCWSTR(wide.as_ptr()),
-            None,
-            None,
-            SW_SHOWNORMAL,
-        );
-
-        // ShellExecute returns HINSTANCE > 32 on success
-        if (result.0 as isize) <= 32 {
-            return Err("Failed to launch target application via Windows Shell".to_string());
-        }
-    }
-
-    Ok(())
 }
 
 #[tauri::command]
@@ -144,12 +82,25 @@ pub fn open_settings_window(app_handle: tauri::AppHandle) -> Result<(), String> 
 }
 
 #[tauri::command]
-pub fn broadcast_setting_change(app_handle: tauri::AppHandle, key: String, value: serde_json::Value) {
+pub fn broadcast_setting_change(
+    app_handle: tauri::AppHandle,
+    key: String,
+    value: serde_json::Value,
+) -> Result<(), String> {
+    let valid = match key.as_str() {
+        "expandOnHover" => value.is_boolean(),
+        "peekKey" => matches!(value.as_str(), Some("Shift" | "Control")),
+        "mediaBgMode" => matches!(value.as_str(), Some("cover" | "tint" | "plain")),
+        "displayStyle" => matches!(value.as_str(), Some("notch" | "island")),
+        _ => false,
+    };
+    if !valid {
+        return Err("Unsupported or malformed setting update.".to_string());
+    }
+
     use tauri::Emitter;
-    let _ = app_handle.emit("notch-settings-updated", serde_json::json!({
+    app_handle.emit("notch-settings-updated", serde_json::json!({
         "key": key,
         "value": value
-    }));
+    })).map_err(|error| error.to_string())
 }
-
-

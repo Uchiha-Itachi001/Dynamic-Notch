@@ -792,18 +792,15 @@
 
 @keyframes notchPillBounce {
   0% {
-    transform: scale3d(0.78, 0.65, 1);
-    opacity: 0.2;
-  }
-  48% {
-    transform: scale3d(1.055, 1.07, 1);
+    transform: scale3d(0.88, 0.88, 1);
     opacity: 1;
   }
-  74% {
-    transform: scale3d(0.985, 0.98, 1);
+  58% {
+    transform: scale3d(1.035, 1.05, 1);
+    opacity: 1;
   }
-  88% {
-    transform: scale3d(1.008, 1.006, 1);
+  82% {
+    transform: scale3d(0.988, 0.988, 1);
   }
   100% {
     transform: scale3d(1, 1, 1);

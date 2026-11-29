@@ -27,7 +27,6 @@ pub fn run() {
     std::env::set_var("WEBVIEW2_DEFAULT_BACKGROUND_COLOR", "0");
 
     let app = tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             commands::media::media_toggle_play_pause,
             commands::media::media_next_track,
@@ -44,9 +43,9 @@ pub fn run() {
             commands::system::get_auto_start_status,
             commands::system::set_auto_start,
             commands::window::set_notch_expanded,
+            commands::window::set_notch_region,
             commands::window::set_notch_peek,
             commands::window::set_notch_hover_active,
-            commands::window::launch_app,
             commands::window::open_windows_settings,
             commands::window::power_action,
             commands::window::exit_app,
@@ -121,18 +120,6 @@ pub fn run() {
             services::system_events::start(app.handle().clone());
             services::activity::start(app.handle().clone());
             services::fullscreen::start(app.handle().clone());
-
-            // Background RAM trimmer: flushes unused heap pages every 45s
-            std::thread::spawn(|| {
-                use windows::Win32::System::ProcessStatus::EmptyWorkingSet;
-                use windows::Win32::System::Threading::GetCurrentProcess;
-                loop {
-                    std::thread::sleep(std::time::Duration::from_secs(45));
-                    unsafe {
-                        let _ = EmptyWorkingSet(GetCurrentProcess());
-                    }
-                }
-            });
 
             Ok(())
         })

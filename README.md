@@ -22,8 +22,9 @@ A lightweight, standalone Windows Dynamic Island built with **Rust (Tauri 2.0)**
   - Moving light comet border beam around the notch perimeter.
   - Ambient background album artwork blur with vertical gradient mask.
   - 100% click-through outside the notch: Win32 `SetWindowRgn` ensures you can click all background windows, tabs, and buttons without interference.
-  - **Shift-to-Peek**: Hold Shift while hovering compact notch to peek through and click background windows.
-  - Click-outside backdrop collapse with smooth spring animation physics.
+  - **Shift-to-Peek**: Hold the configured Peek key over either the compact or expanded notch to click background windows.
+  - One continuous surface expands and contracts, with a native interaction region that follows its rounded outline throughout the animation.
+  - Clicking outside collapses the panel while the same click reaches the application underneath.
 
 ## Quick Start
 

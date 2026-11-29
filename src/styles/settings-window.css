@@ -109,7 +109,7 @@ body, html {
   border: none;
   width: 100%;
   text-align: left;
-  transition: all 0.16s ease;
+  transition: background-color 0.16s ease, color 0.16s ease, transform 0.16s ease, opacity 0.16s ease;
   font-family: inherit;
 }
 
@@ -380,7 +380,7 @@ body, html {
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
   font-family: inherit;
 }
 
@@ -404,7 +404,7 @@ body, html {
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -435,4 +435,3 @@ body, html {
   border: 1px solid rgba(16, 185, 129, 0.32);
   color: #34d399;
 }
-

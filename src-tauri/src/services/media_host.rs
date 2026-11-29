@@ -66,9 +66,8 @@ static MEDIA_CACHE: Mutex<MediaCache> = Mutex::new(MediaCache {
     last_active_time: None,
 });
 
-struct SendThumb(windows::Storage::Streams::IRandomAccessStreamReference);
+struct SendThumb(windows::Win32::System::WinRT::IAgileReference);
 unsafe impl Send for SendThumb {}
-unsafe impl Sync for SendThumb {}
 
 #[derive(Debug, Clone)]
 #[allow(dead_code)]
@@ -80,8 +79,26 @@ pub struct ExtractedThumbnail {
 }
 
 impl SendThumb {
+    pub fn from(reference: windows::Storage::Streams::IRandomAccessStreamReference) -> Option<Self> {
+        use windows::core::Interface;
+        use windows::Win32::System::WinRT::{RoGetAgileReference, AGILEREFERENCE_DEFAULT};
+
+        unsafe {
+            RoGetAgileReference(
+                AGILEREFERENCE_DEFAULT,
+                &windows::Storage::Streams::IRandomAccessStreamReference::IID,
+                &reference,
+            ).ok().map(Self)
+        }
+    }
+
     pub fn extract(&self) -> Option<ExtractedThumbnail> {
-        extract_thumbnail_base64(&self.0)
+        unsafe {
+            self.0
+                .Resolve::<windows::Storage::Streams::IRandomAccessStreamReference>()
+                .ok()
+                .and_then(|reference| extract_thumbnail_base64(&reference))
+        }
     }
 }
 
@@ -89,8 +106,8 @@ struct ArtCacheEntry {
     title: String,
     artist: String,
     art_base64: Option<String>,
-    #[allow(dead_code)]
-    is_app_icon: bool,
+    attempts: u8,
+    retry_after: Instant,
 }
 
 static ART_CACHE: Mutex<Option<ArtCacheEntry>> = Mutex::new(None);
@@ -304,7 +321,7 @@ fn extract_thumbnail_base64(thumb_ref: &windows::Storage::Streams::IRandomAccess
 
     let stream = thumb_ref.OpenReadAsync().ok()?.get().ok()?;
     let size = stream.Size().ok()? as usize;
-    if size == 0 || size > 8 * 1024 * 1024 {
+    if size == 0 || size > 4 * 1024 * 1024 {
         return None;
     }
 
@@ -318,12 +335,14 @@ fn extract_thumbnail_base64(thumb_ref: &windows::Storage::Streams::IRandomAccess
     let mut bytes = vec![0u8; size];
     reader.ReadBytes(&mut bytes).ok()?;
 
-    let mime = if bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47]) {
+    let mime = if bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) {
         "image/png"
-    } else if bytes.starts_with(&[0x52, 0x49, 0x46, 0x46]) {
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        "image/jpeg"
+    } else if bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" {
         "image/webp"
     } else {
-        "image/jpeg"
+        return None;
     };
 
     let (width, height, is_app_icon) = inspect_image_dimensions(&bytes);
@@ -615,10 +634,10 @@ fn scan_win32_media_players() -> Option<MediaSessionInfo> {
 pub fn get_current_media_session() -> Option<MediaSessionInfo> {
     let now = Instant::now();
 
-    // 1. Check TTL cache snapshot (450ms) to serve concurrent UI widgets without COM churn
+    // 1. Check TTL cache snapshot to serve concurrent UI widgets without COM churn
     if let Ok(guard) = MEDIA_CACHE.lock() {
         if let Some(last_time) = guard.last_fetch {
-            if now.duration_since(last_time) < Duration::from_millis(450) {
+            if now.duration_since(last_time) < Duration::from_millis(750) {
                 return guard.cached_session.clone();
             }
         }
@@ -719,7 +738,7 @@ pub fn get_current_media_session() -> Option<MediaSessionInfo> {
                 let t = p.Title().map(|s| s.to_string()).unwrap_or_default();
                 let a = p.Artist().map(|s| s.to_string()).unwrap_or_default();
                 let alb = p.AlbumTitle().map(|s| s.to_string()).ok();
-                let thumb = p.Thumbnail().ok().map(SendThumb);
+                let thumb = p.Thumbnail().ok().and_then(SendThumb::from);
                 (t, a, alb, thumb)
             } else {
                 (String::new(), String::new(), None, None)
@@ -758,6 +777,25 @@ pub fn get_current_media_session() -> Option<MediaSessionInfo> {
                 if is_generic {
                     if let Some(b_title) = find_matching_browser_title(&app_id_lower) {
                         title = b_title;
+                    }
+                }
+
+                // GSMTC sometimes keeps the browser suffix in the media
+                // property even though the browser window title contains the
+                // clean song name. Strip only known browser/YouTube suffixes;
+                // never replace a valid non-browser track with a tab title.
+                let raw_title_lower = raw_title.to_lowercase();
+                if raw_title_lower.contains("youtube")
+                    || raw_title_lower.ends_with(" - google chrome")
+                    || raw_title_lower.ends_with(" - microsoft edge")
+                    || raw_title_lower.ends_with(" - brave")
+                    || raw_title_lower.ends_with(" - mozilla firefox")
+                {
+                    if let Some(clean_browser_title) = extract_browser_media_title(&raw_title) {
+                        let cleaned = clean_media_title(&clean_browser_title);
+                        if !cleaned.is_empty() {
+                            title = cleaned;
+                        }
                     }
                 }
             }
@@ -851,7 +889,7 @@ pub fn get_current_media_session() -> Option<MediaSessionInfo> {
                 if duration_sec == 0 {
                     if let Ok(guard) = LAST_VALID_TRACK.lock() {
                         if let Some(ref last) = *guard {
-                            if last.title == title {
+                            if last.title == title && last.artist == artist {
                                 duration_sec = last.duration_sec;
                                 duration_ms = last.duration_ms;
                                 if current_sec == 0 && last.current_sec > 0 {
@@ -874,10 +912,10 @@ pub fn get_current_media_session() -> Option<MediaSessionInfo> {
                 if let Ok(art_guard) = ART_CACHE.lock() {
                     if let Some(ref entry) = *art_guard {
                         if entry.title == title && entry.artist == artist {
-                            // Already evaluated for this exact track
-                            // If it was an app icon, art_base64 is None (never passed to UI).
-                            // If it was a real thumbnail, art_base64 is Some(data_uri).
                             album_art_base64 = entry.art_base64.clone();
+                            needs_spawn = entry.art_base64.is_none()
+                                && entry.attempts < 3
+                                && Instant::now() >= entry.retry_after;
                         } else {
                             needs_spawn = true;
                         }
@@ -912,6 +950,12 @@ pub fn get_current_media_session() -> Option<MediaSessionInfo> {
                         if should_spawn {
                             let t_clone = title.clone();
                             let a_clone = artist.clone();
+                            let attempt = ART_CACHE.lock()
+                                .ok()
+                                .and_then(|guard| guard.as_ref()
+                                    .filter(|entry| entry.title == t_clone && entry.artist == a_clone)
+                                    .map(|entry| entry.attempts.saturating_add(1)))
+                                .unwrap_or(1);
                             // Small stack: art extraction is I/O-bound, not recursion-heavy
                             let _ = std::thread::Builder::new()
                                 .stack_size(256 * 1024)
@@ -928,9 +972,11 @@ pub fn get_current_media_session() -> Option<MediaSessionInfo> {
                                     (None, false)
                                 };
 
-                                // If initially Chromium sent an app icon, sleep 400ms once in background to let real video thumbnail load
+                                // Chromium often exposes its app icon before the real
+                                // thumbnail. Give the media provider a second chance
+                                // without retrying forever.
                                 if is_icon {
-                                    std::thread::sleep(Duration::from_millis(400));
+                                    std::thread::sleep(Duration::from_millis(500));
                                     if let Some(second_try) = send_thumb.extract() {
                                         if !second_try.is_app_icon {
                                             art_val = Some(second_try.base64);
@@ -939,19 +985,35 @@ pub fn get_current_media_session() -> Option<MediaSessionInfo> {
                                     }
                                 }
 
+                                let retry_after = Instant::now()
+                                    + if art_val.is_none() && attempt < 3 {
+                                        Duration::from_millis(900)
+                                    } else {
+                                        Duration::from_secs(3600)
+                                    };
                                 if let Ok(mut art_guard) = ART_CACHE.lock() {
                                     *art_guard = Some(ArtCacheEntry {
                                         title: t_clone.clone(),
                                         artist: a_clone.clone(),
                                         art_base64: art_val.clone(),
-                                        is_app_icon: is_icon,
+                                        attempts: attempt,
+                                        retry_after,
                                     });
+                                }
+
+                                if let Ok(mut fetch_guard) = ART_FETCHING_KEY.lock() {
+                                    let matches = fetch_guard.as_ref()
+                                        .map(|key| key.0 == t_clone && key.1 == a_clone)
+                                        .unwrap_or(false);
+                                    if matches {
+                                        *fetch_guard = None;
+                                    }
                                 }
 
                                 if !is_icon && art_val.is_some() {
                                     if let Ok(mut last_guard) = LAST_VALID_TRACK.lock() {
                                         if let Some(ref mut last) = *last_guard {
-                                            if last.title == t_clone {
+                                            if last.title == t_clone && last.artist == a_clone {
                                                 last.album_art_base64 = art_val;
                                             }
                                         }
@@ -996,7 +1058,15 @@ pub fn get_current_media_session() -> Option<MediaSessionInfo> {
     }
 
     // 3. Priority Arbitration between WinRT GSMTC and Win32 Media Players
-    let win32_media = scan_win32_media_players();
+    let should_scan_win32 = session_info
+        .as_ref()
+        .map(|session| !session.is_playing || session.title.is_empty())
+        .unwrap_or(true);
+    let win32_media = if should_scan_win32 {
+        scan_win32_media_players()
+    } else {
+        None
+    };
 
     let mut final_session = match (session_info, win32_media) {
         (Some(gsmtc), Some(w32)) => {
@@ -1091,7 +1161,6 @@ pub fn start_watcher(app: tauri::AppHandle) {
 
         let mut last_session_key = String::new();
         let mut last_is_playing = false;
-        let mut last_pos_sec = 0u64;
 
         loop {
             // Pause detection is coarse — frontend JS handles smooth 250ms progress animation.
@@ -1102,26 +1171,17 @@ pub fn start_watcher(app: tauri::AppHandle) {
             use tauri::Emitter;
             if let Some(session) = get_current_media_session() {
                 let session_key = format!("{}::{}::{}", session.title, session.artist, session.duration_sec);
-                let pos_diff = if session.current_sec >= last_pos_sec {
-                    session.current_sec - last_pos_sec
-                } else {
-                    last_pos_sec - session.current_sec
-                };
-
                 let changed = session_key != last_session_key
-                    || session.is_playing != last_is_playing
-                    || (session.is_playing && pos_diff >= 1);
+                    || session.is_playing != last_is_playing;
 
                 if changed {
                     last_session_key = session_key;
                     last_is_playing = session.is_playing;
-                    last_pos_sec = session.current_sec;
                     let _ = app.emit("media-session-updated", Some(&session));
                 }
             } else if !last_session_key.is_empty() || last_is_playing {
                 last_session_key.clear();
                 last_is_playing = false;
-                last_pos_sec = 0;
                 let _ = app.emit("media-session-updated", Option::<MediaSessionInfo>::None);
             }
         }

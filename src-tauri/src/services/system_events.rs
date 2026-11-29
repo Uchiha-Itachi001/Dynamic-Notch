@@ -114,7 +114,7 @@ pub fn start(app: AppHandle) {
 
     std::thread::spawn(move || {
         loop {
-            std::thread::sleep(std::time::Duration::from_millis(300));
+            std::thread::sleep(std::time::Duration::from_millis(500));
 
             // ── Speaker volume + mute ──────────────────────────────────────
             #[cfg(target_os = "windows")]
