@@ -218,7 +218,7 @@
 .notch-media-layout {
   --media-art-size: 15px;
   --media-art-radius: 3.5px;
-  --media-text-left: 26px;
+  --media-text-left: calc(var(--media-art-size) + 8px);
   --media-title-size: 10.5px;
   --media-header-height: 30px;
   position: absolute;
@@ -228,7 +228,6 @@
 .dynamic-notch-wrapper--island .notch-media-layout {
   --media-art-size: 23px;
   --media-art-radius: 50%;
-  --media-text-left: 31px;
   --media-title-size: 11px;
   --media-header-height: 34px;
 }
@@ -283,10 +282,30 @@
   transition: left var(--surface-duration) var(--surface-spring);
 }
 .notch-media-layout .notch-card-title {
+  position: relative;
+  align-self: flex-start;
+  left: 50%;
+  width: max-content;
+  max-width: 100%;
+  translate: -50% 0;
   font-size: var(--media-title-size);
   font-weight: 600;
   line-height: 1.25;
-  transition: font-size var(--surface-duration) var(--surface-spring), opacity 140ms ease;
+  transition: font-size var(--surface-duration) var(--surface-spring),
+    left var(--surface-duration) var(--surface-spring),
+    translate var(--surface-duration) var(--surface-spring), opacity 140ms ease;
+}
+.notch-media-layout--expanded .notch-card-title { left: 0; translate: 0 0; }
+
+.notch-scrubber-track--continuous .notch-scrubber-fill {
+  width: 100%;
+  transform-origin: left center;
+  transform: scaleX(var(--media-progress, 0));
+  transition: none;
+}
+.notch-scrubber-track--continuous .notch-scrubber-thumb {
+  left: calc(var(--media-progress, 0) * 100%);
+  transition: transform 0.15s ease;
 }
 .notch-media-layout .notch-card-artist {
   max-height: 0;
@@ -327,17 +346,29 @@
 .notch-media-volume {
   position: absolute;
   inset: 0;
-  display: flex;
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr) 4ch;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
+  width: min(100%, 112px);
+  margin-inline: auto;
   color: #38bdf8;
   font-size: 9px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
   opacity: 0;
   visibility: hidden;
-  transition: opacity 140ms ease;
+  translate: 0 3px;
+  transition: opacity 140ms ease, translate 180ms var(--surface-ease), visibility 0s 180ms;
 }
+.notch-media-volume > span { text-align: right; }
 .notch-card-text--volume .notch-card-title { opacity: 0; }
-.notch-card-text--volume .notch-media-volume { opacity: 1; visibility: visible; }
+.notch-card-text--volume .notch-media-volume {
+  opacity: 1;
+  visibility: visible;
+  translate: 0 0;
+  transition-delay: 0s;
+}
 
 /* All media layouts share the same live output samples. */
 .notch-continuous .notch-wave-bar {

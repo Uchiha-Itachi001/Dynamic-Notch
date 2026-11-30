@@ -1,8 +1,8 @@
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { CalendarDays, LayoutDashboard, Music2, Volume2 } from "lucide-react";
 import { useSystemMetrics } from "../hooks/useSystemMetrics";
-import { useMediaProgress, useMediaSession } from "../hooks/useMediaSession";
+import { getMediaPlaybackPosition, useMediaProgress, useMediaSession } from "../hooks/useMediaSession";
 import { useBluetooth } from "../hooks/useBluetooth";
 import { useOSDEvents } from "../hooks/useOSDEvents";
 import { useSystemEvents } from "../hooks/useSystemEvents";
@@ -22,15 +22,33 @@ import "../styles/notch-surface.css";
    ────────────────────────────────────────────────────────────────────────── */
 
 const MediaScrubber: React.FC<{
+  active: boolean;
   durationSec: number;
   onSeek: (seconds: number) => void;
-}> = ({ durationSec, onSeek }) => {
+}> = ({ active, durationSec, onSeek }) => {
   const progress = useMediaProgress();
   const duration = progress.durationSec > 0 ? progress.durationSec : durationSec;
   const currentSec = duration > 0
     ? Math.min(duration, Math.max(0, progress.currentSec || 0))
     : Math.max(0, progress.currentSec || 0);
-  const progressPercent = Math.min(100, Math.max(0, progress.progressPercent || 0));
+  const trackRef = useRef<HTMLDivElement>(null);
+  const paintProgress = useCallback(() => {
+    const ratio = duration > 0 ? Math.min(1, Math.max(0, getMediaPlaybackPosition() / duration)) : 0;
+    trackRef.current?.style.setProperty("--media-progress", String(ratio));
+  }, [duration]);
+
+  // Paint seeks/pauses before the browser displays the next frame.
+  useLayoutEffect(paintProgress, [paintProgress, progress.progressPercent, progress.isPlaying, active]);
+  useEffect(() => {
+    if (!active || !progress.isPlaying || duration <= 0) return;
+    let frame = 0;
+    const tick = () => {
+      paintProgress();
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [active, progress.isPlaying, duration, paintProgress]);
 
   const handleClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
     e.stopPropagation();
@@ -44,9 +62,9 @@ const MediaScrubber: React.FC<{
   return (
     <div className="notch-card-scrubber-row">
       <span className="notch-time-label">{formatTime(currentSec)}</span>
-      <div className="notch-scrubber-track" onClick={handleClick}>
-        <div className="notch-scrubber-fill" style={{ width: progressPercent + "%" }} />
-        <div className="notch-scrubber-thumb" style={{ left: progressPercent + "%" }} />
+      <div ref={trackRef} className="notch-scrubber-track notch-scrubber-track--continuous" onClick={handleClick}>
+        <div className="notch-scrubber-fill" />
+        <div className="notch-scrubber-thumb" />
       </div>
       <span className="notch-time-label">{formatTime(duration)}</span>
     </div>
@@ -771,7 +789,7 @@ export const DynamicNotch: React.FC = () => {
                 </div>
               </div>
               <div className="notch-media-details" inert={!mediaExpanded} aria-hidden={!mediaExpanded}>
-              <MediaScrubber durationSec={activeDuration} onSeek={seekTrack} />
+              <MediaScrubber active={mediaExpanded} durationSec={activeDuration} onSeek={seekTrack} />
               <div className="notch-card-controls-row">
                 <button className="notch-btn-icon" onClick={focusMediaApp} aria-label="Open Playing App">
                   <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">

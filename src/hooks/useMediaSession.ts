@@ -14,6 +14,7 @@ export interface MediaSessionState {
 }
 
 export interface MediaProgressState {
+  isPlaying: boolean;
   currentSec: number;
   durationSec: number;
   progressPercent: number;
@@ -50,9 +51,15 @@ let activeArtFetchKey = "";
 let artFetchAbortCtrl: AbortController | null = null;
 let mediaFetchInFlight = false;
 
-// The CSS scrubber interpolates between these samples, so quarter-second
-// updates stay visually continuous while avoiding a per-frame React render.
+// Only labels/state use this timer. The scrubber reads the playback clock on
+// each animation frame without rendering the whole island.
 const PROGRESS_TICK_MS = 250;
+
+export function getMediaPlaybackPosition(): number {
+  const elapsed = currentState.isPlaying ? (performance.now() - anchorTimestamp) / 1000 : 0;
+  const position = Math.max(0, anchorPositionSec + elapsed);
+  return currentState.durationSec > 0 ? Math.min(currentState.durationSec, position) : position;
+}
 
 const GENERIC_NAMES = new Set([
   "spotify", "chrome", "google chrome", "edge", "microsoft edge",
@@ -134,6 +141,7 @@ function notifyListeners() {
 
 function notifyProgressListeners() {
   const progress: MediaProgressState = {
+    isPlaying: currentState.isPlaying,
     currentSec: currentState.currentSec,
     durationSec: currentState.durationSec,
     progressPercent: currentState.progressPercent,
@@ -155,8 +163,7 @@ function updatePlaybackTicker() {
         }
 
         const duration = currentState.durationSec;
-        const elapsed = (performance.now() - anchorTimestamp) / 1000;
-        const exactSec = Math.min(duration, Math.max(0, anchorPositionSec + elapsed));
+        const exactSec = getMediaPlaybackPosition();
         const pct = duration > 0 ? Math.min(100, Math.max(0, (exactSec / duration) * 100)) : 0;
 
         const previousCurrentSec = currentState.currentSec;
@@ -241,19 +248,19 @@ function processIncomingSession(session: MediaSessionInfo | null) {
     }
 
     let duration = 0;
-    if (typeof session.duration_sec === "number" && session.duration_sec > 0) {
+    if (typeof session.duration_ms === "number" && Number.isFinite(session.duration_ms) && session.duration_ms > 0) {
+      duration = session.duration_ms / 1000;
+    } else if (typeof session.duration_sec === "number" && session.duration_sec > 0) {
       duration = session.duration_sec;
-    } else if (typeof session.duration_ms === "number" && session.duration_ms > 0) {
-      duration = Math.floor(session.duration_ms / 1000);
     } else if (isSameTrack && lastKnownTrack && (lastKnownTrack.duration_sec ?? 0) > 0) {
       duration = lastKnownTrack.duration_sec ?? 0;
     }
 
     let currentSec = 0;
-    if (typeof session.current_sec === "number") {
+    if (typeof session.position_ms === "number" && Number.isFinite(session.position_ms)) {
+      currentSec = session.position_ms / 1000;
+    } else if (typeof session.current_sec === "number") {
       currentSec = session.current_sec;
-    } else if (typeof session.position_ms === "number") {
-      currentSec = Math.floor(session.position_ms / 1000);
     } else if (isSameTrack && lastKnownTrack && typeof lastKnownTrack.current_sec === "number") {
       currentSec = lastKnownTrack.current_sec;
     }
@@ -264,10 +271,6 @@ function processIncomingSession(session: MediaSessionInfo | null) {
     } else {
       currentSec = Math.max(0, currentSec);
     }
-
-    const progressPercent = duration > 0
-      ? Math.min(100, Math.max(0, (currentSec / duration) * 100))
-      : 0;
 
     const mergedSession: MediaSessionInfo = {
       ...session,
@@ -291,10 +294,18 @@ function processIncomingSession(session: MediaSessionInfo | null) {
       }
     }
 
-    if (!isSameTrack || !isPlaying || Math.abs(currentSec - anchorPositionSec) > 2) {
+    const predictedPosition = getMediaPlaybackPosition();
+    const playbackChanged = isPlaying !== currentState.isPlaying;
+    if (optimisticPlayState && isSameTrack) currentSec = predictedPosition;
+    // Compare reports to the running clock, not its old starting position.
+    // Whole-second metadata must not rewind the cursor on every native poll.
+    if (!isSameTrack || playbackChanged || !isPlaying || Math.abs(currentSec - predictedPosition) > 1.25) {
       anchorPositionSec = currentSec;
       anchorTimestamp = performance.now();
+    } else {
+      currentSec = Math.min(duration > 0 ? duration : Infinity, predictedPosition);
     }
+    const progressPercent = duration > 0 ? Math.min(100, (currentSec / duration) * 100) : 0;
 
     const theme = albumArtService.getColorTheme(title, artist, art || undefined);
 
@@ -305,7 +316,9 @@ function processIncomingSession(session: MediaSessionInfo | null) {
       currentState.liveMedia?.artist === artist &&
       currentState.liveMedia?.album_art_base64 === art &&
       currentState.isPlaying === isPlaying &&
-      Math.abs(currentState.currentSec - currentSec) < 1 &&
+      (isPlaying
+        ? Math.abs(currentState.currentSec - currentSec) < 1
+        : currentState.currentSec === currentSec) &&
       currentState.durationSec === duration
     ) {
       return;
@@ -428,18 +441,18 @@ export function useMediaSession(enabled: boolean = true) {
   const togglePlay = useCallback((e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
     const nextPlaying = !currentState.isPlaying;
+    const position = getMediaPlaybackPosition();
     optimisticPlayState = {
       target: nextPlaying,
       expiresAt: performance.now() + 850,
     };
-    if (nextPlaying) {
-      anchorTimestamp = performance.now();
-    } else {
-      anchorPositionSec = currentState.currentSec;
-    }
+    anchorPositionSec = position;
+    anchorTimestamp = performance.now();
     currentState = {
       ...currentState,
       isPlaying: nextPlaying,
+      currentSec: Math.floor(position),
+      progressPercent: currentState.durationSec > 0 ? position / currentState.durationSec * 100 : 0,
     };
     notifyProgressListeners();
     notifyListeners();
@@ -510,6 +523,7 @@ export function useMediaSession(enabled: boolean = true) {
 
 export function useMediaProgress(): MediaProgressState {
   const [progress, setProgress] = useState<MediaProgressState>({
+    isPlaying: currentState.isPlaying,
     currentSec: currentState.currentSec,
     durationSec: currentState.durationSec,
     progressPercent: currentState.progressPercent,
@@ -519,6 +533,7 @@ export function useMediaProgress(): MediaProgressState {
   useEffect(() => {
     progressListeners.add(setProgress);
     setProgress({
+      isPlaying: currentState.isPlaying,
       currentSec: currentState.currentSec,
       durationSec: currentState.durationSec,
       progressPercent: currentState.progressPercent,

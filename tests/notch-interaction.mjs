@@ -8,18 +8,22 @@ const browser = await chromium.launch({ channel: "msedge", headless: true });
 const output = process.env.NOTCH_TEST_OUTPUT;
 if (output) await mkdir(output, { recursive: true });
 
-async function setup({ style = "island", media = false, bluetooth = false, hover = false, scale = 1, reducedMotion = "no-preference" } = {}) {
+async function setup({ style = "island", media = false, mediaTitle = "A very long track title to check the compact player", bluetooth = false, hover = false, scale = 1, reducedMotion = "no-preference" } = {}) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: scale, reducedMotion });
   const page = await context.newPage();
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.addInitScript(({ style, media, bluetooth, hover }) => {
+  await page.addInitScript(({ style, media, mediaTitle, bluetooth, hover }) => {
     localStorage.setItem("notch_display_style", style);
     localStorage.setItem("notch_expand_on_hover", JSON.stringify(hover));
     localStorage.setItem("notch_media_background", "plain");
     const callbacks = new Map();
     const events = new Map();
     let id = 0;
+    let mediaPosition = 90;
+    let mediaAnchor = performance.now();
+    let mediaPlaying = true;
+    const position = () => mediaPosition + (mediaPlaying ? (performance.now() - mediaAnchor) / 1000 : 0);
     window.isTauri = true;
     window.__regions = [];
     window.__emit = (event, payload) => (events.get(event) ?? []).forEach((handler) => callbacks.get(handler)?.({ event, payload }));
@@ -36,9 +40,18 @@ async function setup({ style = "island", media = false, bluetooth = false, hover
           events.set(args.event, (events.get(args.event) ?? []).filter((handler) => handler !== args.eventId));
         }
         if (command === "set_notch_region") window.__regions.push(args);
+        if (command === "media_toggle_play_pause") {
+          mediaPosition = position();
+          mediaAnchor = performance.now();
+          mediaPlaying = !mediaPlaying;
+        }
+        if (command === "media_seek") {
+          mediaPosition = args.positionSec;
+          mediaAnchor = performance.now();
+        }
         if (command === "get_bluetooth_devices") return bluetooth ? [{ id: "headphones", name: "Studio Headphones", connected: true, battery_percent: 86 }] : [];
         if (command === "get_media_session_info") return media ? {
-          title: "A very long track title to check the compact player", artist: "Test Artist", is_playing: true, current_sec: 90, duration_sec: 240,
+          title: mediaTitle, artist: "Test Artist", is_playing: mediaPlaying, current_sec: Math.floor(position()), duration_sec: 240,
           album_art_base64: "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48"><rect width="48" height="48" fill="#24708b"/></svg>'),
         } : null;
         if (command === "get_system_metrics") return {
@@ -48,7 +61,7 @@ async function setup({ style = "island", media = false, bluetooth = false, hover
         return null;
       },
     };
-  }, { style, media, bluetooth, hover });
+  }, { style, media, mediaTitle, bluetooth, hover });
   await page.goto("http://localhost:1420");
   await page.waitForSelector(".notch-surface");
   await page.waitForTimeout(600);
@@ -132,6 +145,13 @@ try {
 
   for (const style of ["notch", "island"]) for (const bluetooth of [false, true]) {
     const { context, page, errors } = await setup({ style, media: true, bluetooth });
+    const gapCenter = await page.evaluate(() => {
+      const art = document.querySelector(".notch-card-art").getBoundingClientRect();
+      const wave = document.querySelector(".notch-equalizer-wave").getBoundingClientRect();
+      const title = document.querySelector(".notch-card-title").getBoundingClientRect();
+      return Math.abs((art.right + wave.left) / 2 - (title.left + title.right) / 2);
+    });
+    assert(gapCenter < 0.25, "compact title must be centered between cover and equalizer");
     assert((await bounds(page)).width <= 196);
     if (bluetooth) assert.equal(await page.locator("[data-notch-surface]").count(), 2);
     const mediaFrames = await sampleTransition(page, () => page.locator(".notch-surface").click());
@@ -245,6 +265,48 @@ try {
   assert.deepEqual(reducedMedia.errors, []);
   await reducedMedia.context.close();
   console.log("reduced motion media: immediate cover and controls passed");
+
+  for (const reducedMotion of ["no-preference", "reduce"]) {
+    const clock = await setup({ media: true, mediaTitle: "Darshana", reducedMotion });
+    const p = clock.page;
+    await p.locator(".notch-surface").click();
+    await p.waitForTimeout(600);
+    const sampleClock = (ms) => p.evaluate((duration) => new Promise(resolve => {
+      const fill = document.querySelector(".notch-scrubber-fill");
+      const thumb = document.querySelector(".notch-scrubber-thumb");
+      const frames = [];
+      const started = performance.now();
+      const sample = () => {
+        const trailEnd = fill.getBoundingClientRect().right;
+        const marker = thumb.getBoundingClientRect();
+        frames.push({ time: performance.now(), ratio: new DOMMatrix(getComputedStyle(fill).transform).a,
+          gap: Math.abs(trailEnd - (marker.left + marker.right) / 2) });
+        if (performance.now() - started < duration) requestAnimationFrame(sample);
+        else resolve(frames);
+      };
+      requestAnimationFrame(sample);
+    }), ms);
+    const frames = await sampleClock(1500);
+    assert(frames.every(frame => frame.gap < 0.1), "the trail must end at the thumb on every frame");
+    const moving = frames.slice(1).filter((frame, i) => frame.ratio > frames[i].ratio);
+    assert(moving.length > (frames.length - 1) * 0.9, "timeline must advance every frame, not in timer steps");
+    const advance = frames.at(-1).ratio - frames[0].ratio;
+    const expected = (frames.at(-1).time - frames[0].time) / 1000 / 240;
+    assert(Math.abs(advance - expected) < 0.0002, "timeline must follow elapsed playback time");
+    await p.getByRole("button", { name: "Pause", exact: true }).click();
+    const paused = await sampleClock(400);
+    assert(paused.every(frame => Math.abs(frame.ratio - paused[0].ratio) < 0.000001), "pause must freeze the timeline");
+    const track = await p.locator(".notch-scrubber-track").boundingBox();
+    await p.mouse.click(track.x + track.width * 0.7, track.y + track.height / 2);
+    const sought = await sampleClock(100);
+    assert(Math.abs(sought[0].ratio - 0.7) < 0.005, "paused seek must update immediately");
+    await p.getByRole("button", { name: "Play", exact: true }).click();
+    const resumed = await sampleClock(500);
+    assert(resumed.at(-1).ratio > sought[0].ratio, "resume must advance from the seek position");
+    assert.deepEqual(clock.errors, []);
+    await clock.context.close();
+    console.log(`media timeline (${reducedMotion}): continuous clock, pause, seek and resume passed`);
+  }
 } finally {
   await browser.close();
 }
