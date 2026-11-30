@@ -1,5 +1,6 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::time::Instant;
 use tauri::{AppHandle, Emitter};
 use super::notch_geometry::{NotchRegion, polygon_contains};
 use windows::Win32::Foundation::{HWND, POINT};
@@ -185,6 +186,10 @@ pub fn set_hover_active(app: AppHandle, hovered: bool, peek_key: String) {
     let normalized_key = if peek_key == "Control" || peek_key == "Ctrl" { "Control" } else { "Shift" };
     if let Ok(mut guard) = CURRENT_PEEK_KEY.lock() { *guard = normalized_key.to_string(); }
     IS_HOVERED.store(hovered, Ordering::Relaxed);
+    start_hover_watcher(app);
+}
+
+pub fn start_hover_watcher(app: AppHandle) {
     // Keep one observer alive for outside clicks and key release, including
     // while Peek has temporarily removed the entire native region.
     if !HOVER_WATCHER_ACTIVE.swap(true, Ordering::AcqRel) {
@@ -221,7 +226,11 @@ fn run_peek_watcher(app: AppHandle) {
         let expanded = IS_EXPANDED.load(Ordering::Relaxed);
         let peeking = IS_PEEK.load(Ordering::Relaxed);
         let mut pt = POINT::default();
+        let sampled_at = Instant::now();
         let cursor_ok = unsafe { GetCursorPos(&mut pt).is_ok() };
+        if cursor_ok {
+            super::pip_attention::observe_mouse(pt, sampled_at);
+        }
         let over = cursor_ok && cursor_over_surface(pt);
         let should_peek = key_down && (over || peeking)
             && !IS_FULLSCREEN_SUPPRESSED.load(Ordering::Relaxed);

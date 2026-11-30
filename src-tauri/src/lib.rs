@@ -51,6 +51,7 @@ pub fn run() {
             commands::window::exit_app,
             commands::window::open_settings_window,
             commands::window::broadcast_setting_change,
+            services::pip_attention::get_pip_attention,
         ])
         .on_window_event(|window, event| {
             if window.label() == "settings" {
@@ -115,6 +116,7 @@ pub fn run() {
                 );
             }
 
+            services::window_manager::start_hover_watcher(app.handle().clone());
             services::media_host::start_watcher(app.handle().clone());
             services::audio_levels::start(app.handle().clone());
             services::bluetooth::start();

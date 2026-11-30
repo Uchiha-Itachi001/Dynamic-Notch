@@ -28,6 +28,7 @@ async function setup({ style = "island", media = false, mediaTitle = "A very lon
     window.isTauri = true;
     window.__regions = [];
     window.__settingsCommands = [];
+    window.__pipAttention = { pointer: { x: 220, y: 170 }, caret: null, origin: { x: 0, y: 0 } };
     window.__emit = (event, payload) => (events.get(event) ?? []).forEach((handler) => callbacks.get(handler)?.({ event, payload }));
     window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
     window.__TAURI_INTERNALS__ = {
@@ -46,6 +47,14 @@ async function setup({ style = "island", media = false, mediaTitle = "A very lon
           window.__settingsCommands.push({ command, args });
         }
         if (command === "get_auto_start_status") return autoStart;
+        if (command === "get_pip_attention") {
+          const movedAt = window.__pipLastMouseMove;
+          return structuredClone({
+            ...window.__pipAttention,
+            caret: args.includeCaret ? window.__pipAttention.caret : null,
+            pointerIdleMs: typeof movedAt === "number" ? performance.now() - movedAt : undefined,
+          });
+        }
         if (command === "set_auto_start") autoStart = args.enabled;
         if (command === "media_toggle_play_pause") {
           mediaPosition = position();
@@ -124,9 +133,19 @@ try {
   await selected("The Notch");
   await apply("Dynamic Island");
   await selected("Dynamic Island");
-  const delay = settingsPage.getByLabel("Idle companion");
-  await delay.selectOption("15");
-  await delay.selectOption("0");
+  const delay = settingsPage.getByRole("combobox", { name: /Idle companion/ });
+  await delay.click();
+  const menu = settingsPage.getByRole("listbox", { name: "Idle companion" });
+  assert.equal(await menu.evaluate((list) => getComputedStyle(list).backgroundColor), "rgb(25, 30, 40)");
+  assert.equal(await menu.getByRole("option").count(), 6);
+  await menu.getByRole("option", { name: "15 seconds", exact: true }).click();
+  assert.equal(await delay.textContent(), "15 seconds");
+  await delay.press("ArrowDown");
+  await delay.press("Escape");
+  assert.equal(await delay.getAttribute("aria-expanded"), "false");
+  await delay.press("Home");
+  await delay.press("Enter");
+  assert.equal(await delay.textContent(), "Off");
   const autoStart = settingsPage.getByRole("button", { name: "Toggle Auto-Start" });
   await autoStart.click();
   assert.match(await autoStart.getAttribute("class"), /--active/);
@@ -177,6 +196,27 @@ try {
   for (const style of ["notch", "island"]) {
     const idle = await setup({ style });
     await idle.page.clock.install();
+    await idle.page.evaluate(() => {
+      let seed = 219;
+      Math.random = () => {
+        seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
+        return seed / 2 ** 32;
+      };
+      window.__pipGestures = [];
+      new MutationObserver((records) => {
+        for (const record of records) for (const node of record.addedNodes) {
+          if (!(node instanceof HTMLElement)) continue;
+          const gesture = node.matches("[data-pip-action]") ? node : node.querySelector("[data-pip-action]");
+          if (!gesture) continue;
+          window.__pipGestures.push({
+            action: gesture.dataset.pipAction,
+            time: performance.now(),
+            animation: getComputedStyle(gesture).animationName !== "none"
+              || [...gesture.children].some((eye) => getComputedStyle(eye).animationName !== "none"),
+          });
+        }
+      }).observe(document.body, { childList: true, subtree: true });
+    });
     const setDelay = (value) => idle.page.evaluate((seconds) => {
       window.__emit("notch-settings-updated", { key: "companionDelay", value: seconds });
     }, value);
@@ -184,21 +224,83 @@ try {
     await idle.page.clock.runFor(14000);
     assert.equal(await idle.page.locator(".idle-companion").count(), 0);
     await idle.page.clock.runFor(1800);
-    const pip = idle.page.getByRole("img", { name: "Pip, curious" });
+    const pip = idle.page.getByRole("img", { name: "Pip", exact: true });
     await pip.waitFor();
-    assert.deepEqual(await pip.evaluate((face) => [
-      getComputedStyle(face).animationName,
-      getComputedStyle(face.querySelector(".idle-companion-eye")).animationName,
-    ]), ["pip-glance", "pip-blink"]);
-    await idle.page.clock.runFor(12000);
-    await idle.page.getByRole("img", { name: "Pip, bored" }).waitFor();
+    assert.equal(await pip.getAttribute("data-gaze-source"), "mouse");
+    const gazeX = () => pip.evaluate((face) => parseFloat(face.style.getPropertyValue("--pip-gaze-x")));
+    assert(await gazeX() < -10, "Pip should look left toward the pointer");
+    await idle.page.evaluate(() => { window.__pipAttention.caret = { x: 1040, y: 350 }; });
+    await idle.page.clock.runFor(500);
+    assert.equal(await pip.getAttribute("data-gaze-source"), "caret");
+    assert(await gazeX() > 10, "Pip should look toward the caret when the mouse is still");
+    await idle.page.evaluate(() => { window.__pipAttention.caret.x = 245; });
+    await idle.page.clock.runFor(500);
+    assert(await gazeX() < -10, "Pip should follow the caret as it moves");
+    await idle.page.evaluate(() => {
+      window.__pipAttention.pointer.x = 350;
+      window.__pipAttention.caret = null;
+    });
+    await idle.page.clock.runFor(250);
+    assert.equal(await pip.getAttribute("data-gaze-source"), "mouse");
+    await idle.page.clock.runFor(35000);
+    const gestures = await idle.page.evaluate(() => window.__pipGestures);
+    assert(new Set(gestures.filter((gesture) => gesture.animation).map((gesture) => gesture.action)).size >= 3,
+      "Pip must show several distinct animated gestures");
+    assert(new Set(gestures.slice(1).map((gesture, i) => Math.round((gesture.time - gestures[i].time) / 50))).size >= 4,
+      "Pip should leave varied pauses between gestures");
+    await idle.page.clock.fastForward(23500);
+    assert.equal(await idle.page.getByRole("img", { name: "Pip sleeping" }).count(), 0);
+    await idle.page.clock.fastForward(2000);
+    const asleep = idle.page.getByRole("img", { name: "Pip sleeping" });
+    await asleep.waitFor();
+    const eye = asleep.locator(".idle-companion-eye").first();
+    const close = await eye.evaluate((element) => {
+      const animation = element.getAnimations({ subtree: true }).find((item) => item.animationName === "pip-close-eye");
+      if (!animation) return null;
+      animation.pause();
+      animation.currentTime = 0;
+      const open = new DOMMatrix(getComputedStyle(element, "::before").transform).m22;
+      animation.currentTime = 500;
+      const narrowing = new DOMMatrix(getComputedStyle(element, "::before").transform).m22;
+      animation.currentTime = 680;
+      const closedOpacity = Number(getComputedStyle(element, "::before").opacity);
+      animation.play();
+      return { open, narrowing, closedOpacity, lid: getComputedStyle(element, "::after").animationName };
+    });
+    assert(close && close.open === 1 && close.narrowing > 0.1 && close.narrowing < 0.8
+      && close.closedOpacity === 0 && close.lid === "pip-show-lid", "Pip must close its eyes gradually");
+    const sleepZs = asleep.locator(".idle-companion-z");
+    assert.deepEqual(await sleepZs.evaluateAll((letters) => letters.map((letter) => {
+      const style = getComputedStyle(letter);
+      return [style.animationName, style.animationDelay];
+    })), [["pip-sleep-z", "0s"], ["pip-sleep-z", "-1s"], ["pip-sleep-z", "-2s"]]);
+    await idle.page.emulateMedia({ reducedMotion: "reduce" });
+    assert(await sleepZs.evaluateAll((letters) => letters.length === 3 && letters.every((letter) =>
+      getComputedStyle(letter).animationName === "none" && Number(getComputedStyle(letter).opacity) > 0)));
+    await idle.page.emulateMedia({ reducedMotion: "no-preference" });
+    await idle.page.evaluate(() => { window.__pipAttention.pointer.x = 1000; });
+    await idle.page.clock.runFor(250);
+    await pip.waitFor();
+    assert.equal(await idle.page.locator(".idle-companion-z").count(), 0);
+    const wake = pip.locator('[data-waking="true"]');
+    assert.equal(await wake.evaluate((face) => getComputedStyle(face).animationName), "pip-shake");
+    assert(await gazeX() > 10);
+    await idle.page.emulateMedia({ reducedMotion: "reduce" });
+    assert(await pip.evaluate((face) => [...face.querySelectorAll("*")].every((el) => getComputedStyle(el).animationName === "none")));
     await setDelay(0);
     await idle.page.clock.runFor(16000);
     assert.equal(await idle.page.locator(".idle-companion").count(), 0);
+    await idle.page.evaluate(() => { window.__pipLastMouseMove = performance.now(); });
+    await setDelay(60);
+    await idle.page.clock.runFor(59000);
+    assert.equal(await idle.page.locator(".idle-companion").count(), 0);
+    await idle.page.clock.runFor(1800);
+    await asleep.waitFor();
+    assert.equal(await pip.count(), 0, "the appearance delay must not add another minute to the native mouse clock");
     assert.deepEqual(idle.errors, []);
     await idle.context.close();
   }
-  console.log("Idle companion: delay, animation and Off passed in both styles");
+  console.log("Idle companion: gaze, native one-minute sleep, smooth eyelids, animated Zs and wake passed in both styles");
 
   const morph = await setup({ style: "notch", media: true });
   const surface = morph.page.locator(".notch-surface");

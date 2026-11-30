@@ -415,6 +415,58 @@ body, html {
   background: rgba(255, 255, 255, 0.14);
 }
 
+.settings-dropdown-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-width: 132px;
+  padding: 8px 10px 8px 12px;
+  border: 1px solid #3c4351;
+  border-radius: 9px;
+  background: #242832;
+  color: #f1f4fa;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.settings-dropdown-trigger:hover,
+.settings-dropdown-trigger[aria-expanded="true"] { background: #2c3240; border-color: #596984; }
+.settings-dropdown-trigger:focus-visible { outline: 2px solid #a3baff; outline-offset: 2px; }
+.settings-dropdown-trigger svg { color: #adb9ce; transition: rotate 140ms ease; }
+.settings-dropdown-trigger[aria-expanded="true"] svg { rotate: 180deg; }
+
+.settings-dropdown-menu {
+  position: fixed;
+  z-index: 100;
+  width: 154px;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 4px;
+  overflow: auto;
+  list-style: none;
+  border: 1px solid #3b4354;
+  border-radius: 11px;
+  background: #191e28;
+  color-scheme: dark;
+  color: #e3e9f5;
+  box-shadow: 0 9px 24px #0008;
+  font: 600 12px/1.4 "Segoe UI", system-ui, sans-serif;
+}
+.settings-dropdown-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 30px;
+  padding: 0 9px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.settings-dropdown-option.is-active { background: #2a3549; }
+.settings-dropdown-option[aria-selected="true"] { color: #b6cbff; }
+
 .settings-btn--danger {
   background: rgba(239, 68, 68, 0.16);
   border-color: rgba(239, 68, 68, 0.3);

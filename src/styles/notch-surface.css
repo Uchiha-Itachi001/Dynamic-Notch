@@ -188,7 +188,7 @@
 
 /* Content has one reveal, instead of separate staggered bounce stages. Keep
    ongoing waveform, charging and progress animations alive. */
-.notch-continuous .notch-content-clip *:not(.notch-wave-bar, .idle-companion, .idle-companion-eye) {
+.notch-continuous .notch-content-clip *:not(.notch-wave-bar, .idle-companion-motion, .idle-companion-eye, .idle-companion-dreams, .idle-companion-z) {
   animation: none !important;
 }
 .notch-continuous .notch-content-clip .notch-content-current {

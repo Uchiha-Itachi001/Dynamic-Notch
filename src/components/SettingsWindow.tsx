@@ -20,7 +20,8 @@ import {
 } from "lucide-react";
 import { tauriBridge } from "../services/tauriBridge";
 import { useSystemMetrics } from "../hooks/useSystemMetrics";
-import { COMPANION_DELAY_KEY, COMPANION_DELAYS, parseCompanionDelay, readCompanionDelay } from "../services/companionSettings";
+import { COMPANION_DELAY_KEY, COMPANION_DELAYS, readCompanionDelay } from "../services/companionSettings";
+import { SettingsDropdown } from "./SettingsDropdown";
 import "../styles/settings-window.css";
 
 type SettingsCategory = "general" | "hover" | "media" | "hardware" | "about";
@@ -216,23 +217,20 @@ export function SettingsWindow() {
                   <div className="settings-row-left">
                     <div className="settings-icon-squircle gradient-purple"><Sparkles size={16} /></div>
                     <div className="settings-row-info">
-                      <label className="settings-row-title" htmlFor="companion-delay">Idle companion</label>
+                      <label className="settings-row-title" id="companion-delay-label" htmlFor="companion-delay">Idle companion</label>
                       <span className="settings-row-desc">Choose when Pip appears in an idle notch or island.</span>
                     </div>
                   </div>
                   <div className="settings-row-right">
-                    <select id="companion-delay" className="settings-btn" value={companionDelay}
-                      onChange={(event) => {
-                        const delay = parseCompanionDelay(event.target.value);
-                        if (delay === undefined) return;
+                    <SettingsDropdown id="companion-delay" labelId="companion-delay-label" value={companionDelay}
+                      options={COMPANION_DELAYS.map((delay) => ({
+                        value: delay, label: delay === 0 ? "Off" : delay < 60 ? `${delay} seconds` : `${delay / 60} min`,
+                      }))}
+                      onChange={(delay) => {
                         setCompanionDelay(delay);
                         localStorage.setItem(COMPANION_DELAY_KEY, String(delay));
                         void tauriBridge.broadcastSettingChange("companionDelay", delay);
-                      }}>
-                      {COMPANION_DELAYS.map((delay) => (
-                        <option key={delay} value={delay}>{delay === 0 ? "Off" : delay < 60 ? `${delay} seconds` : `${delay / 60} min`}</option>
-                      ))}
-                    </select>
+                      }} />
                   </div>
                 </div>
               </div>

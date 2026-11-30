@@ -12,6 +12,15 @@ export interface NotchRegion {
   earSize: number;
 }
 
+export interface DesktopPoint { x: number; y: number }
+
+export interface PipAttentionSample {
+  pointer: DesktopPoint;
+  pointerIdleMs?: number;
+  caret: DesktopPoint | null;
+  origin: DesktopPoint;
+}
+
 export interface DownloadActivity {
   active: boolean;
   filename: string;
@@ -22,6 +31,8 @@ export interface DownloadActivity {
 }
 
 export const tauriBridge = {
+  getPipAttention: (includeCaret: boolean): Promise<PipAttentionSample | null> =>
+    invoke<PipAttentionSample | null>("get_pip_attention", { includeCaret }),
   onAudioOutputBands: (callback: (levels: number[]) => void): Promise<UnlistenFn> =>
     listen<number[]>("audio-output-bands", (event) => callback(event.payload)),
 

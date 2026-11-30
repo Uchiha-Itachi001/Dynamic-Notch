@@ -1,6 +1,6 @@
 [package]
 name = "notch"
-version = "0.2.2"
+version = "0.2.3"
 description = "Dynamic Notch — Standalone Windows Dynamic Island"
 authors = ["Pankoj Roy"]
 edition = "2021"
@@ -23,6 +23,7 @@ base64 = "0.22"
 windows = { version = "0.61", features = [
   "Win32_Foundation",
   "Win32_UI_WindowsAndMessaging",
+  "Win32_UI_Accessibility",
   "Win32_UI_Controls",
   "Win32_UI_Shell",
   "Win32_UI_Input_KeyboardAndMouse",
@@ -33,6 +34,7 @@ windows = { version = "0.61", features = [
   "Win32_System_Power",
   "Win32_System_SystemInformation",
   "Win32_System_Com",
+  "Win32_System_Ole",
   "Win32_System_Com_StructuredStorage",
   "Win32_System_WinRT",
   "Win32_System_Registry",
