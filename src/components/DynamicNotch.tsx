@@ -12,6 +12,7 @@ import { NotchOsd } from "./NotchOsd";
 import { CalendarPanel } from "./CalendarPanel";
 import { NotchContent } from "./NotchContent";
 import { useNotchRegion } from "../hooks/useNotchRegion";
+import { useAudioLevels } from "../hooks/useAudioLevels";
 import "../styles/notch-surface.css";
 
 /* ─── Priority ordering for OSD states ──────────────────────────────────────
@@ -666,6 +667,8 @@ export const DynamicNotch: React.FC = () => {
   const showMediaCompact = expandedType === null && !showingOSD && !isMultiActivity && hasMediaSession;
   const showDualSplit = expandedType === null && !showingOSD && !isMultiActivity && !hasMediaSession && isBtConnected && activeBtDevice !== null;
   const showMultiSplit = expandedType === null && !showingOSD && isMultiActivity;
+  const showMediaSurface = expandedType === "media" || showMediaCompact || (showMultiSplit && splitViewMode === "media_main");
+  const mediaExpanded = expandedType === "media";
 
   const surfaceKey = expandedType ?? (showingOSD ? `osd-${activeOSD}` : showMultiSplit ? `split-${splitViewMode}` : showDualSplit ? "split-idle" : showMediaCompact ? "activity" : "compact");
   const surfaceClass = expandedType === "media" ? "dynamic-notch--expanded"
@@ -677,6 +680,7 @@ export const DynamicNotch: React.FC = () => {
     : showDualSplit ? "notch-split-main notch-split-main--default"
     : showMediaCompact ? "dynamic-notch--activity" : "dynamic-notch--compact";
   const wrapperRef = useRef<HTMLDivElement>(null);
+  useAudioLevels(wrapperRef, hasLiveMedia && activeIsPlaying);
   useNotchRegion(wrapperRef, `${surfaceKey}-${displayStyle}-${volumeFeedbackVisible}`);
 
   return (
@@ -710,7 +714,7 @@ export const DynamicNotch: React.FC = () => {
           <div className="notch-ear notch-ear--left" /><div className="notch-ear notch-ear--right" />
           {renderLightBorder()}
           {renderNotchBgCover(expandedType === "media" || showMediaCompact || (showMultiSplit && splitViewMode === "media_main"))}
-          <NotchContent stateKey={surfaceKey}>
+          <NotchContent stateKey={showMediaSurface ? "media" : surfaceKey} sharedMedia={showMediaSurface}>
         <NotchOsd
           osd={osd}
           showing={showingOSD}
@@ -734,10 +738,10 @@ export const DynamicNotch: React.FC = () => {
             EXPANDED CARDS (persistent, user-invoked)
             ════════════════════════════════════════════════════════════════════ */}
 
-        {/* ── CASE 1: Expanded Media Player ── */}
-        {expandedType === "media" && (
+        {/* One media header persists through compact, split and expanded layouts. */}
+        {showMediaSurface && (
           <>
-            <div className="notch-expanded-card">
+            <div className={`notch-media-layout ${mediaExpanded ? "notch-media-layout--expanded" : ""}`} aria-label={activeTitle}>
               <div className="notch-card-top-row">
                 <div className="notch-card-media-left">
                   <div className="notch-card-art">
@@ -749,9 +753,14 @@ export const DynamicNotch: React.FC = () => {
                       onError={(e) => { (e.target as HTMLImageElement).src = "/albumcover-placeholder.png"; }}
                     />
                   </div>
-                  <div className="notch-card-text">
+                  <div className={`notch-card-text ${!mediaExpanded && volumeFeedbackVisible ? "notch-card-text--volume" : ""}`}>
                     <span key={activeTitle} className="notch-card-title notch-track-text-fade">{activeTitle}</span>
-                    <span key={activeArtist} className="notch-card-artist notch-track-text-fade">{activeArtist}</span>
+                    <span key={activeArtist} className="notch-card-artist notch-track-text-fade" aria-hidden={!mediaExpanded}>{activeArtist}</span>
+                    <div className="notch-media-volume" aria-hidden={mediaExpanded || !volumeFeedbackVisible}>
+                      <Volume2 size={11} strokeWidth={2.4} />
+                      <div className="notch-inline-volume-bar"><div className="notch-inline-volume-fill" style={{ width: `${inlineVolumePct}%` }} /></div>
+                      <span>{inlineVolumePct}%</span>
+                    </div>
                   </div>
                 </div>
                 <div className="notch-card-wave-right">
@@ -761,6 +770,7 @@ export const DynamicNotch: React.FC = () => {
                   </div>
                 </div>
               </div>
+              <div className="notch-media-details" inert={!mediaExpanded} aria-hidden={!mediaExpanded}>
               <MediaScrubber durationSec={activeDuration} onSeek={seekTrack} />
               <div className="notch-card-controls-row">
                 <button className="notch-btn-icon" onClick={focusMediaApp} aria-label="Open Playing App">
@@ -797,6 +807,7 @@ export const DynamicNotch: React.FC = () => {
                 >
                   <LayoutDashboard size={18} strokeWidth={2.2} />
                 </button>
+              </div>
               </div>
             </div>
           </>
@@ -1106,37 +1117,8 @@ export const DynamicNotch: React.FC = () => {
             ════════════════════════════════════════════════════════════════════ */}
 
         {/* ── CASE 4: Multi-Activity Split (Media + BT both active) ── */}
-        {showMultiSplit && (
+        {showMultiSplit && splitViewMode === "bt_main" && (
             <>
-              {splitViewMode === "media_main" ? (
-                <div className="notch-split-media-layout" aria-label={activeTitle}>
-                  <div className="notch-album-thumb">
-                    <img
-                      key={liveMedia?.album_art_base64 || activeTitle}
-                      src={liveMedia?.album_art_base64 || "/albumcover-placeholder.png"}
-                      alt="Album Art"
-                      className="notch-track-art-fade"
-                      onError={(e) => { (e.target as HTMLImageElement).src = "/albumcover-placeholder.png"; }}
-                    />
-                  </div>
-                  {volumeFeedbackVisible ? (
-                    <div className="notch-split-inline-volume">
-                      <Volume2 size={11} strokeWidth={2.4} color="#38bdf8" />
-                      <div className="notch-inline-volume-bar" style={{ height: "3.5px" }}>
-                        <div className="notch-inline-volume-fill" style={{ width: `${inlineVolumePct}%` }} />
-                      </div>
-                      <span className="notch-split-volume-text">{inlineVolumePct}%</span>
-                    </div>
-                  ) : (
-                    <>
-                      <span key={activeTitle} className="notch-split-media-name notch-track-text-fade">{activeTitle}</span>
-                      <div className={`notch-equalizer-wave ${!activeIsPlaying ? "notch-equalizer-wave--paused" : ""}`}>
-                        <span className="notch-wave-bar" /><span className="notch-wave-bar" /><span className="notch-wave-bar" /><span className="notch-wave-bar" />
-                      </div>
-                    </>
-                  )}
-                </div>
-              ) : (
                 <div className="notch-split-bt-layout">
                   <div className="notch-split-bt-icon">
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
@@ -1164,7 +1146,6 @@ export const DynamicNotch: React.FC = () => {
                     </svg>
                   </div>
                 </div>
-              )}
             </>
         )}
 
@@ -1192,47 +1173,8 @@ export const DynamicNotch: React.FC = () => {
         )}
 
         {/* ── CASE 6 & 7: Compact Single Pill (Idle Clock/Battery <-> Active Media Activity) ── */}
-        {(showMediaCompact || showIdleCompact) && (
+        {showIdleCompact && (
           <>
-            {showMediaCompact ? (
-              <div key="activity-layout" className="notch-activity-layout">
-                <div className="notch-activity-left">
-                  <div className="notch-album-thumb">
-                    <img
-                      key={liveMedia?.album_art_base64 || activeTitle}
-                      src={liveMedia?.album_art_base64 || "/albumcover-placeholder.png"}
-                      alt="Album Art"
-                      className="notch-track-art-fade"
-                      onError={(e) => { (e.target as HTMLImageElement).src = "/albumcover-placeholder.png"; }}
-                    />
-                  </div>
-                </div>
-                <div className="notch-activity-middle">
-                  <div className={`notch-swap-layer notch-swap-layer--title ${volumeFeedbackVisible ? "notch-swap-layer--hidden" : "notch-swap-layer--active"}`}>
-                    <span key={activeTitle} className="notch-activity-title notch-track-text-fade">{activeTitle}</span>
-                  </div>
-                  <div className={`notch-swap-layer notch-swap-layer--volume ${volumeFeedbackVisible ? "notch-swap-layer--active" : "notch-swap-layer--hidden"}`}>
-                    <div className="notch-inline-volume">
-                      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
-                        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" />
-                        {inlineVolumePct > 0 && <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />}
-                        {inlineVolumePct > 50 && <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />}
-                      </svg>
-                      <div className="notch-inline-volume-bar">
-                        <div className="notch-inline-volume-fill" style={{ width: `${inlineVolumePct}%` }} />
-                      </div>
-                      <span className="notch-inline-volume-text">{inlineVolumePct}%</span>
-                    </div>
-                  </div>
-                </div>
-                <div className="notch-activity-right">
-                  <div className={`notch-equalizer-wave ${!activeIsPlaying ? "notch-equalizer-wave--paused" : ""}`}>
-                    <span className="notch-wave-bar" /><span className="notch-wave-bar" /><span className="notch-wave-bar" />
-                    <span className="notch-wave-bar" /><span className="notch-wave-bar" />
-                  </div>
-                </div>
-              </div>
-            ) : (
               <div key="compact-layout" className="notch-compact-layout">
                 <div className="notch-compact-left">{renderCompactClock()}</div>
                 <div className="notch-compact-right-morph">
@@ -1250,7 +1192,6 @@ export const DynamicNotch: React.FC = () => {
                   </div>
                 </div>
               </div>
-            )}
           </>
         )}
 

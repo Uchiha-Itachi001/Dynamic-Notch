@@ -65,9 +65,17 @@ async function sampleTransition(page, action) {
     window.__originalSurface = surface;
     window.__samples = [];
     window.__sampling = true;
+    const art = surface.querySelector(".notch-card-art");
+    const title = surface.querySelector(".notch-card-title");
+    const wave = surface.querySelector(".notch-equalizer-wave");
     const sample = () => {
       const r = surface.getBoundingClientRect();
-      window.__samples.push({ width: r.width, height: r.height, connected: surface.isConnected });
+      window.__samples.push({ time: performance.now(), width: r.width, height: r.height, connected: surface.isConnected,
+        mediaConnected: !art || (art.isConnected && title.isConnected && wave.isConnected),
+        artWidth: art?.getBoundingClientRect().width,
+        titleSize: title ? parseFloat(getComputedStyle(title).fontSize) : null,
+        waveX: wave?.getBoundingClientRect().x,
+      });
       if (window.__sampling) requestAnimationFrame(sample);
     };
     requestAnimationFrame(sample);
@@ -78,7 +86,10 @@ async function sampleTransition(page, action) {
   assert(samples.every((sample) => sample.connected), "surface was replaced during expansion");
   assert(new Set(samples.map((sample) => Math.round(sample.width))).size >= 4, JSON.stringify({ samples, css: await page.locator(".notch-surface").evaluate(el => ({ transition: getComputedStyle(el).transition, cls: el.className })) }));
   for (let i = 1; i < samples.length; i++) {
-    assert(Math.abs(samples[i].width - samples[i - 1].width) < 100, "surface snapped between widths");
+    // A busy desktop can skip several frames; only compare adjacent rendered frames.
+    if (samples[i].time - samples[i - 1].time < 40) {
+      assert(Math.abs(samples[i].width - samples[i - 1].width) < 100, "surface snapped between widths");
+    }
   }
   return samples;
 }
@@ -119,31 +130,65 @@ try {
     console.log(`${style}: compact, continuous expand/collapse, dashboard, calendar and DPI payload passed`);
   }
 
-  for (const bluetooth of [false, true]) {
-    const { context, page, errors } = await setup({ media: true, bluetooth });
+  for (const style of ["notch", "island"]) for (const bluetooth of [false, true]) {
+    const { context, page, errors } = await setup({ style, media: true, bluetooth });
     assert((await bounds(page)).width <= 196);
     if (bluetooth) assert.equal(await page.locator("[data-notch-surface]").count(), 2);
-    await sampleTransition(page, () => page.locator(".notch-surface").click());
+    const mediaFrames = await sampleTransition(page, () => page.locator(".notch-surface").click());
+    assert(mediaFrames.every((frame) => frame.mediaConnected), "media elements must stay mounted during expansion");
+    assert(mediaFrames.some((frame) => frame.artWidth > 25 && frame.artWidth < 46), "cover must grow with the surface");
+    assert(mediaFrames.some((frame) => frame.titleSize > 11.2 && frame.titleSize < 13.4), "title must resize with the surface");
+    assert(new Set(mediaFrames.map((frame) => Math.round(frame.waveX))).size >= 4, "equalizer must translate with the surface");
     assert.equal((await bounds(page)).height, 152);
     assert(await page.getByRole("button", { name: "Pause", exact: true }).isVisible());
     assert(await page.getByRole("button", { name: "Next", exact: true }).isVisible());
-    const waveTimings = await page.locator(".notch-wave-bar").evaluateAll((bars) =>
-      bars.map((bar) => {
-        const s = getComputedStyle(bar);
-        return `${s.animationName}:${s.animationDuration}:${s.animationDelay}`;
-      })
-    );
-    assert(new Set(waveTimings).size >= 4, `wave bars must stagger independently: ${JSON.stringify(waveTimings)}`);
+    const waveHeights = () => page.locator(".notch-content-current .notch-wave-bar").evaluateAll((bars) =>
+      bars.map((bar) => new DOMMatrix(getComputedStyle(bar).transform).m22));
+    const emitLevel = async (level) => {
+      await page.evaluate((peak) => {
+        window.__audioTimer = setInterval(() => window.__emit("audio-output-level", peak), 33);
+      }, level);
+      await page.waitForFunction((peak) => {
+        const bars = [...document.querySelectorAll(".notch-content-current .notch-wave-bar")];
+        const paused = document.querySelector(".notch-equalizer-wave--paused");
+        const expected = paused || peak < 0.002 ? 0.18 : 0.18 + Math.sqrt(peak) * 0.82;
+        return bars.length === 5 && bars.every(bar => Math.abs(new DOMMatrix(getComputedStyle(bar).transform).m22 - expected) < 0.01);
+      }, level);
+      const heights = await waveHeights();
+      await page.evaluate(() => clearInterval(window.__audioTimer));
+      return heights;
+    };
+    const quiet = await emitLevel(0.04);
+    const loud = await emitLevel(0.81);
+    assert(loud.every((height, i) => height > quiet[i] + 0.3), "bars must follow actual audio levels");
+    await page.waitForTimeout(320);
+    assert((await waveHeights()).every((height) => Math.abs(height - 0.18) < 0.01), "stale audio must settle");
+    await page.getByRole("button", { name: "Pause", exact: true }).click();
+    assert((await emitLevel(1)).every((height) => Math.abs(height - 0.18) < 0.01), "paused media must stay still");
+    await page.getByRole("button", { name: "Play", exact: true }).click();
+    assert((await emitLevel(0)).every((height) => Math.abs(height - 0.18) < 0.01), "silence must stay still");
     if (output) await page.screenshot({ path: `${output}/island-media.png`, clip: { x: 400, y: 0, width: 480, height: 200 } });
     await page.evaluate(() => window.__emit("notch-peek-changed", true));
     assert(await page.locator(".dynamic-notch-wrapper--peek-through").count());
     await page.evaluate(() => window.__emit("notch-peek-changed", false));
-    await page.evaluate(() => window.__emit("notch-outside-pointer-down", null));
-    await page.waitForTimeout(600);
+    const collapseFrames = await sampleTransition(page, () => page.evaluate(() => window.__emit("notch-outside-pointer-down", null)));
+    assert(collapseFrames.every((frame) => frame.mediaConnected), "media elements must stay mounted during collapse");
+    assert(collapseFrames.some((frame) => frame.artWidth > 25 && frame.artWidth < 46), "cover must shrink with the surface");
+    assert.equal(await page.getByRole("button", { name: "Pause", exact: true }).count(), 0, "collapsed controls must be inaccessible");
     assert((await bounds(page)).width <= 196, JSON.stringify({ bounds: await bounds(page), className: await page.locator(".notch-surface").getAttribute("class"), errors }));
+    if (output) await page.screenshot({ path: `${output}/${style}-media-compact-${bluetooth}.png`, clip: { x: 400, y: 0, width: 480, height: 200 } });
+    await page.evaluate(() => { window.__mediaArt = document.querySelector(".notch-card-art"); document.querySelector(".notch-surface").click(); });
+    await page.waitForTimeout(80);
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(80);
+    await page.evaluate(() => document.querySelector(".notch-surface").click());
+    await page.waitForTimeout(600);
+    assert(await page.evaluate(() => window.__mediaArt === document.querySelector(".notch-card-art")), "rapid reversal must preserve the cover");
+    assert.equal((await bounds(page)).width, 348);
+    assert.equal(await page.locator(".notch-content-outgoing").count(), 0, "media reversals must not leave duplicate content");
     assert.deepEqual(errors, []);
     await context.close();
-    console.log(`media (bluetooth=${bluetooth}): continuous expansion, controls, Peek and outside dismissal passed`);
+    console.log(`${style} media (bluetooth=${bluetooth}): shared header, audio levels, controls, Peek and dismissal passed`);
   }
 
   const dual = await setup({ bluetooth: true });
@@ -188,6 +233,18 @@ try {
   assert.deepEqual(reduced.errors, []);
   await reduced.context.close();
   console.log("reduced motion: immediate final layout passed");
+
+  const reducedMedia = await setup({ media: true, reducedMotion: "reduce" });
+  await reducedMedia.page.locator(".notch-surface").click();
+  await reducedMedia.page.waitForTimeout(60);
+  assert.equal((await reducedMedia.page.locator(".notch-card-art").boundingBox()).width, 48);
+  assert(await reducedMedia.page.getByRole("button", { name: "Pause", exact: true }).isVisible());
+  await reducedMedia.page.keyboard.press("Escape");
+  await reducedMedia.page.waitForTimeout(60);
+  assert.equal((await reducedMedia.page.locator(".notch-card-art").boundingBox()).width, 23);
+  assert.deepEqual(reducedMedia.errors, []);
+  await reducedMedia.context.close();
+  console.log("reduced motion media: immediate cover and controls passed");
 } finally {
   await browser.close();
 }

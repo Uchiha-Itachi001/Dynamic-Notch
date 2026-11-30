@@ -1,8 +1,9 @@
 import { ReactNode, useLayoutEffect, useRef, useState } from "react";
 
 // The shell stays mounted. Keep the departing content briefly inside its clip
-// while the destination fades in at its final layout size (no stretched text).
-export function NotchContent({ stateKey, children }: { stateKey: string; children: ReactNode }) {
+// while unrelated destinations fade in. Media uses a stable key and a header
+// that resizes with the shell, so compact/expanded states never replace it.
+export function NotchContent({ stateKey, children, sharedMedia = false }: { stateKey: string; children: ReactNode; sharedMedia?: boolean }) {
   const currentRef = useRef<HTMLDivElement>(null);
   const previous = useRef({ key: stateKey, children, width: 0, height: 0 });
   const [outgoing, setOutgoing] = useState<typeof previous.current | null>(null);
@@ -27,7 +28,7 @@ export function NotchContent({ stateKey, children }: { stateKey: string; childre
           {outgoing.children}
         </div>
       )}
-      <div key={stateKey} ref={currentRef} className="notch-content-current">
+      <div key={stateKey} ref={currentRef} className={`notch-content-current ${sharedMedia ? "notch-content-current--media" : ""}`}>
         {children}
       </div>
     </div>

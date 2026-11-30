@@ -31,7 +31,7 @@
   border-radius: 0 0 var(--surface-radius) var(--surface-radius) !important;
   transform: none !important;
   animation: none !important;
-  /* Bounce the actual silhouette; the content stays at its natural size. */
+  /* The shared media header follows this same timing and spring curve. */
   transition: width var(--surface-duration) var(--surface-spring),
     height var(--surface-duration) var(--surface-spring),
     border-radius var(--surface-duration) var(--surface-ease) !important;
@@ -207,6 +207,153 @@
 .notch-continuous .calendar-panel { padding: 0 2px; }
 .notch-continuous .calendar-day { height: 16px; }
 
+/* A persistent media header follows the surface's actual animated bounds. */
+.notch-continuous .notch-content-clip .notch-content-current--media {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform: none;
+  animation: none !important;
+}
+.notch-media-layout {
+  --media-art-size: 15px;
+  --media-art-radius: 3.5px;
+  --media-text-left: 26px;
+  --media-title-size: 10.5px;
+  --media-header-height: 30px;
+  position: absolute;
+  inset: 0;
+  user-select: none;
+}
+.dynamic-notch-wrapper--island .notch-media-layout {
+  --media-art-size: 23px;
+  --media-art-radius: 50%;
+  --media-text-left: 31px;
+  --media-title-size: 11px;
+  --media-header-height: 34px;
+}
+.notch-split-main--media .notch-media-layout {
+  --media-header-height: 26px;
+  --media-title-size: 9px;
+}
+.dynamic-notch-wrapper--island .notch-split-main--media .notch-media-layout {
+  --media-art-size: 21px;
+  --media-header-height: 30px;
+}
+.notch-continuous .notch-media-layout--expanded {
+  --media-art-size: 48px;
+  --media-art-radius: 12px;
+  --media-text-left: 60px;
+  --media-title-size: 13.5px;
+  --media-header-height: 48px;
+}
+.notch-media-layout .notch-card-top-row {
+  position: absolute;
+  top: 0;
+  left: 11px;
+  right: 11px;
+  width: auto;
+  height: var(--media-header-height);
+  transition: top var(--surface-duration) var(--surface-spring),
+    left var(--surface-duration) var(--surface-spring),
+    right var(--surface-duration) var(--surface-spring),
+    height var(--surface-duration) var(--surface-spring);
+}
+.notch-media-layout--expanded .notch-card-top-row { top: 12px; left: 16px; right: 16px; }
+.notch-media-layout .notch-card-media-left { display: contents; }
+.notch-continuous .notch-media-layout .notch-card-art {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: var(--media-art-size);
+  height: var(--media-art-size);
+  border-radius: var(--media-art-radius);
+  transition: width var(--surface-duration) var(--surface-spring),
+    height var(--surface-duration) var(--surface-spring),
+    border-radius var(--surface-duration) var(--surface-ease);
+}
+.notch-media-layout .notch-card-text {
+  position: absolute;
+  left: var(--media-text-left);
+  right: 28px;
+  top: 50%;
+  transform: translateY(-50%);
+  gap: 0;
+  transition: left var(--surface-duration) var(--surface-spring);
+}
+.notch-media-layout .notch-card-title {
+  font-size: var(--media-title-size);
+  font-weight: 600;
+  line-height: 1.25;
+  transition: font-size var(--surface-duration) var(--surface-spring), opacity 140ms ease;
+}
+.notch-media-layout .notch-card-artist {
+  max-height: 0;
+  opacity: 0;
+  transition: max-height var(--surface-duration) var(--surface-spring), opacity 160ms ease;
+}
+.notch-media-layout--expanded .notch-card-artist { max-height: 16px; opacity: 1; }
+.notch-media-layout .notch-card-wave-right {
+  position: absolute;
+  top: 50%;
+  right: 0;
+  padding: 0;
+  transform: translateY(-50%) scale(1);
+  transform-origin: right center;
+  transition: transform var(--surface-duration) var(--surface-spring);
+}
+.notch-media-layout--expanded .notch-card-wave-right { transform: translateY(-50%) scale(1.25); }
+.notch-media-details {
+  position: absolute;
+  top: 78px;
+  left: 16px;
+  right: 16px;
+  bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-8px);
+  transition: opacity 100ms ease, transform 220ms var(--surface-ease), visibility 0s 100ms;
+}
+.notch-media-layout--expanded .notch-media-details {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
+  transition: opacity 180ms ease 100ms, transform var(--surface-duration) var(--surface-ease), visibility 0s;
+}
+.notch-media-volume {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: #38bdf8;
+  font-size: 9px;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 140ms ease;
+}
+.notch-card-text--volume .notch-card-title { opacity: 0; }
+.notch-card-text--volume .notch-media-volume { opacity: 1; visibility: visible; }
+
+/* All media layouts share the same live output samples. */
+.notch-continuous .notch-wave-bar {
+  animation: none !important;
+  transform: scaleY(var(--audio-level, 0.18));
+  transition: transform 65ms linear, opacity 140ms ease;
+}
+.notch-continuous .notch-wave-bar:nth-child(1) { --audio-level: var(--audio-bar-0, 0.18); }
+.notch-continuous .notch-wave-bar:nth-child(2) { --audio-level: var(--audio-bar-1, 0.18); }
+.notch-continuous .notch-wave-bar:nth-child(3) { --audio-level: var(--audio-bar-2, 0.18); }
+.notch-continuous .notch-wave-bar:nth-child(4) { --audio-level: var(--audio-bar-3, 0.18); }
+.notch-continuous .notch-wave-bar:nth-child(5) { --audio-level: var(--audio-bar-4, 0.18); }
+.notch-continuous .notch-equalizer-wave--paused .notch-wave-bar {
+  transform: scaleY(0.18) !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .notch-continuous { --surface-duration: 0.01ms; }
   .notch-continuous,
@@ -214,6 +361,7 @@
   .notch-continuous .notch-content-clip * {
     animation: none !important;
     transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
   }
   .notch-continuous .notch-content-outgoing { display: none; }
   .notch-continuous .notch-content-clip .notch-content-current,

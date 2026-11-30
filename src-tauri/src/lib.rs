@@ -116,6 +116,7 @@ pub fn run() {
             }
 
             services::media_host::start_watcher(app.handle().clone());
+            services::audio_levels::start(app.handle().clone());
             services::bluetooth::start();
             services::system_events::start(app.handle().clone());
             services::activity::start(app.handle().clone());

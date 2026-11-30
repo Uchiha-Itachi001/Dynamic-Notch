@@ -22,6 +22,9 @@ export interface DownloadActivity {
 }
 
 export const tauriBridge = {
+  onAudioOutputLevel: (callback: (level: number) => void): Promise<UnlistenFn> =>
+    listen<number>("audio-output-level", (event) => callback(event.payload)),
+
   // Media controls
   getMediaSessionInfo: async (): Promise<MediaSessionInfo | null> => {
     try {
