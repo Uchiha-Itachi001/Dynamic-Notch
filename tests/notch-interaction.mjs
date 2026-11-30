@@ -8,7 +8,7 @@ const browser = await chromium.launch({ channel: "msedge", headless: true });
 const output = process.env.NOTCH_TEST_OUTPUT;
 if (output) await mkdir(output, { recursive: true });
 
-async function setup({ style = "island", media = false, mediaTitle = "A very long track title to check the compact player", bluetooth = false, hover = false, scale = 1, reducedMotion = "no-preference" } = {}) {
+async function setup({ style = "island", media = false, mediaTitle = "A very long track title to check the compact player", bluetooth = false, hover = false, scale = 1, reducedMotion = "no-preference", settings = false } = {}) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: scale, reducedMotion });
   const page = await context.newPage();
   const errors = [];
@@ -23,9 +23,11 @@ async function setup({ style = "island", media = false, mediaTitle = "A very lon
     let mediaPosition = 90;
     let mediaAnchor = performance.now();
     let mediaPlaying = true;
+    let autoStart = false;
     const position = () => mediaPosition + (mediaPlaying ? (performance.now() - mediaAnchor) / 1000 : 0);
     window.isTauri = true;
     window.__regions = [];
+    window.__settingsCommands = [];
     window.__emit = (event, payload) => (events.get(event) ?? []).forEach((handler) => callbacks.get(handler)?.({ event, payload }));
     window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
     window.__TAURI_INTERNALS__ = {
@@ -40,6 +42,11 @@ async function setup({ style = "island", media = false, mediaTitle = "A very lon
           events.set(args.event, (events.get(args.event) ?? []).filter((handler) => handler !== args.eventId));
         }
         if (command === "set_notch_region") window.__regions.push(args);
+        if (["broadcast_setting_change", "set_notch_hover_active", "set_auto_start", "exit_app", "open_windows_settings"].includes(command)) {
+          window.__settingsCommands.push({ command, args });
+        }
+        if (command === "get_auto_start_status") return autoStart;
+        if (command === "set_auto_start") autoStart = args.enabled;
         if (command === "media_toggle_play_pause") {
           mediaPosition = position();
           mediaAnchor = performance.now();
@@ -62,8 +69,8 @@ async function setup({ style = "island", media = false, mediaTitle = "A very lon
       },
     };
   }, { style, media, mediaTitle, bluetooth, hover });
-  await page.goto("http://localhost:1420");
-  await page.waitForSelector(".notch-surface");
+  await page.goto(`http://localhost:1420${settings ? "/#settings" : ""}`);
+  await page.waitForSelector(settings ? ".settings-window-container" : ".notch-surface");
   await page.waitForTimeout(600);
   return { context, page, errors };
 }
@@ -108,6 +115,112 @@ async function sampleTransition(page, action) {
 }
 
 try {
+  const preferences = await setup({ settings: true, hover: true });
+  const settingsPage = preferences.page;
+  const apply = async (name) => settingsPage.getByRole("button", { name, exact: true }).click();
+  const selected = async (name) => assert.match(
+    await settingsPage.getByRole("button", { name, exact: true }).getAttribute("class"), /--active/);
+  await apply("The Notch");
+  await selected("The Notch");
+  await apply("Dynamic Island");
+  await selected("Dynamic Island");
+  const delay = settingsPage.getByLabel("Idle companion");
+  await delay.selectOption("15");
+  await delay.selectOption("0");
+  const autoStart = settingsPage.getByRole("button", { name: "Toggle Auto-Start" });
+  await autoStart.click();
+  assert.match(await autoStart.getAttribute("class"), /--active/);
+  await autoStart.click();
+  assert.doesNotMatch(await autoStart.getAttribute("class"), /--active/);
+  await apply("Hover & Peek");
+  const hoverToggle = settingsPage.getByRole("button", { name: "Toggle Expand on Hover" });
+  await hoverToggle.click();
+  assert.doesNotMatch(await hoverToggle.getAttribute("class"), /--active/);
+  await hoverToggle.click();
+  await apply("Control");
+  await selected("Control");
+  await apply("Shift");
+  await selected("Shift");
+  await apply("Media & Island");
+  for (const mode of ["Cover Blur", "Tint", "OLED Plain"]) {
+    await apply(mode);
+    await selected(mode);
+  }
+  await apply("Telemetry & Rings");
+  await settingsPage.getByText("12% Load", { exact: true }).waitFor();
+  await settingsPage.getByText("45% Utilized", { exact: true }).waitFor();
+  await apply("About & Power");
+  await apply("Quit Notch");
+  await settingsPage.getByText("Windows Settings", { exact: true }).click();
+  const calls = await settingsPage.evaluate(() => window.__settingsCommands);
+  const sent = (command, fields) => assert(calls.some((call) =>
+    call.command === command && Object.entries(fields).every(([key, value]) => call.args[key] === value)),
+  `Missing ${command}: ${JSON.stringify(fields)}`);
+  for (const [key, values] of Object.entries({
+    displayStyle: ["notch", "island"], companionDelay: [15, 0], expandOnHover: [true, false],
+    peekKey: ["Control", "Shift"], mediaBgMode: ["cover", "tint", "plain"],
+  })) for (const value of values) sent("broadcast_setting_change", { key, value });
+  for (const enabled of [true, false]) sent("set_auto_start", { enabled });
+  for (const peekKey of ["Control", "Shift"]) sent("set_notch_hover_active", { hovered: false, peekKey });
+  sent("exit_app", {});
+  sent("open_windows_settings", {});
+  const stored = await settingsPage.evaluate(() => Object.fromEntries(Object.entries(localStorage)));
+  assert.equal(stored.notch_display_style, "island");
+  assert.equal(stored.notch_companion_delay, "0");
+  assert.equal(stored.notch_expand_on_hover, "true");
+  assert.equal(stored.notch_peek_key, "Shift");
+  assert.equal(stored.notch_media_background, "plain");
+  assert.deepEqual(preferences.errors, []);
+  await preferences.context.close();
+  console.log("Settings: all five tabs, preferences, telemetry and native command wiring passed");
+
+  for (const style of ["notch", "island"]) {
+    const idle = await setup({ style });
+    await idle.page.clock.install();
+    const setDelay = (value) => idle.page.evaluate((seconds) => {
+      window.__emit("notch-settings-updated", { key: "companionDelay", value: seconds });
+    }, value);
+    await setDelay(15);
+    await idle.page.clock.runFor(14000);
+    assert.equal(await idle.page.locator(".idle-companion").count(), 0);
+    await idle.page.clock.runFor(1800);
+    const pip = idle.page.getByRole("img", { name: "Pip, curious" });
+    await pip.waitFor();
+    assert.deepEqual(await pip.evaluate((face) => [
+      getComputedStyle(face).animationName,
+      getComputedStyle(face.querySelector(".idle-companion-eye")).animationName,
+    ]), ["pip-glance", "pip-blink"]);
+    await idle.page.clock.runFor(12000);
+    await idle.page.getByRole("img", { name: "Pip, bored" }).waitFor();
+    await setDelay(0);
+    await idle.page.clock.runFor(16000);
+    assert.equal(await idle.page.locator(".idle-companion").count(), 0);
+    assert.deepEqual(idle.errors, []);
+    await idle.context.close();
+  }
+  console.log("Idle companion: delay, animation and Off passed in both styles");
+
+  const morph = await setup({ style: "notch", media: true });
+  const surface = morph.page.locator(".notch-surface");
+  const phase = (name) => morph.page.locator(`[data-style-phase="${name}"]`).waitFor();
+  for (const [style, y] of [["island", 9], ["notch", 0]]) {
+    await morph.page.evaluate((value) => {
+      window.__emit("notch-settings-updated", { key: "displayStyle", value });
+    }, style);
+    await phase("shrink");
+    await phase("travel");
+    const circle = await surface.boundingBox();
+    assert(Math.abs(circle.width - 24) < 1 && Math.abs(circle.height - 24) < 1);
+    await phase("expand");
+    assert(Math.abs((await surface.boundingBox()).y - y) < 1);
+    await phase("idle");
+    assert((await surface.boundingBox()).width > 180);
+    assert(await morph.page.locator(".notch-card-title").isVisible());
+  }
+  assert.deepEqual(morph.errors, []);
+  await morph.context.close();
+  console.log("Style switch: circle, travel and reveal passed in both directions");
+
   for (const style of ["notch", "island"]) {
     const { context, page, errors } = await setup({ style, scale: 1.5 });
     const compact = await bounds(page);
@@ -163,7 +276,10 @@ try {
     assert(await page.getByRole("button", { name: "Pause", exact: true }).isVisible());
     assert(await page.getByRole("button", { name: "Next", exact: true }).isVisible());
     const waveHeights = () => page.locator(".notch-content-current .notch-wave-bar").evaluateAll((bars) =>
-      bars.map((bar) => new DOMMatrix(getComputedStyle(bar).transform).m22));
+      bars.map((bar) => {
+        const style = getComputedStyle(bar);
+        return parseFloat(style.height) / parseFloat(style.getPropertyValue("--wave-max-height"));
+      }));
     const emitLevel = async (level) => {
       await page.evaluate((peak) => {
         window.__audioTimer = setInterval(() => window.__emit("audio-output-bands", Array(5).fill(peak)), 33);
@@ -172,17 +288,36 @@ try {
         const bars = [...document.querySelectorAll(".notch-content-current .notch-wave-bar")];
         const paused = document.querySelector(".notch-equalizer-wave--paused");
         const expected = paused ? 0.18 : 0.18 + peak * 0.82;
-        return bars.length === 5 && bars.every(bar => Math.abs(new DOMMatrix(getComputedStyle(bar).transform).m22 - expected) < 0.01);
+        return bars.length === 5 && bars.every((bar) => {
+          const style = getComputedStyle(bar);
+          return Math.abs(parseFloat(style.height) / parseFloat(style.getPropertyValue("--wave-max-height")) - expected) < 0.01;
+        });
       }, level);
       const heights = await waveHeights();
       await page.evaluate(() => clearInterval(window.__audioTimer));
       return heights;
     };
     const quiet = await emitLevel(0.04);
+    const barColumns = () => page.locator(".notch-content-current .notch-wave-bar").evaluateAll(
+      (bars) => bars.map((bar) => {
+        const { x, y, width, height } = bar.getBoundingClientRect();
+        return { x, width, centerY: y + height / 2, radius: getComputedStyle(bar).borderRadius };
+      })
+    );
+    const quietColumns = await barColumns();
     const loud = await emitLevel(0.81);
+    const loudColumns = await barColumns();
+    assert(loudColumns.every((bar, i) => bar.x === quietColumns[i].x && bar.width === quietColumns[i].width
+      && Math.abs(bar.centerY - quietColumns[i].centerY) < 0.05 && bar.radius === "999px"),
+    "bars must stay centered with rounded ends as their heights change");
     assert(loud.every((height, i) => height > quiet[i] + 0.3), "bars must follow actual audio levels");
-    await page.waitForTimeout(320);
-    assert((await waveHeights()).every((height) => Math.abs(height - 0.18) < 0.01), "stale audio must settle");
+    await page.waitForFunction(() => {
+      const bars = [...document.querySelectorAll(".notch-content-current .notch-wave-bar")];
+      return bars.length === 5 && bars.every((bar) => {
+        const style = getComputedStyle(bar);
+        return Math.abs(parseFloat(style.height) / parseFloat(style.getPropertyValue("--wave-max-height")) - 0.18) < 0.01;
+      });
+    }, undefined, { timeout: 2000 });
     await page.getByRole("button", { name: "Pause", exact: true }).click();
     assert((await emitLevel(1)).every((height) => Math.abs(height - 0.18) < 0.01), "paused media must stay still");
     await page.getByRole("button", { name: "Play", exact: true }).click();

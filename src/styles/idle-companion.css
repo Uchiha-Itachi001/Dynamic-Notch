@@ -1,0 +1,52 @@
+.idle-companion {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  width: 100%;
+  height: 100%;
+}
+
+.idle-companion-eye {
+  width: 9px;
+  height: 15px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 8px #8dcfff90, 0 0 16px #64b5ff55;
+  transition: height 250ms ease;
+  animation: pip-blink 3.2s ease-in-out infinite;
+}
+
+.idle-companion--curious { animation: pip-glance 5s ease-in-out infinite; }
+.idle-companion--bored { animation: pip-side-eye 5s ease-in-out infinite; }
+.idle-companion--bored .idle-companion-eye { height: 10px; }
+.idle-companion--sleepy .idle-companion-eye { height: 7px; animation: pip-doze 4s ease-in-out infinite; }
+.idle-companion--playful { animation: pip-bounce 3s ease-in-out infinite; }
+.idle-companion--playful .idle-companion-eye:first-child { animation: pip-wink 3s ease-in-out infinite; }
+
+@keyframes pip-glance {
+  0%, 6%, 46%, 53%, 100% { transform: translateX(0); }
+  16%, 37% { transform: translateX(-17px) rotate(-6deg); }
+  63%, 86% { transform: translateX(17px) rotate(6deg); }
+}
+@keyframes pip-blink {
+  0%, 32%, 40%, 100% { transform: scaleY(1); }
+  36% { transform: scaleY(0.1); }
+}
+@keyframes pip-side-eye {
+  0%, 72%, 100% { transform: translate(0, 1px); }
+  23%, 59% { transform: translate(-14px, 1px); }
+}
+@keyframes pip-doze {
+  0%, 100% { transform: translateY(2px) scaleY(0.35); }
+  28% { transform: translateY(1px) scaleY(0.85); }
+  65% { transform: translateY(3px) scaleY(0.1); }
+}
+@keyframes pip-bounce {
+  0%, 28%, 52%, 100% { transform: translateY(0); }
+  40% { transform: translateY(-3px); }
+}
+@keyframes pip-wink {
+  0%, 25%, 40%, 100% { transform: scaleY(1); }
+  31%, 35% { transform: scaleY(0.1); }
+}

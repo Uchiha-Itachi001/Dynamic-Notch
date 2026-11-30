@@ -1,47 +1,23 @@
 @echo off
-echo ===================================================
-echo   Building Notch Production Release (v0.2.0)
-echo ===================================================
-
-call "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat" 2>nul
-call "C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat" 2>nul
+setlocal
+cd /d "%~dp0" || exit /b 1
 set "PATH=C:\Program Files\nodejs;%APPDATA%\npm;%USERPROFILE%\.cargo\bin;%PATH%"
 
-echo [1/3] Building frontend distribution...
-call npm run build
-if %errorlevel% neq 0 (
-    echo Error: Frontend build failed.
-    exit /b %errorlevel%
+for /f "delims=" %%V in ('node -p "require('./src-tauri/tauri.conf.json').version"') do set "NOTCH_RELEASE_VERSION=%%V"
+if not defined NOTCH_RELEASE_VERSION exit /b 1
+
+set "NOTCH_VCVARS=C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat"
+if not exist "%NOTCH_VCVARS%" (
+    set "NOTCH_VCVARS=C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat"
 )
+if exist "%NOTCH_VCVARS%" call "%NOTCH_VCVARS%"
 
-echo [2/3] Compiling Tauri release binary...
-call npx tauri build
-if %errorlevel% neq 0 (
-    echo Fallback: building cargo release binary...
-    call "%USERPROFILE%\.cargo\bin\cargo.exe" build --release --manifest-path src-tauri\Cargo.toml
-)
+echo Building Notch %NOTCH_RELEASE_VERSION% x64 setup...
+call npm run tauri -- build --bundles nsis || exit /b 1
 
-echo [3/3] Copying release executables to release\ folder...
-if not exist "release" mkdir release
-
-if exist "src-tauri\target\release\notch.exe" (
-    copy /Y "src-tauri\target\release\notch.exe" "release\notch.exe"
-    copy /Y "src-tauri\target\release\notch.exe" "release\Notch-v0.2.0.exe"
-    echo Success: Copied notch.exe and Notch-v0.2.0.exe to release\
-)
-
-if exist "src-tauri\target\release\bundle\nsis\*.exe" (
-    copy /Y "src-tauri\target\release\bundle\nsis\*.exe" "release\"
-    echo Success: Copied NSIS installer to release\
-)
-
-if exist "src-tauri\target\release\bundle\msi\*.msi" (
-    copy /Y "src-tauri\target\release\bundle\msi\*.msi" "release\"
-    echo Success: Copied MSI package to release\
-)
-
-echo ===================================================
-echo   Release build completed!
-echo   Files are located in: D:\coding\Project\notch\release\
-echo ===================================================
-dir release
+set "NOTCH_SETUP=Notch_%NOTCH_RELEASE_VERSION%_x64-setup.exe"
+set "NOTCH_BUNDLE=src-tauri\target\release\bundle\nsis\%NOTCH_SETUP%"
+if not exist "%NOTCH_BUNDLE%" exit /b 1
+if not exist "release" mkdir "release" || exit /b 1
+copy /Y "%NOTCH_BUNDLE%" "release\%NOTCH_SETUP%" || exit /b 1
+echo Installer: "%CD%\release\%NOTCH_SETUP%"

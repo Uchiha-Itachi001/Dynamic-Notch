@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { version } from "../../package.json";
 import {
   Sliders,
   Eye,
@@ -19,12 +20,14 @@ import {
 } from "lucide-react";
 import { tauriBridge } from "../services/tauriBridge";
 import { useSystemMetrics } from "../hooks/useSystemMetrics";
+import { COMPANION_DELAY_KEY, COMPANION_DELAYS, parseCompanionDelay, readCompanionDelay } from "../services/companionSettings";
 import "../styles/settings-window.css";
 
 type SettingsCategory = "general" | "hover" | "media" | "hardware" | "about";
 
 export function SettingsWindow() {
   const [activeTab, setActiveTab] = useState<SettingsCategory>("general");
+  const [companionDelay, setCompanionDelay] = useState(readCompanionDelay);
 
   // State: Auto-start
   const [autoStart, setAutoStart] = useState<boolean>(false);
@@ -124,7 +127,7 @@ export function SettingsWindow() {
           <div className="settings-app-logo">N</div>
           <div className="settings-app-meta">
             <span className="settings-app-title">Notch Settings</span>
-            <span className="settings-app-version">Version 0.2.1</span>
+            <span className="settings-app-version">Version {version}</span>
           </div>
         </div>
 
@@ -208,6 +211,32 @@ export function SettingsWindow() {
             </div>
 
             <div className="settings-card-group">
+              <div className="settings-card">
+                <div className="settings-row">
+                  <div className="settings-row-left">
+                    <div className="settings-icon-squircle gradient-purple"><Sparkles size={16} /></div>
+                    <div className="settings-row-info">
+                      <label className="settings-row-title" htmlFor="companion-delay">Idle companion</label>
+                      <span className="settings-row-desc">Choose when Pip appears in an idle notch or island.</span>
+                    </div>
+                  </div>
+                  <div className="settings-row-right">
+                    <select id="companion-delay" className="settings-btn" value={companionDelay}
+                      onChange={(event) => {
+                        const delay = parseCompanionDelay(event.target.value);
+                        if (delay === undefined) return;
+                        setCompanionDelay(delay);
+                        localStorage.setItem(COMPANION_DELAY_KEY, String(delay));
+                        void tauriBridge.broadcastSettingChange("companionDelay", delay);
+                      }}>
+                      {COMPANION_DELAYS.map((delay) => (
+                        <option key={delay} value={delay}>{delay === 0 ? "Off" : delay < 60 ? `${delay} seconds` : `${delay / 60} min`}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              </div>
+
               <div className="settings-card">
                 <div className="settings-row">
                   <div className="settings-row-left">
@@ -559,7 +588,7 @@ export function SettingsWindow() {
                     </div>
                   </div>
                   <div className="settings-row-right">
-                    <span className="settings-badge">v0.2.1</span>
+                    <span className="settings-badge">v{version}</span>
                   </div>
                 </div>
 

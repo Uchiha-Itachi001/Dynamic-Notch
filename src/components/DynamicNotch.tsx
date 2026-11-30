@@ -13,6 +13,8 @@ import { CalendarPanel } from "./CalendarPanel";
 import { NotchContent } from "./NotchContent";
 import { useNotchRegion } from "../hooks/useNotchRegion";
 import { useAudioLevels } from "../hooks/useAudioLevels";
+import { IdleCompanion } from "./IdleCompanion";
+import { parseCompanionDelay, readCompanionDelay } from "../services/companionSettings";
 import "../styles/notch-surface.css";
 
 const ART_PLACEHOLDER = "/albumcover-placeholder.png";
@@ -85,6 +87,9 @@ const MediaScrubber: React.FC<{
 };
 
 export const DynamicNotch: React.FC = () => {
+  const [companionDelay, setCompanionDelay] = useState(readCompanionDelay);
+  const [companionReady, setCompanionReady] = useState(false);
+  const [companionHovered, setCompanionHovered] = useState(false);
   const showBattery = true;
   const [mediaBgMode, setMediaBgMode] = useState<"cover" | "tint" | "plain">(() => {
     try {
@@ -105,9 +110,33 @@ export const DynamicNotch: React.FC = () => {
     }
   });
 
-  const transitionToStyle = useCallback((targetStyle: "notch" | "island") => {
-    setDisplayStyle(targetStyle);
-  }, []);
+  const [requestedStyle, transitionToStyle] = useState<"notch" | "island">(displayStyle);
+  const [stylePhase, setStylePhase] = useState<"idle" | "shrink" | "travel" | "expand">("idle");
+  const requestedStyleRef = useRef(requestedStyle);
+  useLayoutEffect(() => { requestedStyleRef.current = requestedStyle; }, [requestedStyle]);
+
+  useEffect(() => {
+    if (stylePhase !== "idle" || requestedStyle === displayStyle) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setDisplayStyle(requestedStyle);
+    } else {
+      setStylePhase("shrink");
+    }
+  }, [requestedStyle, displayStyle, stylePhase]);
+
+  useEffect(() => {
+    if (stylePhase === "idle") return;
+    const durations = { shrink: 230, travel: 260, expand: 500 };
+    const timer = window.setTimeout(() => {
+      if (stylePhase === "shrink") {
+        setDisplayStyle(requestedStyleRef.current);
+        setStylePhase("travel");
+      } else {
+        setStylePhase(stylePhase === "travel" ? "expand" : "idle");
+      }
+    }, durations[stylePhase]);
+    return () => window.clearTimeout(timer);
+  }, [stylePhase]);
 
   useEffect(() => {
     const handleStorage = (e: StorageEvent) => {
@@ -260,6 +289,10 @@ export const DynamicNotch: React.FC = () => {
     let unlistenSettings: (() => void) | null = null;
     listen<{ key: string; value: unknown }>("notch-settings-updated", (event) => {
       const { key, value } = event.payload;
+      if (key === "companionDelay") {
+        const delay = parseCompanionDelay(value);
+        if (delay !== undefined && typeof value === "number") setCompanionDelay(delay);
+      }
       if (key === "expandOnHover" && typeof value === "boolean") setExpandOnHover(value);
       if (key === "peekKey" && (value === "Shift" || value === "Control")) setPeekKey(value);
       if (key === "mediaBgMode" && (value === "cover" || value === "tint" || value === "plain")) setMediaBgMode(value);
@@ -697,6 +730,13 @@ export const DynamicNotch: React.FC = () => {
 
   // ── Determine base idle state ─────────────────────────────────────────────
   const showIdleCompact = expandedType === null && !showingOSD && !isMultiActivity && !hasMediaSession && (!isBtConnected || activeBtDevice === null);
+  const companionEligible = showIdleCompact && !volumeFeedbackVisible && !isPeekActive && companionDelay > 0;
+  useEffect(() => { setCompanionReady(false); }, [companionDelay, companionEligible]);
+  useEffect(() => {
+    if (!companionEligible || companionHovered || isNotchHovered || companionReady) return;
+    const timer = window.setTimeout(() => setCompanionReady(true), companionDelay * 1000);
+    return () => window.clearTimeout(timer);
+  }, [companionDelay, companionEligible, companionHovered, isNotchHovered, companionReady]);
   const showMediaCompact = expandedType === null && !showingOSD && !isMultiActivity && hasMediaSession;
   const showDualSplit = expandedType === null && !showingOSD && !isMultiActivity && !hasMediaSession && isBtConnected && activeBtDevice !== null;
   const showMultiSplit = expandedType === null && !showingOSD && isMultiActivity;
@@ -714,15 +754,18 @@ export const DynamicNotch: React.FC = () => {
     : showMediaCompact ? "dynamic-notch--activity" : "dynamic-notch--compact";
   const wrapperRef = useRef<HTMLDivElement>(null);
   useAudioLevels(wrapperRef, hasLiveMedia && activeIsPlaying);
-  useNotchRegion(wrapperRef, `${surfaceKey}-${displayStyle}-${volumeFeedbackVisible}`);
+  useNotchRegion(wrapperRef, `${surfaceKey}-${displayStyle}-${volumeFeedbackVisible}-${stylePhase}`);
 
   return (
     <>
       <div
         ref={wrapperRef}
+        data-style-phase={stylePhase}
+        inert={stylePhase !== "idle"}
         className={`dynamic-notch-wrapper notch-continuous ${displayStyle === "island" ? "dynamic-notch-wrapper--island" : ""} ${isPeekActive ? "dynamic-notch-wrapper--peek-through" : ""} ${isNotchHovered ? "dynamic-notch-wrapper--hovered" : ""}`}
-        onMouseEnter={handleMouseEnter}
-        onMouseLeave={handleMouseLeave}
+        onMouseEnter={() => { setCompanionHovered(true); handleMouseEnter(); }}
+        onMouseLeave={() => { setCompanionHovered(false); handleMouseLeave(); }}
+        onPointerDownCapture={() => setCompanionReady(false)}
         onWheel={handleWheel}
       >
 
@@ -1206,7 +1249,9 @@ export const DynamicNotch: React.FC = () => {
         )}
 
         {/* ── CASE 6 & 7: Compact Single Pill (Idle Clock/Battery <-> Active Media Activity) ── */}
-        {showIdleCompact && (
+        {showIdleCompact && (companionEligible && companionReady ? (
+          <IdleCompanion hovered={companionHovered || isNotchHovered} />
+        ) : (
           <>
               <div key="compact-layout" className="notch-compact-layout">
                 <div className="notch-compact-left">{renderCompactClock()}</div>
@@ -1226,7 +1271,7 @@ export const DynamicNotch: React.FC = () => {
                 </div>
               </div>
           </>
-        )}
+        ))}
 
           </NotchContent>
         </div>

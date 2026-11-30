@@ -92,6 +92,7 @@ pub fn broadcast_setting_change(
         "peekKey" => matches!(value.as_str(), Some("Shift" | "Control")),
         "mediaBgMode" => matches!(value.as_str(), Some("cover" | "tint" | "plain")),
         "displayStyle" => matches!(value.as_str(), Some("notch" | "island")),
+        "companionDelay" => matches!(value.as_u64(), Some(0 | 15 | 30 | 60 | 120 | 300)),
         _ => false,
     };
     if !valid {
