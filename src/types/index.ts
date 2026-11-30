@@ -25,6 +25,7 @@ export interface MediaSessionInfo {
   duration_sec: number;
   current_sec: number;
   album_art_base64?: string;
+  fallback_art_base64?: string;
   position_ms?: number;
   duration_ms?: number;
 }

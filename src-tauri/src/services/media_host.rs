@@ -20,6 +20,8 @@ pub struct MediaSessionInfo {
     pub current_sec: u64,
     pub album_art_base64: Option<String>,
     #[serde(default)]
+    pub fallback_art_base64: Option<String>,
+    #[serde(default)]
     pub position_ms: Option<u64>,
     #[serde(default)]
     pub duration_ms: Option<u64>,
@@ -35,6 +37,7 @@ impl MediaSessionInfo {
             duration_sec: 0,
             current_sec: 0,
             album_art_base64: None,
+            fallback_art_base64: None,
             position_ms: Some(0),
             duration_ms: Some(0),
         }
@@ -106,6 +109,7 @@ struct ArtCacheEntry {
     title: String,
     artist: String,
     art_base64: Option<String>,
+    fallback_art_base64: Option<String>,
     attempts: u8,
     retry_after: Instant,
 }
@@ -907,12 +911,14 @@ pub fn get_current_media_session() -> Option<MediaSessionInfo> {
 
                 // Asynchronous, non-blocking thumbnail extraction on background thread without stalling UI
                 let mut album_art_base64: Option<String> = None;
+                let mut fallback_art_base64 = None;
                 let mut needs_spawn = false;
 
                 if let Ok(art_guard) = ART_CACHE.lock() {
                     if let Some(ref entry) = *art_guard {
                         if entry.title == title && entry.artist == artist {
                             album_art_base64 = entry.art_base64.clone();
+                            fallback_art_base64 = entry.fallback_art_base64.clone();
                             needs_spawn = entry.art_base64.is_none()
                                 && entry.attempts < 3
                                 && Instant::now() >= entry.retry_after;
@@ -928,7 +934,7 @@ pub fn get_current_media_session() -> Option<MediaSessionInfo> {
                 if album_art_base64.is_none() {
                     if let Ok(guard) = LAST_VALID_TRACK.lock() {
                         if let Some(ref last) = *guard {
-                            if last.title == title && last.album_art_base64.is_some() {
+                            if last.title == title && last.artist == artist && last.album_art_base64.is_some() {
                                 album_art_base64 = last.album_art_base64.clone();
                             }
                         }
@@ -963,27 +969,19 @@ pub fn get_current_media_session() -> Option<MediaSessionInfo> {
                                 unsafe {
                                     let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
                                 }
-                                let extracted_opt = send_thumb.extract();
-                                let (mut art_val, mut is_icon) = if let Some(extracted) = extracted_opt {
-                                    let is_icon = extracted.is_app_icon;
-                                    let val = if is_icon { None } else { Some(extracted.base64) };
-                                    (val, is_icon)
-                                } else {
-                                    (None, false)
+                                let (art_val, fallback_art) = match send_thumb.extract() {
+                                    // Browsers can publish a large square app icon as the media thumbnail.
+                                    // Keep ambiguous images eligible as a fallback while looking for track art.
+                                    Some(image) if image.is_app_icon || (is_browser_session
+                                        && image.width > 0 && image.width == image.height
+                                        && image.width <= 256) => (None, Some(image.base64)),
+                                    Some(image) => (Some(image.base64), None),
+                                    None => (None, ART_CACHE.lock().ok().and_then(|guard| {
+                                        guard.as_ref()
+                                            .filter(|entry| entry.title == t_clone && entry.artist == a_clone)
+                                            .and_then(|entry| entry.fallback_art_base64.clone())
+                                    })),
                                 };
-
-                                // Chromium often exposes its app icon before the real
-                                // thumbnail. Give the media provider a second chance
-                                // without retrying forever.
-                                if is_icon {
-                                    std::thread::sleep(Duration::from_millis(500));
-                                    if let Some(second_try) = send_thumb.extract() {
-                                        if !second_try.is_app_icon {
-                                            art_val = Some(second_try.base64);
-                                            is_icon = false;
-                                        }
-                                    }
-                                }
 
                                 let retry_after = Instant::now()
                                     + if art_val.is_none() && attempt < 3 {
@@ -996,6 +994,7 @@ pub fn get_current_media_session() -> Option<MediaSessionInfo> {
                                         title: t_clone.clone(),
                                         artist: a_clone.clone(),
                                         art_base64: art_val.clone(),
+                                        fallback_art_base64: fallback_art.clone(),
                                         attempts: attempt,
                                         retry_after,
                                     });
@@ -1010,11 +1009,11 @@ pub fn get_current_media_session() -> Option<MediaSessionInfo> {
                                     }
                                 }
 
-                                if !is_icon && art_val.is_some() {
+                                if art_val.is_some() || fallback_art.is_some() {
                                     if let Ok(mut last_guard) = LAST_VALID_TRACK.lock() {
                                         if let Some(ref mut last) = *last_guard {
                                             if last.title == t_clone && last.artist == a_clone {
-                                                last.album_art_base64 = art_val;
+                                                if art_val.is_some() { last.album_art_base64 = art_val; }
                                             }
                                         }
                                     }
@@ -1033,6 +1032,7 @@ pub fn get_current_media_session() -> Option<MediaSessionInfo> {
                     duration_sec,
                     current_sec,
                     album_art_base64: album_art_base64.clone(),
+                    fallback_art_base64,
                     position_ms,
                     duration_ms,
                 };
@@ -1043,7 +1043,7 @@ pub fn get_current_media_session() -> Option<MediaSessionInfo> {
                         let mut entry = session_info_obj.clone();
                         if entry.album_art_base64.is_none() {
                             if let Some(ref prev) = *guard {
-                                if prev.title == entry.title {
+                                if prev.title == entry.title && prev.artist == entry.artist {
                                     entry.album_art_base64 = prev.album_art_base64.clone();
                                 }
                             }

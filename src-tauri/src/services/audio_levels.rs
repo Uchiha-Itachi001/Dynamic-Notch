@@ -1,51 +1,148 @@
-//! Live output peaks for the media waveform. No audio is recorded or retained.
-use std::time::{Duration, Instant};
+use std::{collections::VecDeque, f32::consts::TAU, ptr, thread, time::{Duration, Instant}};
 use tauri::{AppHandle, Emitter};
-use windows::Win32::Media::Audio::{
-    eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator,
-    Endpoints::{IAudioEndpointVolume, IAudioMeterInformation},
+use windows::Win32::{
+    Media::Audio::{
+        eConsole, eRender, IAudioCaptureClient, IAudioClient, IMMDevice, IMMDeviceEnumerator,
+        MMDeviceEnumerator, AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED,
+        AUDCLNT_STREAMFLAGS_LOOPBACK, WAVEFORMATEXTENSIBLE,
+        Endpoints::IAudioEndpointVolume,
+    },
+    System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED},
 };
-use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
-};
+
+const WINDOW: usize = 2048;
+const BANDS: [(f32, f32); 5] = [
+    (35., 140.), (140., 380.), (380., 1100.), (1100., 3300.), (3300., 12000.),
+];
+
+fn spectrum(samples: &VecDeque<[f32; 2]>, rate: f32, channel: usize) -> [f32; 5] {
+    let mut bins = [(0_f32, 0_f32); WINDOW];
+    for (i, sample) in samples.iter().rev().take(WINDOW).enumerate() {
+        let index = i.reverse_bits() >> (usize::BITS - WINDOW.ilog2());
+        let window = 0.5 - 0.5 * (TAU * i as f32 / (WINDOW - 1) as f32).cos();
+        bins[index].0 = sample[channel] * window;
+    }
+
+    let mut size = 2;
+    while size <= WINDOW {
+        let half = size / 2;
+        for k in 0..half {
+            let (sin, cos) = (-TAU * k as f32 / size as f32).sin_cos();
+            for start in (0..WINDOW).step_by(size) {
+                let (ar, ai) = bins[start + k];
+                let (br, bi) = bins[start + k + half];
+                let re = br * cos - bi * sin;
+                let im = br * sin + bi * cos;
+                bins[start + k] = (ar + re, ai + im);
+                bins[start + k + half] = (ar - re, ai - im);
+            }
+        }
+        size *= 2;
+    }
+
+    BANDS.map(|(low, high)| {
+        let first = (low * WINDOW as f32 / rate).ceil() as usize;
+        let end = ((high * WINDOW as f32 / rate).ceil() as usize).min(WINDOW / 2);
+        let peak = (first..end).map(|i| {
+            let (re, im) = bins[i];
+            re * re + im * im
+        }).fold(0_f32, f32::max).sqrt() * (4. / WINDOW as f32);
+        if peak < 0.0008 { 0. } else { (peak * 4.).sqrt().min(1.) }
+    })
+}
+
+unsafe fn watch(app: &AppHandle, enumerator: &IMMDeviceEnumerator, device: IMMDevice) -> windows::core::Result<()> {
+    let volume: IAudioEndpointVolume = device.Activate(CLSCTX_INPROC_SERVER, None)?;
+    let client: IAudioClient = device.Activate(CLSCTX_INPROC_SERVER, None)?;
+    let format = client.GetMixFormat()?;
+    let rate = (*format).nSamplesPerSec as f32;
+    let stride = (*format).nBlockAlign as usize;
+    let channels = (*format).nChannels as usize;
+    let bits = (*format).wBitsPerSample;
+    let tag = if (*format).wFormatTag == 0xfffe && (*format).cbSize >= 22 {
+        ptr::addr_of!((*format.cast::<WAVEFORMATEXTENSIBLE>()).SubFormat).read_unaligned().data1
+    } else {
+        (*format).wFormatTag as u32
+    };
+    let initialized = client.Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, 0, 0, format, None);
+    CoTaskMemFree(Some(format.cast()));
+    initialized?;
+    let capture: IAudioCaptureClient = client.GetService()?;
+    client.Start()?;
+
+    let mut samples = VecDeque::with_capacity(WINDOW);
+    let mut previous = [0.; 5];
+    let mut check_device = Instant::now() + Duration::from_secs(1);
+    loop {
+        if Instant::now() >= check_device {
+            // Compare immutable endpoint IDs; enumeration may return a new COM object.
+            let current = enumerator.GetDefaultAudioEndpoint(eRender, eConsole)?;
+            if endpoint_id(&current)? != endpoint_id(&device)? {
+                return Ok(());
+            }
+            check_device = Instant::now() + Duration::from_secs(1);
+        }
+        let mut received = false;
+        while capture.GetNextPacketSize()? > 0 {
+            let (mut data, mut frames, mut flags) = (ptr::null_mut(), 0, 0);
+            capture.GetBuffer(&mut data, &mut frames, &mut flags, None, None)?;
+            if frames == 0 { break; }
+            received = true;
+            let silent = data.is_null() || flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0;
+            // Use the first two channels without cancelling opposite stereo phases.
+            for frame in frames.saturating_sub(WINDOW as u32)..frames {
+                let channel = |index: usize| {
+                    let offset = index * (bits as usize / 8);
+                    if silent || offset + bits as usize / 8 > stride { return 0.; }
+                    let p = data.add(frame as usize * stride + offset);
+                    let value = match (tag, bits) {
+                        (3, 32) => p.cast::<f32>().read_unaligned(),
+                        (1, 16) => p.cast::<i16>().read_unaligned() as f32 / 32768.,
+                        (1, 24) => (i32::from_le_bytes([0, *p, *p.add(1), *p.add(2)]) as f32) / 2147483648.,
+                        (1, 32) => p.cast::<i32>().read_unaligned() as f32 / 2147483648.,
+                        _ => 0.,
+                    };
+                    if value.is_finite() { value.clamp(-1., 1.) } else { 0. }
+                };
+                if samples.len() == WINDOW { samples.pop_front(); }
+                samples.push_back([channel(0), channel(usize::from(channels > 1))]);
+            }
+            capture.ReleaseBuffer(frames)?;
+        }
+        let bands = if !received || volume.GetMute()?.as_bool() || volume.GetMasterVolumeLevelScalar()? <= 0. {
+            samples.clear();
+            [0.; 5]
+        } else {
+            let left = spectrum(&samples, rate, 0);
+            let right = spectrum(&samples, rate, 1);
+            std::array::from_fn(|i| left[i].max(right[i]))
+        };
+        if bands != previous || bands != [0.; 5] {
+            let _ = app.emit_to("main", "audio-output-bands", bands);
+            previous = bands;
+        }
+        thread::sleep(Duration::from_millis(30));
+    }
+}
+
+unsafe fn endpoint_id(device: &IMMDevice) -> windows::core::Result<String> {
+    let id = device.GetId()?;
+    let value = id.to_string();
+    CoTaskMemFree(Some(id.0.cast()));
+    Ok(value?)
+}
 
 pub fn start(app: AppHandle) {
-    std::thread::spawn(move || unsafe {
-        if CoInitializeEx(None, COINIT_MULTITHREADED).is_err() {
-            return;
-        }
-        let mut output: Option<(IAudioMeterInformation, IAudioEndpointVolume)> = None;
-        let mut refresh_at = Instant::now();
-        let mut previous = -1.0_f32;
+    thread::spawn(move || unsafe {
+        if CoInitializeEx(None, COINIT_MULTITHREADED).is_err() { return; }
         loop {
-            if Instant::now() >= refresh_at {
-                // Re-resolve the default device, including headphone/Bluetooth switches.
-                output = (|| -> windows::core::Result<_> {
-                    let enumerator: IMMDeviceEnumerator =
-                        CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_INPROC_SERVER)?;
-                    let device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole)?;
-                    Ok((device.Activate(CLSCTX_INPROC_SERVER, None)?,
-                        device.Activate(CLSCTX_INPROC_SERVER, None)?))
-                })().ok();
-                refresh_at = Instant::now() + Duration::from_secs(1);
-            }
-
-            let reading = output.as_ref().and_then(|(meter, volume)| {
-                let muted = volume.GetMute().ok()?.as_bool();
-                let gain = volume.GetMasterVolumeLevelScalar().ok()?;
-                let peak = meter.GetPeakValue().ok()?;
-                Some(if muted || gain <= 0.0 { 0.0 } else { peak })
-            });
-            if reading.is_none() {
-                output = None;
-            }
-            let peak = reading.filter(|value| value.is_finite()).unwrap_or(0.0).clamp(0.0, 1.0);
-            // Send live samples even at a steady non-zero level, but leave silence idle.
-            if peak > 0.0 || previous != peak {
-                let _ = app.emit_to("main", "audio-output-level", peak);
-                previous = peak;
-            }
-            std::thread::sleep(Duration::from_millis(33));
+            let result = (|| -> windows::core::Result<()> {
+                let enumerator: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_INPROC_SERVER)?;
+                let device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole)?;
+                watch(&app, &enumerator, device)
+            })();
+            let _ = app.emit_to("main", "audio-output-bands", [0_f32; 5]);
+            if result.is_err() { thread::sleep(Duration::from_secs(1)); }
         }
     });
 }

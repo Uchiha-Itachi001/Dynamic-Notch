@@ -15,6 +15,17 @@ import { useNotchRegion } from "../hooks/useNotchRegion";
 import { useAudioLevels } from "../hooks/useAudioLevels";
 import "../styles/notch-surface.css";
 
+const ART_PLACEHOLDER = "/albumcover-placeholder.png";
+
+function handleArtworkError(event: React.SyntheticEvent<HTMLImageElement>, fallback?: string) {
+  const image = event.currentTarget;
+  if (fallback && image.getAttribute("src") !== fallback && image.getAttribute("src") !== ART_PLACEHOLDER) {
+    image.src = fallback;
+  } else if (image.getAttribute("src") !== ART_PLACEHOLDER) {
+    image.src = ART_PLACEHOLDER;
+  }
+}
+
 /* ─── Priority ordering for OSD states ──────────────────────────────────────
    Higher priority states take over the notch, lower ones queue/dismiss.
    call_incoming > recording > mic_muted > timer > download >
@@ -64,7 +75,9 @@ const MediaScrubber: React.FC<{
       <span className="notch-time-label">{formatTime(currentSec)}</span>
       <div ref={trackRef} className="notch-scrubber-track notch-scrubber-track--continuous" onClick={handleClick}>
         <div className="notch-scrubber-fill" />
-        <div className="notch-scrubber-thumb" />
+        <div className="notch-scrubber-marker">
+          <div className="notch-scrubber-thumb" />
+        </div>
       </div>
       <span className="notch-time-label">{formatTime(duration)}</span>
     </div>
@@ -387,10 +400,12 @@ export const DynamicNotch: React.FC = () => {
 
   const [volumeFeedbackVisible, setVolumeFeedbackVisible] = useState(false);
   const [inlineVolumePct, setInlineVolumePct] = useState<number>(() => osd.volumePct);
+  const inlineVolumeRef = useRef(osd.volumePct);
   const volumeFeedbackTimerRef = useRef<number | null>(null);
   const lastVolumeRef = useRef(osd.volumePct);
 
   const showInlineVolumeFeedback = useCallback((pct: number) => {
+    inlineVolumeRef.current = pct;
     setInlineVolumePct(pct);
     setVolumeFeedbackVisible(true);
     if (volumeFeedbackTimerRef.current) {
@@ -402,11 +417,11 @@ export const DynamicNotch: React.FC = () => {
   }, []);
 
   const triggerVolumeStep = useCallback((direction: number) => {
-    const next = Math.max(0, Math.min(100, (inlineVolumePct || osd.volumePct) + direction * 2));
+    const next = Math.max(0, Math.min(100, inlineVolumeRef.current + direction * 2));
     if (direction > 0) volumeUp();
     else if (direction < 0) volumeDown();
     showInlineVolumeFeedback(next);
-  }, [inlineVolumePct, osd.volumePct, volumeUp, volumeDown, showInlineVolumeFeedback]);
+  }, [volumeUp, volumeDown, showInlineVolumeFeedback]);
 
   useEffect(() => {
     if (lastVolumeRef.current === osd.volumePct) return;
@@ -444,7 +459,7 @@ export const DynamicNotch: React.FC = () => {
       for (let i = 0; i < steps; i++) {
         volumeUp();
       }
-      const next = Math.min(100, (inlineVolumePct || osd.volumePct) + steps * 2);
+      const next = Math.min(100, inlineVolumeRef.current + steps * 2);
       showInlineVolumeFeedback(next);
       wheelAccumulatorRef.current = 0;
     } else if (wheelAccumulatorRef.current >= threshold) {
@@ -452,7 +467,7 @@ export const DynamicNotch: React.FC = () => {
       for (let i = 0; i < steps; i++) {
         volumeDown();
       }
-      const next = Math.max(0, (inlineVolumePct || osd.volumePct) - steps * 2);
+      const next = Math.max(0, inlineVolumeRef.current - steps * 2);
       showInlineVolumeFeedback(next);
       wheelAccumulatorRef.current = 0;
     }
@@ -759,16 +774,16 @@ export const DynamicNotch: React.FC = () => {
         {/* One media header persists through compact, split and expanded layouts. */}
         {showMediaSurface && (
           <>
-            <div className={`notch-media-layout ${mediaExpanded ? "notch-media-layout--expanded" : ""}`} aria-label={activeTitle}>
+            <div className={`notch-media-layout ${mediaExpanded ? "notch-media-layout--expanded" : volumeFeedbackVisible ? "notch-media-layout--volume" : ""}`} aria-label={activeTitle}>
               <div className="notch-card-top-row">
                 <div className="notch-card-media-left">
                   <div className="notch-card-art">
                     <img
                       key={liveMedia?.album_art_base64 || activeTitle}
-                      src={liveMedia?.album_art_base64 || "/albumcover-placeholder.png"}
+                      src={liveMedia?.album_art_base64 || liveMedia?.fallback_art_base64 || ART_PLACEHOLDER}
                       alt="Album Art"
                       className="notch-track-art-fade"
-                      onError={(e) => { (e.target as HTMLImageElement).src = "/albumcover-placeholder.png"; }}
+                      onError={(e) => handleArtworkError(e, liveMedia?.fallback_art_base64)}
                     />
                   </div>
                   <div className={`notch-card-text ${!mediaExpanded && volumeFeedbackVisible ? "notch-card-text--volume" : ""}`}>
@@ -1237,10 +1252,10 @@ export const DynamicNotch: React.FC = () => {
                 <div className="notch-album-thumb notch-album-thumb--mini">
                   <img
                     key={liveMedia?.album_art_base64 || activeTitle}
-                    src={liveMedia?.album_art_base64 || "/albumcover-placeholder.png"}
+                    src={liveMedia?.album_art_base64 || liveMedia?.fallback_art_base64 || ART_PLACEHOLDER}
                     alt="Album Art"
                     className="notch-track-art-fade"
-                    onError={(e) => { (e.target as HTMLImageElement).src = "/albumcover-placeholder.png"; }}
+                    onError={(e) => handleArtworkError(e, liveMedia?.fallback_art_base64)}
                   />
                 </div>
               )}

@@ -40,6 +40,7 @@ let unlistenMediaEvents: (() => void) | null = null;
 
 let anchorPositionSec = 0;
 let anchorTimestamp = performance.now();
+let lastReportedPosition: number | undefined;
 let optimisticPlayState: { target: boolean; expiresAt: number } | null = null;
 
 let disconnectGraceTimer: number | null = null;
@@ -296,10 +297,15 @@ function processIncomingSession(session: MediaSessionInfo | null) {
 
     const predictedPosition = getMediaPlaybackPosition();
     const playbackChanged = isPlaying !== currentState.isPlaying;
+    const sameClockTrack = currentState.hasLiveMedia
+      && currentState.liveMedia?.title === title && currentState.liveMedia?.artist === artist;
+    const reportedNewPosition = currentSec !== lastReportedPosition;
+    lastReportedPosition = currentSec;
     if (optimisticPlayState && isSameTrack) currentSec = predictedPosition;
     // Compare reports to the running clock, not its old starting position.
     // Whole-second metadata must not rewind the cursor on every native poll.
-    if (!isSameTrack || playbackChanged || !isPlaying || Math.abs(currentSec - predictedPosition) > 1.25) {
+    if (!sameClockTrack || playbackChanged || (!isPlaying && reportedNewPosition)
+      || (reportedNewPosition && Math.abs(currentSec - predictedPosition) > 1.25)) {
       anchorPositionSec = currentSec;
       anchorTimestamp = performance.now();
     } else {
@@ -315,6 +321,7 @@ function processIncomingSession(session: MediaSessionInfo | null) {
       currentState.liveMedia?.title === title &&
       currentState.liveMedia?.artist === artist &&
       currentState.liveMedia?.album_art_base64 === art &&
+      currentState.liveMedia?.fallback_art_base64 === mergedSession.fallback_art_base64 &&
       currentState.isPlaying === isPlaying &&
       (isPlaying
         ? Math.abs(currentState.currentSec - currentSec) < 1

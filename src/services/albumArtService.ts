@@ -147,6 +147,7 @@ function matchScore(candidateTitle: unknown, candidateArtist: unknown, title: st
   if (wantedTitle && resultTitle) {
     score += wantedTitle === resultTitle ? 8 : (wantedTitle.includes(resultTitle) || resultTitle.includes(wantedTitle) ? 4 : 0);
   }
+  if (score === 0) return 0;
   if (wantedArtist && resultArtist) {
     score += wantedArtist === resultArtist ? 4 : (wantedArtist.includes(resultArtist) || resultArtist.includes(wantedArtist) ? 2 : 0);
   }
@@ -322,6 +323,10 @@ export const albumArtService = {
       let artwork = await queryItunesArtwork(cleanTitle, cleanArtist, signal);
       if (!artwork && !signal?.aborted) {
         artwork = await queryDeezerArtwork(cleanTitle, cleanArtist, signal);
+      }
+      // Browser artist metadata can be a playlist or channel name.
+      if (!artwork && !isGenericArtist(cleanArtist) && !signal?.aborted) {
+        artwork = await queryItunesArtwork(cleanTitle, "", signal);
       }
 
       if (artwork && await preloadImage(artwork, signal)) {

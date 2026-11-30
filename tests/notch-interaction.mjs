@@ -166,12 +166,12 @@ try {
       bars.map((bar) => new DOMMatrix(getComputedStyle(bar).transform).m22));
     const emitLevel = async (level) => {
       await page.evaluate((peak) => {
-        window.__audioTimer = setInterval(() => window.__emit("audio-output-level", peak), 33);
+        window.__audioTimer = setInterval(() => window.__emit("audio-output-bands", Array(5).fill(peak)), 33);
       }, level);
       await page.waitForFunction((peak) => {
         const bars = [...document.querySelectorAll(".notch-content-current .notch-wave-bar")];
         const paused = document.querySelector(".notch-equalizer-wave--paused");
-        const expected = paused || peak < 0.002 ? 0.18 : 0.18 + Math.sqrt(peak) * 0.82;
+        const expected = paused ? 0.18 : 0.18 + peak * 0.82;
         return bars.length === 5 && bars.every(bar => Math.abs(new DOMMatrix(getComputedStyle(bar).transform).m22 - expected) < 0.01);
       }, level);
       const heights = await waveHeights();

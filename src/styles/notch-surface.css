@@ -304,8 +304,14 @@
   transition: none;
 }
 .notch-scrubber-track--continuous .notch-scrubber-thumb {
-  left: calc(var(--media-progress, 0) * 100%);
+  left: 0;
   transition: transform 0.15s ease;
+}
+.notch-scrubber-marker {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  transform: translateX(calc(var(--media-progress, 0) * 100%));
 }
 .notch-media-layout .notch-card-artist {
   max-height: 0;
@@ -349,11 +355,11 @@
   display: grid;
   grid-template-columns: 12px minmax(0, 1fr) 4ch;
   align-items: center;
-  gap: 5px;
-  width: min(100%, 112px);
+  gap: 6px;
+  width: min(100%, 104px);
   margin-inline: auto;
-  color: #38bdf8;
-  font-size: 9px;
+  color: #e4e4e7;
+  font-size: 10px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   opacity: 0;
@@ -362,6 +368,10 @@
   transition: opacity 140ms ease, translate 180ms var(--surface-ease), visibility 0s 180ms;
 }
 .notch-media-volume > span { text-align: right; }
+.notch-media-volume .notch-inline-volume-bar { height: 4px; }
+.notch-media-volume .notch-inline-volume-fill { background: #e4e4e7; box-shadow: none; }
+.notch-media-layout .notch-card-wave-right { transition: transform var(--surface-duration) var(--surface-spring), opacity 180ms ease; }
+.notch-media-layout--volume .notch-card-wave-right { opacity: 0.35; }
 .notch-card-text--volume .notch-card-title { opacity: 0; }
 .notch-card-text--volume .notch-media-volume {
   opacity: 1;

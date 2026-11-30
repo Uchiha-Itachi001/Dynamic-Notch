@@ -3,7 +3,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { tauriBridge } from "../services/tauriBridge";
 
 // Update inherited CSS variables without rendering the whole island at 30 Hz.
-// The five bars show a short history of real output peaks, not synthetic beats.
+// Each bar represents a frequency band of the current Windows output mix.
 export function useAudioLevels(root: RefObject<HTMLDivElement | null>, playing: boolean) {
   useEffect(() => {
     const element = root.current;
@@ -11,22 +11,19 @@ export function useAudioLevels(root: RefObject<HTMLDivElement | null>, playing: 
     let disposed = false;
     let unlisten: (() => void) | undefined;
     let staleTimer: number | undefined;
-    const history = [0, 0, 0, 0, 0];
-    const paint = () => history.forEach((level, index) => {
+    const levels = [0, 0, 0, 0, 0];
+    const paint = () => levels.forEach((level, index) => {
       element.style.setProperty(`--audio-bar-${index}`, String(0.18 + level * 0.82));
     });
-    const reset = () => { history.fill(0); paint(); };
+    const reset = () => { levels.fill(0); paint(); };
     reset();
     if (!playing || !isTauri()) return;
 
-    void tauriBridge.onAudioOutputLevel((sample) => {
+    void tauriBridge.onAudioOutputBands((sample) => {
       if (disposed) return;
-      const peak = Number.isFinite(sample) ? Math.min(1, Math.max(0, sample)) : 0;
-      // A small noise floor avoids twitching on digital silence. Square-root
-      // compression keeps quieter passages visible without inventing motion.
-      const level = peak < 0.002 ? 0 : Math.sqrt(peak);
-      history.shift();
-      history.push(level);
+      for (let i = 0; i < levels.length; i++) {
+        levels[i] = Number.isFinite(sample[i]) ? Math.min(1, Math.max(0, sample[i])) : 0;
+      }
       paint();
       window.clearTimeout(staleTimer);
       staleTimer = window.setTimeout(reset, 220);
