@@ -11,11 +11,11 @@ use windows::Win32::{
 };
 
 const WINDOW: usize = 2048;
-const BANDS: [(f32, f32); 5] = [
-    (35., 140.), (140., 380.), (380., 1100.), (1100., 3300.), (3300., 12000.),
+const BANDS: [(f32, f32); 6] = [
+    (35., 110.), (110., 260.), (260., 640.), (640., 1600.), (1600., 4200.), (4200., 12000.),
 ];
 
-fn spectrum(samples: &VecDeque<[f32; 2]>, rate: f32, channel: usize) -> [f32; 5] {
+fn spectrum(samples: &VecDeque<[f32; 2]>, rate: f32, channel: usize) -> [f32; 6] {
     let mut bins = [(0_f32, 0_f32); WINDOW];
     for (i, sample) in samples.iter().rev().take(WINDOW).enumerate() {
         let index = i.reverse_bits() >> (usize::BITS - WINDOW.ilog2());
@@ -71,7 +71,7 @@ unsafe fn watch(app: &AppHandle, enumerator: &IMMDeviceEnumerator, device: IMMDe
     client.Start()?;
 
     let mut samples = VecDeque::with_capacity(WINDOW);
-    let mut previous = [0.; 5];
+    let mut previous = [0.; 6];
     let mut check_device = Instant::now() + Duration::from_secs(1);
     loop {
         if Instant::now() >= check_device {
@@ -111,13 +111,13 @@ unsafe fn watch(app: &AppHandle, enumerator: &IMMDeviceEnumerator, device: IMMDe
         }
         let bands = if !received || volume.GetMute()?.as_bool() || volume.GetMasterVolumeLevelScalar()? <= 0. {
             samples.clear();
-            [0.; 5]
+            [0.; 6]
         } else {
             let left = spectrum(&samples, rate, 0);
             let right = spectrum(&samples, rate, 1);
             std::array::from_fn(|i| left[i].max(right[i]))
         };
-        if bands != previous || bands != [0.; 5] {
+        if bands != previous || bands != [0.; 6] {
             let _ = app.emit_to("main", "audio-output-bands", bands);
             previous = bands;
         }
@@ -141,7 +141,7 @@ pub fn start(app: AppHandle) {
                 let device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole)?;
                 watch(&app, &enumerator, device)
             })();
-            let _ = app.emit_to("main", "audio-output-bands", [0_f32; 5]);
+            let _ = app.emit_to("main", "audio-output-bands", [0_f32; 6]);
             if result.is_err() { thread::sleep(Duration::from_secs(1)); }
         }
     });

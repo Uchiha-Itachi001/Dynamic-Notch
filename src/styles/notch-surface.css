@@ -289,6 +289,7 @@
   --media-text-left: calc(var(--media-art-size) + 8px);
   --media-title-size: 10.5px;
   --media-header-height: 30px;
+  --media-row-left: 11px;
   position: absolute;
   inset: 0;
   user-select: none;
@@ -298,6 +299,7 @@
   --media-art-radius: 50%;
   --media-title-size: 11px;
   --media-header-height: 34px;
+  --media-row-left: calc((var(--media-header-height) - var(--media-art-size)) / 2);
 }
 .notch-split-main--media .notch-media-layout {
   --media-header-height: 26px;
@@ -313,11 +315,12 @@
   --media-text-left: 60px;
   --media-title-size: 13.5px;
   --media-header-height: 48px;
+  --media-row-left: 16px;
 }
 .notch-media-layout .notch-card-top-row {
   position: absolute;
   top: 0;
-  left: 11px;
+  left: var(--media-row-left);
   right: 11px;
   width: auto;
   height: var(--media-header-height);
@@ -343,7 +346,7 @@
 .notch-media-layout .notch-card-text {
   position: absolute;
   left: var(--media-text-left);
-  right: 26px;
+  right: 28px;
   top: 50%;
   transform: translateY(-50%);
   gap: 0;
@@ -449,30 +452,39 @@
 /* All media layouts share the same live output samples. */
 .notch-continuous .notch-equalizer-wave {
   display: grid;
-  grid-template-columns: repeat(5, 2px);
-  gap: 2px;
-  width: 18px;
+  grid-template-columns: repeat(6, 2.4px);
+  align-items: center;
+  justify-content: center;
+  gap: 1.6px;
+  width: 22.4px;
   height: 16px;
   animation: none !important;
 }
 .notch-continuous .notch-wave-bar {
-  --wave-max-height: 13px;
-  width: 2px;
-  height: max(2px, calc(var(--wave-max-height) * var(--audio-level, 0.18)));
+  --wave-max-height: 15px;
+  width: 2.4px;
+  height: max(3px, calc(var(--wave-max-height) * var(--audio-level, 0.2)));
   border-radius: 999px;
-  box-shadow: 0 0 3px var(--wave-glow, rgba(14, 165, 233, 0.45));
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--wave-gradient-top, #ffffff) 45%, #ffffff) 0%,
+    color-mix(in srgb, var(--wave-color, #e4e4e7) 55%, #ffffff) 100%
+  );
+  box-shadow: none;
   animation: none !important;
   transform: none;
   transition: height 95ms ease-out, opacity 140ms ease;
 }
-.notch-continuous .notch-media-layout--expanded .notch-wave-bar { --wave-max-height: 16px; }
-.notch-continuous .notch-wave-bar:nth-child(1) { --audio-level: var(--audio-bar-0, 0.18); }
-.notch-continuous .notch-wave-bar:nth-child(2) { --audio-level: var(--audio-bar-1, 0.18); }
-.notch-continuous .notch-wave-bar:nth-child(3) { --audio-level: var(--audio-bar-2, 0.18); }
-.notch-continuous .notch-wave-bar:nth-child(4) { --audio-level: var(--audio-bar-3, 0.18); }
-.notch-continuous .notch-wave-bar:nth-child(5) { --audio-level: var(--audio-bar-4, 0.18); }
+.notch-continuous .notch-split-main--media .notch-wave-bar { --wave-max-height: 12px; }
+.notch-continuous .notch-media-layout--expanded .notch-wave-bar { --wave-max-height: 17px; }
+.notch-continuous .notch-wave-bar:nth-child(1) { --audio-level: var(--audio-bar-0, 0.2); }
+.notch-continuous .notch-wave-bar:nth-child(2) { --audio-level: var(--audio-bar-1, 0.2); }
+.notch-continuous .notch-wave-bar:nth-child(3) { --audio-level: var(--audio-bar-2, 0.2); }
+.notch-continuous .notch-wave-bar:nth-child(4) { --audio-level: var(--audio-bar-3, 0.2); }
+.notch-continuous .notch-wave-bar:nth-child(5) { --audio-level: var(--audio-bar-4, 0.2); }
+.notch-continuous .notch-wave-bar:nth-child(6) { --audio-level: var(--audio-bar-5, 0.2); }
 .notch-continuous .notch-equalizer-wave--paused .notch-wave-bar {
-  --audio-level: 0.18;
+  --audio-level: 0.2;
   transform: none !important;
 }
 

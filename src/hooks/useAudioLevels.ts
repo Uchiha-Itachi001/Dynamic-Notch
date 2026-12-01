@@ -11,9 +11,9 @@ export function useAudioLevels(root: RefObject<HTMLDivElement | null>, playing: 
     let disposed = false;
     let unlisten: (() => void) | undefined;
     let staleTimer: number | undefined;
-    const levels = [0, 0, 0, 0, 0];
+    const levels = [0, 0, 0, 0, 0, 0];
     const paint = () => levels.forEach((level, index) => {
-      element.style.setProperty(`--audio-bar-${index}`, String(0.18 + level * 0.82));
+      element.style.setProperty(`--audio-bar-${index}`, String(0.2 + level * 0.8));
     });
     const reset = () => { levels.fill(0); paint(); };
     reset();

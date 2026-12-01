@@ -927,7 +927,7 @@ export const DynamicNotch: React.FC = () => {
                 <div className="notch-card-wave-right">
                   <div className={`notch-equalizer-wave ${!activeIsPlaying ? "notch-equalizer-wave--paused" : ""}`}>
                     <span className="notch-wave-bar" /><span className="notch-wave-bar" /><span className="notch-wave-bar" />
-                    <span className="notch-wave-bar" /><span className="notch-wave-bar" />
+                    <span className="notch-wave-bar" /><span className="notch-wave-bar" /><span className="notch-wave-bar" />
                   </div>
                 </div>
               </div>
