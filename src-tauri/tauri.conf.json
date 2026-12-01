@@ -22,7 +22,8 @@
         "skipTaskbar": true,
         "resizable": false,
         "shadow": false,
-        "visible": true
+        "visible": true,
+        "dragDropEnabled": false
       },
       {
         "label": "settings",

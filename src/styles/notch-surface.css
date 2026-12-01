@@ -122,6 +122,24 @@
   --surface-height: 164px;
   --surface-pad-y: 11px;
 }
+.notch-continuous .notch-surface.dynamic-notch--compact-tool {
+  --surface-width: 164px;
+  --surface-pad-x: 11px;
+}
+.notch-continuous.dynamic-notch-wrapper--island .notch-surface.dynamic-notch--compact-tool {
+  --surface-width: 156px;
+  --surface-pad-x: 4.5px;
+}
+.notch-continuous.dynamic-notch-wrapper--island.dynamic-notch-wrapper--oneui .notch-surface.dynamic-notch--compact-tool {
+  --surface-width: 164px;
+}
+.notch-continuous .notch-surface.dynamic-notch--capture {
+  --surface-width: 484px;
+  --surface-height: 196px;
+}
+.notch-continuous.dynamic-notch-wrapper--drop-target .notch-surface {
+  box-shadow: inset 0 0 0 1.5px rgba(48, 209, 88, 0.85), 0 0 16px rgba(48, 209, 88, 0.35) !important;
+}
 .notch-continuous [data-notch-surface] { touch-action: pan-y; }
 
 .notch-continuous .notch-surface.dynamic-notch--bluetooth-expanded {
@@ -249,6 +267,38 @@
   border-radius: 15px !important;
 }
 
+/* Samsung One UI island: softer squircle corners instead of full circular pills */
+.notch-continuous.dynamic-notch-wrapper--island.dynamic-notch-wrapper--oneui .notch-surface {
+  --surface-radius: 10px;
+}
+.notch-continuous.dynamic-notch-wrapper--island.dynamic-notch-wrapper--oneui .notch-surface.dynamic-notch--activity {
+  --surface-width: 210px;
+  --surface-radius: 11px;
+}
+.notch-continuous.dynamic-notch-wrapper--island.dynamic-notch-wrapper--oneui .notch-surface.notch-split-main--media {
+  --surface-width: 158px;
+}
+.notch-continuous.dynamic-notch-wrapper--island.dynamic-notch-wrapper--oneui .notch-surface:is(.dynamic-notch--expanded, .dynamic-notch--ios-active) {
+  --surface-radius: 20px;
+}
+.notch-continuous.dynamic-notch-wrapper--island.dynamic-notch-wrapper--oneui .notch-surface.dynamic-notch--bluetooth-expanded {
+  --surface-radius: 18px;
+}
+.notch-continuous.dynamic-notch-wrapper--island.dynamic-notch-wrapper--oneui .notch-surface.dynamic-notch--osd {
+  --surface-radius: 11px;
+}
+.notch-continuous.dynamic-notch-wrapper--island.dynamic-notch-wrapper--oneui .notch-surface:is(.dynamic-notch--call, .dynamic-notch--download, .dynamic-notch--notification) {
+  --surface-radius: 14px;
+}
+.notch-continuous.dynamic-notch-wrapper--island.dynamic-notch-wrapper--oneui .notch-split-secondary,
+.notch-continuous.dynamic-notch-wrapper--island.dynamic-notch-wrapper--oneui .notch-split-secondary--volume {
+  border-radius: 10px !important;
+}
+.dynamic-notch-wrapper--island.dynamic-notch-wrapper--oneui .notch-album-thumb,
+.dynamic-notch-wrapper--island.dynamic-notch-wrapper--oneui .notch-album-thumb img {
+  border-radius: 6px !important;
+}
+
 .notch-continuous .notch-compact-layout { gap: 6px; }
 .notch-continuous .notch-split-media-layout { gap: 6px; }
 .notch-continuous .notch-card-art { width: 48px; height: 48px; border-radius: 12px; }
@@ -285,8 +335,10 @@
 }
 .notch-media-layout {
   --media-art-size: 15px;
+  --media-art-width: var(--media-art-size);
+  --media-art-height: var(--media-art-size);
   --media-art-radius: 3.5px;
-  --media-text-left: calc(var(--media-art-size) + 8px);
+  --media-text-left: calc(var(--media-art-width) + 8px);
   --media-title-size: 10.5px;
   --media-header-height: 30px;
   --media-row-left: 11px;
@@ -299,7 +351,11 @@
   --media-art-radius: 50%;
   --media-title-size: 11px;
   --media-header-height: 34px;
-  --media-row-left: calc((var(--media-header-height) - var(--media-art-size)) / 2);
+  --media-row-left: calc((var(--media-header-height) - var(--media-art-height)) / 2);
+}
+.dynamic-notch-wrapper--island.dynamic-notch-wrapper--oneui .notch-media-layout:not(.notch-media-layout--expanded) {
+  --media-art-width: 34px;
+  --media-art-radius: 7px;
 }
 .notch-split-main--media .notch-media-layout {
   --media-header-height: 26px;
@@ -309,13 +365,24 @@
   --media-art-size: 21px;
   --media-header-height: 30px;
 }
+.dynamic-notch-wrapper--island.dynamic-notch-wrapper--oneui .notch-split-main--media .notch-media-layout:not(.notch-media-layout--expanded) {
+  --media-art-width: 29px;
+  --media-art-radius: 6px;
+}
 .notch-continuous .notch-media-layout--expanded {
   --media-art-size: 48px;
+  --media-art-width: var(--media-art-size);
+  --media-art-height: var(--media-art-size);
   --media-art-radius: 12px;
   --media-text-left: 60px;
   --media-title-size: 13.5px;
   --media-header-height: 48px;
   --media-row-left: 16px;
+}
+.dynamic-notch-wrapper--island.dynamic-notch-wrapper--oneui .notch-media-layout--expanded {
+  --media-art-width: 54px;
+  --media-art-radius: 9px;
+  --media-text-left: 66px;
 }
 .notch-media-layout .notch-card-top-row {
   position: absolute;
@@ -336,8 +403,8 @@
   left: 0;
   top: 50%;
   transform: translateY(-50%);
-  width: var(--media-art-size);
-  height: var(--media-art-size);
+  width: var(--media-art-width);
+  height: var(--media-art-height);
   border-radius: var(--media-art-radius);
   transition: width var(--surface-duration) var(--surface-spring),
     height var(--surface-duration) var(--surface-spring),

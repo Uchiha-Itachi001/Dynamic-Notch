@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, Clipboard, NotebookPen, Timer, Trash2, Volume2 } from "lucide-react";
 import { FOCUS_PRESETS, type FocusTimerState } from "../hooks/useFocusTimer";
 import { CAPTURE_MAX_LENGTH, type QuickCaptureState } from "../hooks/useQuickCapture";
@@ -15,11 +15,33 @@ const PAGE_LABELS = {
   capture: "Quick capture",
 };
 
+function FocusStopwatchGlyph() {
+  return (
+    <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+      <rect x="9.5" y="2" width="5" height="2.2" rx="1.1" fill="#ffffff" />
+      <rect x="17.2" y="4.2" width="2.4" height="3.2" rx="1" transform="rotate(38 18.4 5.8)" fill="#ffffff" />
+      <circle cx="12" cy="13.5" r="7.8" fill="#ffffff" />
+      <rect x="11.1" y="8.8" width="1.8" height="5.2" rx="0.9" fill="#4338ca" />
+    </svg>
+  );
+}
+
+function ToolBadge({ page, size = "sm" }: { page: Tool; size?: "sm" | "md" }) {
+  return (
+    <span className={`notch-tool-badge notch-tool-badge--${page} notch-tool-badge--${size}`} aria-hidden="true">
+      {page === "focus" ? <FocusStopwatchGlyph /> : <NotebookPen size={size === "sm" ? 12 : 11} strokeWidth={2.4} color="#ffffff" />}
+    </span>
+  );
+}
+
 function ToolHeader({ page, onNavigate }: { page: Tool; onNavigate: (page: ToolPage) => void }) {
   const nextTool = page === "focus" ? "capture" : "focus";
   return (
     <header className="notch-tool-header">
-      <h2>{PAGE_LABELS[page]}</h2>
+      <div className="notch-tool-header-title">
+        <ToolBadge page={page} size="md" />
+        <h2>{PAGE_LABELS[page]}</h2>
+      </div>
       <nav className="notch-tool-nav" aria-label="Notch pages">
         <button type="button" className="notch-tool-nav-button" onClick={() => onNavigate("home")}>Home</button>
         <button type="button" className="notch-tool-nav-button" onClick={() => onNavigate(nextTool)}>{PAGE_LABELS[nextTool]}</button>
@@ -38,26 +60,27 @@ function FocusRing({ progress }: { progress: number }) {
   );
 }
 
-export function ToolPreview({ page, timer, notes, volume }: {
+export function ToolPreview({ page, timer, volume }: {
   page: Tool;
   timer: FocusTimerState;
-  notes: number;
   volume: number | null;
 }) {
   const complete = page === "focus" && timer.phase === "complete";
   return (
     <div className="notch-tool-preview" aria-label={volume !== null ? "Volume feedback" : PAGE_LABELS[page]}>
-      <div className="notch-tool-preview-icon">
-        {volume !== null ? <Volume2 size={13} /> : page === "capture" ? <NotebookPen size={13} /> : complete
-          ? <span className="notch-focus-celebration" aria-hidden="true"><i /><i /></span>
-          : <FocusRing progress={timer.progress} />}
-      </div>
-      <span>{volume !== null ? `Volume ${volume}%` : page === "capture" ? "Quick capture" : complete
-        ? "Focus complete" : timer.phase === "idle" ? "Focus timer" : formatTime(timer.remaining)}</span>
-      {volume === null && page === "capture" && notes > 0 && <small aria-label={`${notes} saved`}>{notes}</small>}
-      <div className="notch-tool-dots" aria-hidden="true">
-        {TOOL_PAGES.map((item) => <i key={item} data-active={item === page} />)}
-      </div>
+      {volume !== null ? (
+        <div className="notch-tool-preview-icon"><Volume2 size={13} /></div>
+      ) : complete ? (
+        <div className="notch-tool-preview-icon">
+          <span className="notch-focus-celebration" aria-hidden="true"><i /><i /></span>
+        </div>
+      ) : (
+        <ToolBadge page={page} size="sm" />
+      )}
+      <span className={`notch-tool-preview-label ${page === "focus" && timer.phase === "running" && volume === null ? "notch-tool-preview-timer" : ""}`}>
+        {volume !== null ? `Volume ${volume}%` : page === "capture" ? "Quick capture" : complete
+          ? "Focus complete" : timer.phase === "idle" ? "Focus timer" : formatTime(timer.remaining)}
+      </span>
     </div>
   );
 }
@@ -95,43 +118,113 @@ export function FocusCard({ timer, onNavigate }: { timer: FocusTimerState; onNav
   );
 }
 
+function summarizeCapture(text: string): { title: string; subtitle: string } {
+  const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const title = lines[0] || "Empty capture";
+  const subtitle = lines[1] || `${text.length} chars`;
+  return { title, subtitle };
+}
+
 export function CaptureCard({ capture, onNavigate }: { capture: QuickCaptureState; onNavigate: (page: ToolPage) => void }) {
   const [showSaved, setShowSaved] = useState(false);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const copiedTimerRef = useRef<number | null>(null);
+  const activeNote = capture.notes.find((note) => note.id === selectedId) ?? capture.notes[0] ?? null;
+
+  useEffect(() => () => {
+    if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+  }, []);
+
+  const handleCopy = async (id: string, text: string) => {
+    const ok = await capture.copy(text);
+    if (!ok) return;
+    setCopiedId(id);
+    if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+    copiedTimerRef.current = window.setTimeout(() => setCopiedId(null), 1200);
+  };
+
   return (
     <section className="notch-tool-card notch-capture-card" aria-label="Quick capture">
-      <ToolHeader page="capture" onNavigate={onNavigate} />
       {showSaved ? (
-        <div className="notch-capture-list" data-volume-gesture-ignore aria-label="Saved captures">
-          {!capture.notes.length && <p className="notch-capture-empty">No saved captures yet.</p>}
-          {capture.notes.map(({ id, text }) => (
-            <div className="notch-capture-note" key={id}>
-              <p>{text}</p>
-              <div>
-                <button type="button" onClick={() => void capture.copy(text)} aria-label="Copy capture" title="Copy"><Clipboard size={12} /></button>
-                <button type="button" onClick={() => capture.remove(id)} aria-label="Remove capture" title="Remove"><Trash2 size={12} /></button>
-              </div>
+        <>
+          <header className="notch-tool-header">
+            <div className="notch-capture-top-actions">
+              <button type="button" className="notch-tool-nav-button notch-tool-nav-button--accent" onClick={() => setShowSaved(false)} aria-label="Write capture">
+                <NotebookPen size={11} />
+                <span>Write</span>
+              </button>
+              <span className="notch-capture-count">{capture.notes.length} saved</span>
             </div>
-          ))}
-        </div>
+            <nav className="notch-tool-nav" aria-label="Notch pages">
+              <button type="button" className="notch-tool-nav-button" onClick={() => onNavigate("home")}>Home</button>
+              <button type="button" className="notch-tool-nav-button" onClick={() => onNavigate("focus")}>{PAGE_LABELS.focus}</button>
+            </nav>
+          </header>
+          <div className="notch-capture-split" data-volume-gesture-ignore>
+            <div className="notch-capture-capsules" role="listbox" aria-label="Saved captures">
+              {!capture.notes.length && <p className="notch-capture-empty">No saved captures yet.</p>}
+              {capture.notes.map((note) => {
+                const isSelected = activeNote?.id === note.id;
+                const { title, subtitle } = summarizeCapture(note.text);
+                return (
+                  <button
+                    key={note.id}
+                    type="button"
+                    role="option"
+                    aria-selected={isSelected}
+                    className={`notch-capture-capsule ${isSelected ? "notch-capture-capsule--active" : ""}`}
+                    onClick={() => setSelectedId(note.id)}
+                  >
+                    <span className="notch-capture-capsule-title">{title}</span>
+                    <span className="notch-capture-capsule-meta">{subtitle}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="notch-capture-detail" aria-label="Selected capture details">
+              {activeNote ? (
+                <>
+                  <div className="notch-capture-detail-body">{activeNote.text}</div>
+                  <div className="notch-capture-detail-actions">
+                    <span className="notch-capture-detail-meta">{activeNote.text.length} chars</span>
+                    <div className="notch-capture-detail-btns">
+                      <button type="button" onClick={() => void handleCopy(activeNote.id, activeNote.text)} aria-label="Copy capture" title="Copy">
+                        {copiedId === activeNote.id ? <><Check size={12} /> Copied</> : <><Clipboard size={12} /> Copy</>}
+                      </button>
+                      <button type="button" onClick={() => capture.remove(activeNote.id)} aria-label="Delete capture" title="Delete">
+                        <Trash2 size={12} />
+                      </button>
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <p className="notch-capture-empty">Select a note or drop text onto the island.</p>
+              )}
+            </div>
+          </div>
+        </>
       ) : (
-        <textarea className="notch-capture-editor" aria-label="Capture text" placeholder="A thought, a link, or a task…"
-          value={capture.draft} maxLength={CAPTURE_MAX_LENGTH} onChange={(event) => capture.edit(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.ctrlKey && !event.nativeEvent.isComposing && event.key === "Enter") {
-              event.preventDefault();
-              capture.save();
-            }
-          }} />
+        <>
+          <ToolHeader page="capture" onNavigate={onNavigate} />
+          <textarea className="notch-capture-editor" aria-label="Capture text" placeholder="A thought, a link, or drop text onto the island…"
+            value={capture.draft} maxLength={CAPTURE_MAX_LENGTH} onChange={(event) => capture.edit(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.ctrlKey && !event.nativeEvent.isComposing && event.key === "Enter") {
+                event.preventDefault();
+                capture.save();
+              }
+            }} />
+          <div className="notch-capture-footer">
+            <button type="button" className="notch-tool-button" onClick={() => setShowSaved(true)}>
+              {`Saved (${capture.notes.length})`}
+            </button>
+            <span role="status" className="notch-capture-status">{capture.message}</span>
+            <button type="button" className="notch-tool-button notch-tool-button--primary" onClick={capture.save}
+              disabled={!capture.draft.trim()} title="Save capture (Ctrl+Enter)">Save</button>
+          </div>
+        </>
       )}
-      <div className="notch-capture-footer">
-        <button type="button" className="notch-tool-button" onClick={() => setShowSaved((saved) => !saved)}>
-          {showSaved ? "Write" : `Saved (${capture.notes.length})`}
-        </button>
-        <span role="status" className="notch-capture-status">{capture.message}</span>
-        {showSaved ? capture.canUndo && <button type="button" className="notch-tool-button" onClick={capture.undoRemove}>Undo</button>
-          : <button type="button" className="notch-tool-button notch-tool-button--primary" onClick={capture.save}
-            disabled={!capture.draft.trim()} title="Save capture (Ctrl+Enter)">Save</button>}
-      </div>
     </section>
   );
 }

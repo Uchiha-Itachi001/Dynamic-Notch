@@ -17,6 +17,7 @@ import {
   Check,
   Shield,
   Layers,
+  Smartphone,
 } from "lucide-react";
 import { tauriBridge } from "../services/tauriBridge";
 import { useSystemMetrics } from "../hooks/useSystemMetrics";
@@ -74,6 +75,16 @@ export function SettingsWindow() {
     }
   });
 
+  // State: Island Theme (iOS vs One UI)
+  const [islandTheme, setIslandTheme] = useState<"ios" | "oneui">(() => {
+    try {
+      const saved = localStorage.getItem("notch_island_theme");
+      return saved === "oneui" ? "oneui" : "ios";
+    } catch {
+      return "ios";
+    }
+  });
+
   // Live telemetry for previewing hardware status
   const systemMetrics = useSystemMetrics(activeTab === "hardware");
 
@@ -118,6 +129,12 @@ export function SettingsWindow() {
     setDisplayStyle(style);
     localStorage.setItem("notch_display_style", style);
     await tauriBridge.broadcastSettingChange("displayStyle", style);
+  };
+
+  const handleChangeIslandTheme = async (theme: "ios" | "oneui") => {
+    setIslandTheme(theme);
+    localStorage.setItem("notch_island_theme", theme);
+    await tauriBridge.broadcastSettingChange("islandTheme", theme);
   };
 
   return (
@@ -261,6 +278,36 @@ export function SettingsWindow() {
                         type="button"
                       >
                         Dynamic Island
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="settings-row">
+                  <div className="settings-row-left">
+                    <div className="settings-icon-squircle gradient-cyan">
+                      <Smartphone size={16} strokeWidth={2.4} />
+                    </div>
+                    <div className="settings-row-info">
+                      <span className="settings-row-title">Island Version</span>
+                      <span className="settings-row-desc">Switch between iOS circular pill and Samsung One UI wider squircle style.</span>
+                    </div>
+                  </div>
+                  <div className="settings-row-right">
+                    <div className="settings-segmented">
+                      <button
+                        className={`settings-segmented-btn ${islandTheme === "ios" ? "settings-segmented-btn--active" : ""}`}
+                        onClick={() => handleChangeIslandTheme("ios")}
+                        type="button"
+                      >
+                        iOS
+                      </button>
+                      <button
+                        className={`settings-segmented-btn ${islandTheme === "oneui" ? "settings-segmented-btn--active" : ""}`}
+                        onClick={() => handleChangeIslandTheme("oneui")}
+                        type="button"
+                      >
+                        One UI
                       </button>
                     </div>
                   </div>

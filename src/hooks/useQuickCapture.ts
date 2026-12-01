@@ -26,7 +26,6 @@ export function useQuickCapture() {
   const [notes, setNotes] = useState(readNotes);
   const [draft, setDraft] = useState(readDraft);
   const [message, setMessage] = useState("");
-  const [undo, setUndo] = useState<{ note: Capture; index: number } | null>(null);
 
   const storeNotes = (next: Capture[]) => {
     try {
@@ -39,8 +38,18 @@ export function useQuickCapture() {
     }
   };
 
+  const addTextNote = (rawText: string, savedMessage: string) => {
+    const trimmed = rawText.trim();
+    if (!trimmed) return false;
+    const clipped = trimmed.length > CAPTURE_MAX_LENGTH;
+    const text = clipped ? trimmed.slice(0, CAPTURE_MAX_LENGTH) : trimmed;
+    if (!storeNotes([{ id: crypto.randomUUID(), text }, ...notes])) return false;
+    setMessage(clipped ? `Saved first ${CAPTURE_MAX_LENGTH} chars.` : savedMessage);
+    return true;
+  };
+
   return {
-    notes, draft, message, canUndo: undo !== null,
+    notes, draft, message,
     edit: (text: string) => {
       setDraft(text);
       setMessage("");
@@ -48,32 +57,25 @@ export function useQuickCapture() {
       catch { setMessage("This draft is only available while Notch is open."); }
     },
     save: () => {
-      const text = draft.trim();
-      if (!text) return;
-      if (!storeNotes([{ id: crypto.randomUUID(), text }, ...notes])) return;
+      if (!addTextNote(draft, "Saved on this PC.")) return;
       setDraft("");
-      setMessage("Saved on this PC.");
       try { localStorage.removeItem(DRAFT_KEY); } catch {}
     },
+    saveText: (rawText: string) => addTextNote(rawText, "Saved dropped text."),
     copy: async (text: string) => {
       try {
         await navigator.clipboard.writeText(text);
         setMessage("Copied.");
-      } catch { setMessage("Could not copy. You can select the text to copy it."); }
+        return true;
+      } catch {
+        setMessage("Could not copy. You can select the text to copy it.");
+        return false;
+      }
     },
     remove: (id: string) => {
-      const index = notes.findIndex((note) => note.id === id);
-      if (index < 0 || !storeNotes(notes.filter((note) => note.id !== id))) return;
-      setUndo({ note: notes[index], index });
-      setMessage("Capture removed.");
-    },
-    undoRemove: () => {
-      if (!undo) return;
-      const next = notes.slice();
-      next.splice(undo.index, 0, undo.note);
-      if (storeNotes(next)) {
-        setUndo(null);
-        setMessage("Capture restored.");
+      if (!notes.some((note) => note.id === id)) return;
+      if (storeNotes(notes.filter((note) => note.id !== id))) {
+        setMessage("");
       }
     },
   };

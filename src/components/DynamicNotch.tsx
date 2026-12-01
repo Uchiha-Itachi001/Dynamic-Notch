@@ -34,6 +34,30 @@ function handleArtworkError(event: React.SyntheticEvent<HTMLImageElement>, fallb
   }
 }
 
+function hasDroppableText(dataTransfer: DataTransfer | null): boolean {
+  if (!dataTransfer) return false;
+  const types = Array.from(dataTransfer.types);
+  if (types.includes("Files") && !types.includes("text/plain") && !types.includes("text/uri-list")) {
+    return false;
+  }
+  return types.some((t) => t === "text/plain" || t === "text/uri-list" || t === "Text");
+}
+
+function extractDroppedText(dataTransfer: DataTransfer | null): string {
+  if (!dataTransfer) return "";
+  const plain = dataTransfer.getData("text/plain") || dataTransfer.getData("Text");
+  if (plain.trim()) return plain;
+  const uriList = dataTransfer.getData("text/uri-list");
+  if (uriList) {
+    const cleaned = uriList
+      .split(/\r?\n/)
+      .filter((line) => line.trim() && !line.startsWith("#"))
+      .join("\n");
+    if (cleaned.trim()) return cleaned;
+  }
+  return "";
+}
+
 /* ─── Priority ordering for OSD states ──────────────────────────────────────
    Higher priority states take over the notch, lower ones queue/dismiss.
    call_incoming > recording > mic_muted > timer > download >
@@ -116,6 +140,15 @@ export const DynamicNotch: React.FC = () => {
     }
   });
 
+  const [islandTheme, setIslandTheme] = useState<"ios" | "oneui">(() => {
+    try {
+      const saved = localStorage.getItem("notch_island_theme");
+      return saved === "oneui" ? "oneui" : "ios";
+    } catch {
+      return "ios";
+    }
+  });
+
   const [requestedStyle, transitionToStyle] = useState<"notch" | "island">(displayStyle);
   const [stylePhase, setStylePhase] = useState<"idle" | "shrink" | "travel" | "expand">("idle");
   const requestedStyleRef = useRef(requestedStyle);
@@ -149,6 +182,9 @@ export const DynamicNotch: React.FC = () => {
       if (e.key === "notch_display_style") {
         const next = e.newValue === "notch" ? "notch" : "island";
         transitionToStyle(next);
+      }
+      if (e.key === "notch_island_theme") {
+        setIslandTheme(e.newValue === "oneui" ? "oneui" : "ios");
       }
     };
     window.addEventListener("storage", handleStorage);
@@ -187,6 +223,7 @@ export const DynamicNotch: React.FC = () => {
     cancelTimer,
     showDownload,
     dismissDownload,
+    showNotification,
     formatTimer,
   } = useOSDEvents();
 
@@ -220,6 +257,7 @@ export const DynamicNotch: React.FC = () => {
   const previousHomeCard = useRef<HomeCard | null>(null);
   const focusTimer = useFocusTimer();
   const capture = useQuickCapture();
+  const [isTextDragOver, setIsTextDragOver] = useState(false);
   const [splitViewMode, setSplitViewMode] = useState<"media_main" | "bt_main">("media_main");
   const [hoveredMetric, setHoveredMetric] = useState<"cpu" | "ram" | "down" | "up" | null>(null);
 
@@ -239,6 +277,12 @@ export const DynamicNotch: React.FC = () => {
       return "Shift";
     }
   });
+
+  useEffect(() => {
+    const clearDrag = () => setIsTextDragOver(false);
+    window.addEventListener("dragend", clearDrag);
+    return () => window.removeEventListener("dragend", clearDrag);
+  }, []);
 
   useEffect(() => {
     try {
@@ -308,6 +352,7 @@ export const DynamicNotch: React.FC = () => {
       if (key === "peekKey" && (value === "Shift" || value === "Control")) setPeekKey(value);
       if (key === "mediaBgMode" && (value === "cover" || value === "tint" || value === "plain")) setMediaBgMode(value);
       if (key === "displayStyle" && (value === "notch" || value === "island")) transitionToStyle(value);
+      if (key === "islandTheme" && (value === "ios" || value === "oneui")) setIslandTheme(value);
     }).then((un) => {
       unlistenSettings = un;
     });
@@ -480,6 +525,20 @@ export const DynamicNotch: React.FC = () => {
   const finishingPreview = focusTimer.showCompletion && compactPage === "home" && expandedType === null && !volumeFeedbackVisible;
   const activePage: ToolPage = expandedType === "focus" || expandedType === "capture" ? expandedType
     : expandedType === null ? (finishingPreview ? "focus" : compactPage) : "home";
+
+  // Return inactive compact tool pills (Quick capture / idle Focus timer) to Home (default or media) after 5s.
+  useEffect(() => {
+    const isInactiveCompactTool =
+      compactPage === "capture" || (compactPage === "focus" && focusTimer.phase !== "running");
+    if (!isInactiveCompactTool || expandedType !== null || osd.type !== null || volumeFeedbackVisible || isNotchHovered || isTextDragOver || stylePhase !== "idle") {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setPageSlide({ from: "left" });
+      setCompactPage("home");
+    }, 5000);
+    return () => window.clearTimeout(timer);
+  }, [compactPage, focusTimer.phase, expandedType, osd.type, volumeFeedbackVisible, isNotchHovered, isTextDragOver, stylePhase]);
 
   const navigatePage = (page: ToolPage, from?: PageSlide["from"]) => {
     if (page === activePage) return;
@@ -807,14 +866,16 @@ export const DynamicNotch: React.FC = () => {
     : expandedType === "calendar" ? "dynamic-notch--ios-active dynamic-notch--calendar"
     : expandedType === "settings" ? "dynamic-notch--ios-active"
     : expandedType === "bluetooth" ? "dynamic-notch--bluetooth-expanded"
-    : expandedType === "capture" || expandedType === "focus" ? "dynamic-notch--ios-active dynamic-notch--tool"
+    : expandedType === "capture" ? "dynamic-notch--ios-active dynamic-notch--tool dynamic-notch--capture"
+    : expandedType === "focus" ? "dynamic-notch--ios-active dynamic-notch--tool"
     : showingOSD ? `dynamic-notch--osd dynamic-notch--${activeOSD === "call_incoming" ? "call" : activeOSD === "mic_muted" ? "mic" : activeOSD}`
     : showMultiSplit ? `notch-split-main notch-split-main--${splitViewMode === "media_main" ? "media" : "bluetooth"}`
     : showDualSplit ? "notch-split-main notch-split-main--default"
+    : compactTool ? "dynamic-notch--compact dynamic-notch--compact-tool"
     : showMediaCompact ? "dynamic-notch--activity" : "dynamic-notch--compact";
   const wrapperRef = useRef<HTMLDivElement>(null);
   useAudioLevels(wrapperRef, hasLiveMedia && activeIsPlaying);
-  useNotchRegion(wrapperRef, `${surfaceKey}-${displayStyle}-${volumeFeedbackVisible}-${stylePhase}`);
+  useNotchRegion(wrapperRef, `${surfaceKey}-${displayStyle}-${islandTheme}-${volumeFeedbackVisible}-${stylePhase}`);
 
   return (
     <>
@@ -822,9 +883,56 @@ export const DynamicNotch: React.FC = () => {
         ref={wrapperRef}
         data-style-phase={stylePhase}
         inert={stylePhase !== "idle"}
-        className={`dynamic-notch-wrapper notch-continuous ${displayStyle === "island" ? "dynamic-notch-wrapper--island" : ""} ${isPeekActive ? "dynamic-notch-wrapper--peek-through" : ""} ${isNotchHovered ? "dynamic-notch-wrapper--hovered" : ""}`}
+        className={`dynamic-notch-wrapper notch-continuous ${displayStyle === "island" ? "dynamic-notch-wrapper--island" : ""} ${displayStyle === "island" && islandTheme === "oneui" ? "dynamic-notch-wrapper--oneui" : ""} ${isPeekActive ? "dynamic-notch-wrapper--peek-through" : ""} ${isNotchHovered ? "dynamic-notch-wrapper--hovered" : ""} ${isTextDragOver ? "dynamic-notch-wrapper--drop-target" : ""}`}
         onMouseEnter={() => { setCompanionHovered(true); handleMouseEnter(); }}
         onMouseLeave={() => { setCompanionHovered(false); handleMouseLeave(); }}
+        onDragEnter={(event) => {
+          if (stylePhase !== "idle" || isPeekActive || event.target instanceof HTMLTextAreaElement) return;
+          if (!(event.target instanceof Element) || !event.target.closest("[data-notch-surface]")) return;
+          if (!hasDroppableText(event.dataTransfer)) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "copy";
+          setIsTextDragOver(true);
+        }}
+        onDragOver={(event) => {
+          if (stylePhase !== "idle" || isPeekActive || event.target instanceof HTMLTextAreaElement) return;
+          if (!(event.target instanceof Element) || !event.target.closest("[data-notch-surface]")) return;
+          if (!hasDroppableText(event.dataTransfer)) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "copy";
+          if (!isTextDragOver) setIsTextDragOver(true);
+        }}
+        onDragLeave={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+            setIsTextDragOver(false);
+          }
+        }}
+        onDrop={(event) => {
+          setIsTextDragOver(false);
+          if (stylePhase !== "idle" || isPeekActive || event.target instanceof HTMLTextAreaElement) return;
+          if (!(event.target instanceof Element) || !event.target.closest("[data-notch-surface]")) return;
+          const dropped = extractDroppedText(event.dataTransfer);
+          if (!dropped.trim()) return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (!capture.saveText(dropped)) return;
+          if (expandedType !== "capture") {
+            if (isHoverExpanded) {
+              setIsHoverExpanded(false);
+              setExpandedType(null);
+            }
+            if (expandedType === null || isHoverExpanded) {
+              const preview = dropped.trim().replace(/\s+/g, " ");
+              showNotification({
+                id: crypto.randomUUID(),
+                app: "Quick Capture",
+                appIcon: "+",
+                title: "Saved to Quick Capture",
+                body: preview,
+              });
+            }
+          }
+        }}
         onPointerDownCapture={(event) => { setCompanionReady(false); pageSwipe.down(event); }}
         onPointerMoveCapture={pageSwipe.move}
         onPointerUpCapture={pageSwipe.up}
@@ -874,7 +982,7 @@ export const DynamicNotch: React.FC = () => {
           <NotchContent stateKey={showMediaSurface ? "media" : surfaceKey} sharedMedia={showMediaSurface} slide={pageSlide}>
         {expandedType === "focus" && <FocusCard timer={focusTimer} onNavigate={navigatePage} />}
         {expandedType === "capture" && <CaptureCard capture={capture} onNavigate={navigatePage} />}
-        {compactTool && <ToolPreview page={compactTool} timer={focusTimer} notes={capture.notes.length}
+        {compactTool && <ToolPreview page={compactTool} timer={focusTimer}
           volume={volumeFeedbackVisible ? inlineVolumePct : null} />}
         <NotchOsd
           osd={osd}
