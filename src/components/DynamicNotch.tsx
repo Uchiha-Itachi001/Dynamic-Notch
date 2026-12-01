@@ -10,14 +10,20 @@ import { tauriBridge } from "../services/tauriBridge";
 import { calcNetPercent, formatBytes, formatRate, formatTime, getBatteryColor, getTrackColor } from "../services/notchFormatters";
 import { NotchOsd } from "./NotchOsd";
 import { CalendarPanel } from "./CalendarPanel";
-import { NotchContent } from "./NotchContent";
+import { NotchContent, type PageSlide } from "./NotchContent";
 import { useNotchRegion } from "../hooks/useNotchRegion";
 import { useAudioLevels } from "../hooks/useAudioLevels";
 import { IdleCompanion } from "./IdleCompanion";
+import { CaptureCard, FocusCard, ToolPreview, TOOL_PAGES, type Tool, type ToolPage } from "./NotchTools";
+import { useFocusTimer } from "../hooks/useFocusTimer";
+import { useQuickCapture } from "../hooks/useQuickCapture";
+import { useNotchPageSwipe } from "../hooks/useNotchPageSwipe";
 import { parseCompanionDelay, readCompanionDelay } from "../services/companionSettings";
 import "../styles/notch-surface.css";
 
 const ART_PLACEHOLDER = "/albumcover-placeholder.png";
+type HomeCard = "media" | "settings" | "calendar" | "bluetooth";
+type ExpandedCard = HomeCard | Tool;
 
 function handleArtworkError(event: React.SyntheticEvent<HTMLImageElement>, fallback?: string) {
   const image = event.currentTarget;
@@ -208,7 +214,12 @@ export const DynamicNotch: React.FC = () => {
   }, []);
 
   // Core expanded-card state (persistent, user-invoked)
-  const [expandedType, setExpandedType] = useState<"media" | "settings" | "calendar" | "bluetooth" | null>(null);
+  const [expandedType, setExpandedType] = useState<ExpandedCard | null>(null);
+  const [compactPage, setCompactPage] = useState<ToolPage>("home");
+  const [pageSlide, setPageSlide] = useState<PageSlide | null>(null);
+  const previousHomeCard = useRef<HomeCard | null>(null);
+  const focusTimer = useFocusTimer();
+  const capture = useQuickCapture();
   const [splitViewMode, setSplitViewMode] = useState<"media_main" | "bt_main">("media_main");
   const [hoveredMetric, setHoveredMetric] = useState<"cpu" | "ram" | "down" | "up" | null>(null);
 
@@ -313,6 +324,7 @@ export const DynamicNotch: React.FC = () => {
 
   const hasMediaSession = hasLiveMedia;
   const isMultiActivity = hasMediaSession && isBtConnected && activeBtDevice !== null;
+  const bluetoothBattery = activeBtDevice?.battery_percent;
 
   const activeTitle = liveMedia?.title?.trim() || (hasLiveMedia ? "Connecting Audio..." : "No Media Playing");
   const activeArtist = liveMedia?.artist?.trim() || (hasLiveMedia ? "Resolving Stream..." : "Ready to play");
@@ -389,14 +401,15 @@ export const DynamicNotch: React.FC = () => {
   }, [isPeekActive]);
 
   useEffect(() => {
-    if (!hasMediaSession && expandedType === "media") {
+    if ((!hasMediaSession && expandedType === "media") || (!isBtConnected && expandedType === "bluetooth")) {
       handleCollapse();
     }
-  }, [hasMediaSession, expandedType]);
+    if (!isBtConnected) setSplitViewMode("media_main");
+  }, [hasMediaSession, isBtConnected, expandedType]);
 
-  const hoverTargetRef = useRef<"media" | "settings" | "bluetooth" | null>(null);
+  const hoverTargetRef = useRef<ExpandedCard | null>(null);
 
-  const scheduleHoverExpand = (target?: "media" | "settings" | "bluetooth") => {
+  const scheduleHoverExpand = (target?: ExpandedCard) => {
     setIsNotchHovered(true);
     tauriBridge.setNotchHoverActive(true, peekKey);
     if (target) {
@@ -464,9 +477,44 @@ export const DynamicNotch: React.FC = () => {
 
   const wheelAccumulatorRef = useRef<number>(0);
   const lastWheelTimeRef = useRef<number>(0);
+  const finishingPreview = focusTimer.showCompletion && compactPage === "home" && expandedType === null && !volumeFeedbackVisible;
+  const activePage: ToolPage = expandedType === "focus" || expandedType === "capture" ? expandedType
+    : expandedType === null ? (finishingPreview ? "focus" : compactPage) : "home";
+
+  const navigatePage = (page: ToolPage, from?: PageSlide["from"]) => {
+    if (page === activePage) return;
+    setPageSlide({ from: from ?? (TOOL_PAGES.indexOf(page) > TOOL_PAGES.indexOf(activePage) ? "right" : "left") });
+    setCompactPage(page);
+    focusTimer.dismissCompletion();
+    if (hoverTimeoutRef.current !== null) {
+      window.clearTimeout(hoverTimeoutRef.current);
+      hoverTimeoutRef.current = null;
+    }
+    if (collapseTimeoutRef.current !== null) {
+      window.clearTimeout(collapseTimeoutRef.current);
+      collapseTimeoutRef.current = null;
+    }
+    if (expandedType === null) return;
+    setIsHoverExpanded(false);
+    if (expandedType !== "focus" && expandedType !== "capture") previousHomeCard.current = expandedType;
+    if (page === "home") {
+      const previous = previousHomeCard.current;
+      const available = previous && (previous !== "media" || hasMediaSession) && (previous !== "bluetooth" || isBtConnected);
+      setExpandedType(available ? previous : hasMediaSession ? "media" : "settings");
+    } else {
+      setExpandedType(page);
+    }
+  };
+
+  const pageSwipe = useNotchPageSwipe(!isPeekActive && stylePhase === "idle" && (expandedType !== null || osd.type === null), (direction) => {
+    const index = (TOOL_PAGES.indexOf(activePage) + direction + TOOL_PAGES.length) % TOOL_PAGES.length;
+    navigatePage(TOOL_PAGES[index], direction > 0 ? "right" : "left");
+  });
 
   const handleWheel = (e: React.WheelEvent) => {
     e.stopPropagation();
+    if (pageSwipe.scroll(e)) return;
+    if (e.target instanceof Element && e.target.closest("textarea, [data-volume-gesture-ignore]")) return;
 
     // If hover-expansion timeout is pending, cancel it so scroll-to-volume takes priority
     if (hoverTimeoutRef.current) {
@@ -509,6 +557,8 @@ export const DynamicNotch: React.FC = () => {
   // ── Keyboard Shortcuts (Media controls & navigation) ───────────────────────
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target instanceof Element ? e.target : null;
+      if (e.defaultPrevented || (e.key !== "Escape" && target?.closest("textarea, input, select, [contenteditable]"))) return;
       const isTargetPeekKey = e.key === peekKey
         || (peekKey === "Control" && e.key === "Control")
         || (peekKey === "Shift" && e.key === "Shift");
@@ -528,12 +578,10 @@ export const DynamicNotch: React.FC = () => {
         return;
       }
 
-      // Ignore if typing inside any text input/field
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-
       // Active media keyboard shortcuts
       if (hasMediaSession) {
         if (e.code === "Space" || e.key === " " || e.key === "k" || e.key === "K") {
+          if ((e.code === "Space" || e.key === " ") && target?.closest("button, a")) return;
           e.preventDefault();
           handleTogglePlay();
           return;
@@ -683,11 +731,11 @@ export const DynamicNotch: React.FC = () => {
     </div>
   );
 
-  const renderNotchBgCover = (isMedia = false) => {
-    const showCover = isMedia && mediaBgMode !== "plain" && Boolean(liveMedia?.album_art_base64);
-    if (!showCover) return null;
+  const renderNotchBgCover = (isMedia: boolean, keepMounted = false) => {
+    if (mediaBgMode === "plain" || !liveMedia?.album_art_base64 || (!isMedia && !keepMounted)) return null;
     return (
-      <div className={"notch-bg-cover notch-bg-cover--media notch-bg-cover--" + mediaBgMode} aria-hidden="true">
+      <div className={"notch-bg-cover notch-bg-cover--media notch-bg-cover--" + mediaBgMode}
+        data-visible={isMedia} aria-hidden="true">
         <img
           key={liveMedia?.album_art_base64 || activeTitle}
           src={liveMedia?.album_art_base64}
@@ -729,7 +777,18 @@ export const DynamicNotch: React.FC = () => {
   const showingOSD = activeOSD !== null && expandedType === null && !isPeekActive;
 
   // ── Determine base idle state ─────────────────────────────────────────────
-  const showIdleCompact = expandedType === null && !showingOSD && !isMultiActivity && !hasMediaSession && (!isBtConnected || activeBtDevice === null);
+  const compactTool = expandedType === null && !showingOSD && activePage !== "home" ? activePage : null;
+  const openCompactTool = (tool: Tool) => {
+    if (hoverTimeoutRef.current !== null) window.clearTimeout(hoverTimeoutRef.current);
+    hoverTimeoutRef.current = null;
+    previousHomeCard.current = null;
+    setIsHoverExpanded(false);
+    setExpandedType(tool);
+    setCompactPage(tool);
+    focusTimer.dismissCompletion();
+  };
+  const showHomeCompact = expandedType === null && !showingOSD && !compactTool;
+  const showIdleCompact = showHomeCompact && !isMultiActivity && !hasMediaSession && (!isBtConnected || activeBtDevice === null);
   const companionEligible = showIdleCompact && !volumeFeedbackVisible && !isPeekActive && companionDelay > 0;
   useEffect(() => { setCompanionReady(false); }, [companionDelay, companionEligible]);
   useEffect(() => {
@@ -737,17 +796,18 @@ export const DynamicNotch: React.FC = () => {
     const timer = window.setTimeout(() => setCompanionReady(true), companionDelay * 1000);
     return () => window.clearTimeout(timer);
   }, [companionDelay, companionEligible, companionHovered, isNotchHovered, companionReady]);
-  const showMediaCompact = expandedType === null && !showingOSD && !isMultiActivity && hasMediaSession;
-  const showDualSplit = expandedType === null && !showingOSD && !isMultiActivity && !hasMediaSession && isBtConnected && activeBtDevice !== null;
-  const showMultiSplit = expandedType === null && !showingOSD && isMultiActivity;
+  const showMediaCompact = showHomeCompact && !isMultiActivity && hasMediaSession;
+  const showDualSplit = showHomeCompact && !isMultiActivity && !hasMediaSession && isBtConnected && activeBtDevice !== null;
+  const showMultiSplit = showHomeCompact && isMultiActivity;
   const showMediaSurface = expandedType === "media" || showMediaCompact || (showMultiSplit && splitViewMode === "media_main");
   const mediaExpanded = expandedType === "media";
 
-  const surfaceKey = expandedType ?? (showingOSD ? `osd-${activeOSD}` : showMultiSplit ? `split-${splitViewMode}` : showDualSplit ? "split-idle" : showMediaCompact ? "activity" : "compact");
+  const surfaceKey = expandedType ?? (showingOSD ? `osd-${activeOSD}` : compactTool ? `compact-${compactTool}` : showMultiSplit ? `split-${splitViewMode}` : showDualSplit ? "split-idle" : showMediaCompact ? "activity" : "compact");
   const surfaceClass = expandedType === "media" ? "dynamic-notch--expanded"
     : expandedType === "calendar" ? "dynamic-notch--ios-active dynamic-notch--calendar"
     : expandedType === "settings" ? "dynamic-notch--ios-active"
     : expandedType === "bluetooth" ? "dynamic-notch--bluetooth-expanded"
+    : expandedType === "capture" || expandedType === "focus" ? "dynamic-notch--ios-active dynamic-notch--tool"
     : showingOSD ? `dynamic-notch--osd dynamic-notch--${activeOSD === "call_incoming" ? "call" : activeOSD === "mic_muted" ? "mic" : activeOSD}`
     : showMultiSplit ? `notch-split-main notch-split-main--${splitViewMode === "media_main" ? "media" : "bluetooth"}`
     : showDualSplit ? "notch-split-main notch-split-main--default"
@@ -765,20 +825,41 @@ export const DynamicNotch: React.FC = () => {
         className={`dynamic-notch-wrapper notch-continuous ${displayStyle === "island" ? "dynamic-notch-wrapper--island" : ""} ${isPeekActive ? "dynamic-notch-wrapper--peek-through" : ""} ${isNotchHovered ? "dynamic-notch-wrapper--hovered" : ""}`}
         onMouseEnter={() => { setCompanionHovered(true); handleMouseEnter(); }}
         onMouseLeave={() => { setCompanionHovered(false); handleMouseLeave(); }}
-        onPointerDownCapture={() => setCompanionReady(false)}
+        onPointerDownCapture={(event) => { setCompanionReady(false); pageSwipe.down(event); }}
+        onPointerMoveCapture={pageSwipe.move}
+        onPointerUpCapture={pageSwipe.up}
+        onPointerCancel={pageSwipe.cancel}
+        onClickCapture={(event) => {
+          if (event.detail === 0 || !pageSwipe.suppressClick()) return;
+          event.preventDefault();
+          event.stopPropagation();
+        }}
         onWheel={handleWheel}
       >
 
         <div
           data-notch-surface
+          role={compactTool ? "button" : undefined}
+          tabIndex={compactTool ? 0 : undefined}
+          aria-label={compactTool === "focus" ? "Open focus timer" : compactTool === "capture" ? "Open quick capture" : undefined}
           className={`dynamic-notch notch-surface ${surfaceClass}`}
+          onKeyDown={(event) => {
+            if (!compactTool || event.target !== event.currentTarget || isPeekActive
+              || (event.key !== " " && event.key !== "Enter")) return;
+            event.preventDefault();
+            openCompactTool(compactTool);
+          }}
           onClick={(event) => {
             if (expandedType !== null || showingOSD || isPeekActive) return;
+            if (compactTool) {
+              openCompactTool(compactTool);
+              return;
+            }
             if (showMultiSplit) handleMainPillClick(event);
             else if (showMediaCompact) handleExpandMedia(event);
             else handleExpandSettings(event);
           }}
-          onMouseEnter={() => scheduleHoverExpand(showMultiSplit ? (splitViewMode === "media_main" ? "media" : "bluetooth") : showMediaCompact ? "media" : "settings")}
+          onMouseEnter={() => scheduleHoverExpand(compactTool ?? (showMultiSplit ? (splitViewMode === "media_main" ? "media" : "bluetooth") : showMediaCompact ? "media" : "settings"))}
           style={{
             ["--wave-color" as string]: trackTheme.waveColor,
             ["--wave-gradient" as string]: trackTheme.waveGradient,
@@ -789,8 +870,12 @@ export const DynamicNotch: React.FC = () => {
         >
           <div className="notch-ear notch-ear--left" /><div className="notch-ear notch-ear--right" />
           {renderLightBorder()}
-          {renderNotchBgCover(expandedType === "media" || showMediaCompact || (showMultiSplit && splitViewMode === "media_main"))}
-          <NotchContent stateKey={showMediaSurface ? "media" : surfaceKey} sharedMedia={showMediaSurface}>
+          {renderNotchBgCover(showMediaSurface, true)}
+          <NotchContent stateKey={showMediaSurface ? "media" : surfaceKey} sharedMedia={showMediaSurface} slide={pageSlide}>
+        {expandedType === "focus" && <FocusCard timer={focusTimer} onNavigate={navigatePage} />}
+        {expandedType === "capture" && <CaptureCard capture={capture} onNavigate={navigatePage} />}
+        {compactTool && <ToolPreview page={compactTool} timer={focusTimer} notes={capture.notes.length}
+          volume={volumeFeedbackVisible ? inlineVolumePct : null} />}
         <NotchOsd
           osd={osd}
           showing={showingOSD}
@@ -917,6 +1002,7 @@ export const DynamicNotch: React.FC = () => {
                       <button type="button" className="apple-action-icon apple-calendar-action" onClick={() => setExpandedType("calendar")} data-tooltip="Calendar" aria-label="Calendar">
                         <CalendarDays size={12} strokeWidth={2.1} />
                       </button>
+                      <button type="button" className="notch-tool-nav-button" onClick={() => navigatePage("focus")}>Tools</button>
                     </div>
                     <div className="apple-header-controls">
                     <button type="button" className="apple-action-icon apple-settings-action" onClick={handleOpenSettingsWindow} data-tooltip="Settings" aria-label="Settings">
@@ -1176,12 +1262,12 @@ export const DynamicNotch: React.FC = () => {
                   <circle cx="18" cy="18" r={14.5} fill="none" stroke="rgba(255,255,255,0.12)" strokeWidth="2.4" />
                   <circle cx="18" cy="18" r={14.5} fill="none" stroke="#22c55e" strokeWidth="2.4" strokeLinecap="round"
                     strokeDasharray={2 * Math.PI * 14.5}
-                    strokeDashoffset={2 * Math.PI * 14.5 - ((activeBtDevice?.battery_percent ?? 100) / 100) * 2 * Math.PI * 14.5}
+                    strokeDashoffset={2 * Math.PI * 14.5 * (1 - (bluetoothBattery ?? 0) / 100)}
                     transform="rotate(-90 18 18)"
                     style={{ transition: "stroke-dashoffset 0.6s cubic-bezier(0.16, 1, 0.3, 1)" }} />
                 </svg>
-                <span className="notch-bt-ring-text">
-                  {activeBtDevice?.battery_percent != null ? `${activeBtDevice.battery_percent}%` : "100%"}
+                <span className="notch-bt-ring-text" title={bluetoothBattery == null ? "Battery level unavailable" : undefined}>
+                  {bluetoothBattery != null ? `${bluetoothBattery}%` : "–"}
                 </span>
               </div>
             </div>
@@ -1217,7 +1303,7 @@ export const DynamicNotch: React.FC = () => {
                       <circle cx="6.5" cy="6.5" r={4.8} fill="none" stroke="rgba(255,255,255,0.18)" strokeWidth="1.8" />
                       <circle cx="6.5" cy="6.5" r={4.8} fill="none" stroke="#22c55e" strokeWidth="1.8" strokeLinecap="round"
                         strokeDasharray={2 * Math.PI * 4.8}
-                        strokeDashoffset={2 * Math.PI * 4.8 - ((activeBtDevice?.battery_percent ?? 85) / 100) * 2 * Math.PI * 4.8}
+                        strokeDashoffset={2 * Math.PI * 4.8 * (1 - (bluetoothBattery ?? 0) / 100)}
                         transform="rotate(-90 6.5 6.5)" />
                     </svg>
                   </div>
@@ -1289,7 +1375,7 @@ export const DynamicNotch: React.FC = () => {
                     <circle cx="6.5" cy="6.5" r={4.8} fill="none" stroke="rgba(255,255,255,0.18)" strokeWidth="1.8" />
                     <circle cx="6.5" cy="6.5" r={4.8} fill="none" stroke="#22c55e" strokeWidth="1.8" strokeLinecap="round"
                       strokeDasharray={2 * Math.PI * 4.8}
-                      strokeDashoffset={2 * Math.PI * 4.8 - ((activeBtDevice?.battery_percent ?? 85) / 100) * 2 * Math.PI * 4.8}
+                      strokeDashoffset={2 * Math.PI * 4.8 * (1 - (bluetoothBattery ?? 0) / 100)}
                       transform="rotate(-90 6.5 6.5)" />
                   </svg>
                 </div>
@@ -1309,7 +1395,7 @@ export const DynamicNotch: React.FC = () => {
               onClick={handleExpandBluetooth}
               onMouseEnter={() => scheduleHoverExpand("bluetooth")}
               style={{ ["--wave-color" as any]: "#22c55e", ["--wave-glow" as any]: "rgba(34,197,94,0.45)", cursor: "pointer" }}
-              aria-label={`Bluetooth: ${activeBtDevice?.name} (${activeBtDevice?.battery_percent ?? 100}%)`}>
+              aria-label={`Bluetooth: ${activeBtDevice?.name}${bluetoothBattery == null ? "" : ` (${bluetoothBattery}%)`}`}>
               <div className="notch-ear notch-ear--left" /><div className="notch-ear notch-ear--right" />
               {renderLightBorder()}{renderNotchBgCover(false)}
               {volumeFeedbackVisible ? (
@@ -1323,7 +1409,7 @@ export const DynamicNotch: React.FC = () => {
                     <circle cx="6.5" cy="6.5" r={4.8} fill="none" stroke="rgba(255,255,255,0.18)" strokeWidth="1.8" />
                     <circle cx="6.5" cy="6.5" r={4.8} fill="none" stroke="#22c55e" strokeWidth="1.8" strokeLinecap="round"
                       strokeDasharray={2 * Math.PI * 4.8}
-                      strokeDashoffset={2 * Math.PI * 4.8 - ((activeBtDevice?.battery_percent ?? 85) / 100) * 2 * Math.PI * 4.8}
+                      strokeDashoffset={2 * Math.PI * 4.8 * (1 - (bluetoothBattery ?? 0) / 100)}
                       transform="rotate(-90 6.5 6.5)" />
                   </svg>
                 </div>

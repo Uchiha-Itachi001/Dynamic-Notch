@@ -119,7 +119,7 @@ pub fn run() {
             services::window_manager::start_hover_watcher(app.handle().clone());
             services::media_host::start_watcher(app.handle().clone());
             services::audio_levels::start(app.handle().clone());
-            services::bluetooth::start();
+            services::bluetooth::start(app.handle().clone());
             services::system_events::start(app.handle().clone());
             services::activity::start(app.handle().clone());
             services::fullscreen::start(app.handle().clone());

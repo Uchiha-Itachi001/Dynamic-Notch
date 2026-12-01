@@ -1,47 +1,52 @@
-import { useState, useEffect } from "react";
-import { BluetoothDevice } from "../types";
+import { useEffect, useState } from "react";
 import { tauriBridge } from "../services/tauriBridge";
+import type { BluetoothDevice } from "../types";
 
 export const useBluetooth = () => {
   const [devices, setDevices] = useState<BluetoothDevice[]>([]);
-  const [activeDevice, setActiveDevice] = useState<BluetoothDevice | null>(null);
 
   useEffect(() => {
-    let isMounted = true;
+    let disposed = false;
+    let receivedUpdate = false;
+    let unlisten: (() => void) | undefined;
+    let fallback: number | undefined;
 
-    const fetchBluetooth = async () => {
+    const readSnapshot = async () => {
       try {
         const list = await tauriBridge.getBluetoothDevices();
-        if (isMounted) {
-          if (list && list.length > 0) {
-            setDevices(list);
-            const connected = list.find((d) => d.connected) || null;
-            setActiveDevice(connected);
-          } else {
-            setDevices([]);
-            setActiveDevice(null);
-          }
-        }
-      } catch (err) {
-        console.error("Error fetching bluetooth devices:", err);
-        if (isMounted) {
-          setDevices([]);
-          setActiveDevice(null);
-        }
+        if (!disposed && !receivedUpdate) setDevices(list);
+      } catch (error) {
+        console.error("Could not read Bluetooth devices:", error);
       }
     };
 
-    fetchBluetooth();
-    const interval = setInterval(fetchBluetooth, 8000);
+    const subscribe = async () => {
+      try {
+        const stop = await tauriBridge.onBluetoothDevicesUpdated((list) => {
+          if (disposed) return;
+          receivedUpdate = true;
+          setDevices(list);
+        });
+        if (disposed) {
+          stop();
+          return;
+        }
+        unlisten = stop;
+      } catch {
+        if (disposed) return;
+        fallback = window.setInterval(readSnapshot, 2000);
+      }
+      await readSnapshot();
+    };
+
+    void subscribe();
     return () => {
-      isMounted = false;
-      clearInterval(interval);
+      disposed = true;
+      unlisten?.();
+      window.clearInterval(fallback);
     };
   }, []);
 
-  return {
-    devices,
-    activeDevice,
-    isConnected: Boolean(activeDevice?.connected),
-  };
+  const activeDevice = devices.find((device) => device.connected) ?? null;
+  return { devices, activeDevice, isConnected: activeDevice !== null };
 };

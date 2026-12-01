@@ -71,6 +71,8 @@
   transition: opacity 160ms ease;
 }
 
+.notch-continuous .notch-bg-cover[data-visible="false"] { opacity: 0; }
+
 .notch-continuous:is([data-style-phase="shrink"], [data-style-phase="travel"])
   :is(.notch-content-clip, .notch-bg-cover, .notch-split-secondary) {
   opacity: 0;
@@ -116,6 +118,12 @@
   --surface-height: 160px;
 }
 
+.notch-continuous .notch-surface.dynamic-notch--tool {
+  --surface-height: 164px;
+  --surface-pad-y: 11px;
+}
+.notch-continuous [data-notch-surface] { touch-action: pan-y; }
+
 .notch-continuous .notch-surface.dynamic-notch--bluetooth-expanded {
   --surface-width: 300px;
   --surface-height: 72px;
@@ -150,7 +158,7 @@
 .notch-content-clip {
   position: absolute;
   inset: 0;
-  overflow: hidden;
+  overflow: clip;
   border-radius: inherit;
   z-index: 2;
 }
@@ -178,7 +186,7 @@
 }
 
 @keyframes notch-content-reveal {
-  0%, 20% { opacity: 0; transform: translateX(-50%) translateY(-3px); }
+  0% { opacity: 0.35; transform: translateX(-50%) translateY(-3px); }
   100% { opacity: 1; transform: translateX(-50%) translateY(0); }
 }
 
@@ -217,6 +225,15 @@
   flex: none;
   animation: none !important;
   transform: none !important;
+  translate: 0 0;
+  transition: opacity 160ms ease, translate 160ms var(--surface-ease);
+}
+
+@starting-style {
+  .notch-continuous .notch-split-secondary {
+    opacity: 0;
+    translate: -5px 0;
+  }
 }
 
 .notch-continuous.dynamic-notch-wrapper--island .notch-split-secondary {
@@ -248,6 +265,23 @@
   height: 100%;
   transform: none;
   animation: none !important;
+}
+
+.notch-content-clip[data-slide-from="left"] { --notch-slide: -22px; }
+.notch-content-clip[data-slide-from="right"] { --notch-slide: 22px; }
+.notch-continuous .notch-content-clip[data-slide-from] .notch-content-current {
+  animation: notch-tool-slide-in 220ms var(--surface-ease) both !important;
+}
+.notch-continuous .notch-content-clip[data-slide-from] .notch-content-outgoing {
+  animation: notch-tool-slide-out 220ms var(--surface-ease) both !important;
+}
+@keyframes notch-tool-slide-in {
+  from { opacity: 0.35; translate: var(--notch-slide) 0; }
+  to { opacity: 1; translate: 0 0; }
+}
+@keyframes notch-tool-slide-out {
+  from { opacity: 1; translate: 0 0; }
+  to { opacity: 0; translate: calc(-1 * var(--notch-slide)) 0; }
 }
 .notch-media-layout {
   --media-art-size: 15px;
@@ -454,6 +488,8 @@
   .notch-continuous .notch-content-outgoing { display: none; }
   .notch-continuous .notch-content-clip .notch-content-current,
   .notch-continuous .notch-content-clip .notch-content-outgoing,
+  .notch-continuous .notch-content-clip[data-slide-from] .notch-content-current,
+  .notch-continuous .notch-content-clip[data-slide-from] .notch-content-outgoing,
   .notch-continuous .notch-content-clip .notch-wave-bar,
   .notch-continuous .notch-content-clip .osd-rec-dot,
   .notch-continuous .notch-content-clip .osd-dl-fill--indeterminate {

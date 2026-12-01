@@ -142,14 +142,11 @@ export const tauriBridge = {
     }
   },
 
-  getBluetoothDevices: async (): Promise<BluetoothDevice[]> => {
-    try {
-      return await invoke<BluetoothDevice[]>("get_bluetooth_devices");
-    } catch (e) {
-      console.error("getBluetoothDevices error:", e);
-      return [];
-    }
-  },
+  getBluetoothDevices: (): Promise<BluetoothDevice[]> =>
+    invoke<BluetoothDevice[]>("get_bluetooth_devices"),
+
+  onBluetoothDevicesUpdated: (callback: (devices: BluetoothDevice[]) => void): Promise<UnlistenFn> =>
+    listen<BluetoothDevice[]>("bluetooth-devices-updated", (event) => callback(event.payload)),
 
   // Microphone
 

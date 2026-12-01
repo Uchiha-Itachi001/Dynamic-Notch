@@ -6,17 +6,18 @@ import { mkdir } from "node:fs/promises";
 const { chromium } = createRequire(import.meta.url)("playwright");
 const browser = await chromium.launch({ channel: "msedge", headless: true });
 const output = process.env.NOTCH_TEST_OUTPUT;
+const baseUrl = process.env.NOTCH_TEST_URL || "http://localhost:1420";
 if (output) await mkdir(output, { recursive: true });
 
-async function setup({ style = "island", media = false, mediaTitle = "A very long track title to check the compact player", bluetooth = false, hover = false, scale = 1, reducedMotion = "no-preference", settings = false } = {}) {
+async function setup({ style = "island", media = false, mediaBg = "plain", mediaTitle = "A very long track title to check the compact player", bluetooth = false, hover = false, scale = 1, reducedMotion = "no-preference", settings = false } = {}) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: scale, reducedMotion });
   const page = await context.newPage();
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.addInitScript(({ style, media, mediaTitle, bluetooth, hover }) => {
+  await page.addInitScript(({ style, media, mediaBg, mediaTitle, bluetooth, hover }) => {
     localStorage.setItem("notch_display_style", style);
     localStorage.setItem("notch_expand_on_hover", JSON.stringify(hover));
-    localStorage.setItem("notch_media_background", "plain");
+    localStorage.setItem("notch_media_background", mediaBg);
     const callbacks = new Map();
     const events = new Map();
     let id = 0;
@@ -28,6 +29,8 @@ async function setup({ style = "island", media = false, mediaTitle = "A very lon
     window.isTauri = true;
     window.__regions = [];
     window.__settingsCommands = [];
+    window.__volumeSteps = [];
+    window.__bluetoothReads = 0;
     window.__pipAttention = { pointer: { x: 220, y: 170 }, caret: null, origin: { x: 0, y: 0 } };
     window.__emit = (event, payload) => (events.get(event) ?? []).forEach((handler) => callbacks.get(handler)?.({ event, payload }));
     window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
@@ -47,6 +50,7 @@ async function setup({ style = "island", media = false, mediaTitle = "A very lon
           window.__settingsCommands.push({ command, args });
         }
         if (command === "get_auto_start_status") return autoStart;
+        if (command === "media_volume_up" || command === "media_volume_down") window.__volumeSteps.push(command);
         if (command === "get_pip_attention") {
           const movedAt = window.__pipLastMouseMove;
           return structuredClone({
@@ -65,7 +69,10 @@ async function setup({ style = "island", media = false, mediaTitle = "A very lon
           mediaPosition = args.positionSec;
           mediaAnchor = performance.now();
         }
-        if (command === "get_bluetooth_devices") return bluetooth ? [{ id: "headphones", name: "Studio Headphones", connected: true, battery_percent: 86 }] : [];
+        if (command === "get_bluetooth_devices") {
+          window.__bluetoothReads++;
+          return bluetooth ? [{ id: "headphones", name: "Studio Headphones", connected: true, battery_percent: 86 }] : [];
+        }
         if (command === "get_media_session_info") return media ? {
           title: mediaTitle, artist: "Test Artist", is_playing: mediaPlaying, current_sec: Math.floor(position()), duration_sec: 240,
           album_art_base64: "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48"><rect width="48" height="48" fill="#24708b"/></svg>'),
@@ -77,8 +84,8 @@ async function setup({ style = "island", media = false, mediaTitle = "A very lon
         return null;
       },
     };
-  }, { style, media, mediaTitle, bluetooth, hover });
-  await page.goto(`http://localhost:1420${settings ? "/#settings" : ""}`);
+  }, { style, media, mediaBg, mediaTitle, bluetooth, hover });
+  await page.goto(new URL(settings ? "/#settings" : "/", baseUrl).href);
   await page.waitForSelector(settings ? ".settings-window-container" : ".notch-surface");
   await page.waitForTimeout(600);
   return { context, page, errors };
@@ -123,7 +130,197 @@ async function sampleTransition(page, action) {
   return samples;
 }
 
+async function verifyPageSlide(page, destination, action) {
+  await page.evaluate((destination) => {
+    const shell = document.querySelector(".notch-surface");
+    const previous = shell.querySelector(".notch-content-current");
+    window.__pageFrames = [];
+    window.__measurePage = true;
+    const sample = () => {
+      const current = shell.querySelector(".notch-content-current");
+      if (current?.querySelector(destination)) {
+        const { animationName, opacity } = getComputedStyle(current);
+        window.__pageFrames.push({
+          animationName,
+          opacity: Number(opacity),
+          shellConnected: shell.isConnected,
+          departing: shell.querySelector(".notch-content-outgoing") === previous,
+        });
+      }
+      if (window.__measurePage) requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+  }, destination);
+  await action();
+  await page.waitForTimeout(440);
+  const frames = await page.evaluate(() => { window.__measurePage = false; return window.__pageFrames; });
+  assert(frames.length > 1 && frames.some((frame) => frame.departing), "outgoing panel must stay mounted during the slide");
+  assert(frames.every((frame) => frame.shellConnected && frame.animationName === "notch-tool-slide-in"
+    && frame.opacity >= 0.34), `page must stay visible throughout the slide: ${JSON.stringify(frames)}`);
+  assert.equal(frames.at(-1).opacity, 1, "destination must settle at full opacity");
+  assert.equal(frames.at(-1).departing, false, "departing panel must be removed after the slide");
+}
+
+async function openToolsFromHome(page) {
+  const mediaControls = page.locator(".notch-content-current .notch-card-controls-row");
+  if (await mediaControls.isVisible()) {
+    assert.deepEqual(await mediaControls.getByRole("button").evaluateAll(
+      (buttons) => buttons.map((button) => button.getAttribute("aria-label")),
+    ), ["Open Playing App", "Previous", "Pause", "Next", "Dashboard"]);
+    await mediaControls.getByRole("button", { name: "Dashboard" }).click();
+  }
+  await verifyPageSlide(page, ".notch-focus-card", () => page.getByRole("button", { name: "Tools", exact: true }).click());
+}
+
 try {
+  for (const style of ["notch", "island"]) {
+    const toolsPage = await setup({ style, media: style === "island", mediaBg: "tint" });
+    const p = toolsPage.page;
+    const overlay = p.locator(".notch-surface");
+    await p.clock.install();
+    await overlay.dispatchEvent("wheel", { deltaX: 75, deltaY: 3, bubbles: true });
+    await p.getByRole("button", { name: "Open focus timer" }).click();
+    const focus = p.getByRole("region", { name: "Focus timer" });
+    if (output) {
+      await p.waitForTimeout(600);
+      await p.screenshot({ path: `${output}/${style}-focus.png`, clip: { x: 400, y: 0, width: 480, height: 200 } });
+    }
+    await focus.getByRole("button", { name: "5 minutes", exact: true }).click();
+    await focus.getByRole("button", { name: "Start focus" }).click();
+    await p.clock.fastForward(62_000);
+    const readout = focus.getByRole("timer");
+    await focus.getByText("3:58", { exact: true }).waitFor();
+    await focus.getByRole("button", { name: "Pause", exact: true }).click();
+    const pausedAt = await readout.textContent();
+    await p.clock.fastForward(20_000);
+    assert.equal(await readout.textContent(), pausedAt, "paused focus time must stay fixed");
+    await focus.getByRole("button", { name: "Resume" }).click();
+    await p.keyboard.press("Escape");
+    await p.getByRole("button", { name: "Open focus timer" }).waitFor();
+    await p.clock.fastForward(2_000);
+    await overlay.getByText("3:56", { exact: true }).waitFor();
+    await overlay.dispatchEvent("wheel", { deltaX: 3, deltaY: -80, bubbles: true });
+    await overlay.getByText(/^Volume \d+%$/).waitFor();
+    assert.deepEqual(await p.evaluate(() => window.__volumeSteps), ["media_volume_up"]);
+    await p.clock.fastForward(1_600);
+    await p.waitForFunction((height) => Math.abs(document.querySelector(".notch-surface").getBoundingClientRect().height - height) < 0.2,
+      style === "island" ? 30 : 26);
+
+    const box = await overlay.boundingBox();
+    const y = box.y + box.height / 2;
+    await p.mouse.move(box.x + box.width - 20, y);
+    await p.mouse.down();
+    await p.mouse.move(box.x + 20, y, { steps: 6 });
+    await p.mouse.up();
+    await p.getByRole("button", { name: "Open quick capture" }).click();
+    const capture = p.getByRole("region", { name: "Quick capture" });
+    const editor = capture.getByRole("textbox", { name: "Capture text" });
+    await editor.fill("Draft for tomorrow");
+    await editor.press("Shift+End");
+    assert.equal(await p.locator(".dynamic-notch-wrapper--peek-through").count(), 0);
+    await capture.getByRole("button", { name: "Home", exact: true }).click();
+    await openToolsFromHome(p);
+    await verifyPageSlide(p, ".notch-capture-card", () => focus.getByRole("button", { name: "Quick capture", exact: true }).click());
+    assert.equal(await editor.inputValue(), "Draft for tomorrow");
+    if (output) await p.screenshot({ path: `${output}/${style}-capture.png`, clip: { x: 400, y: 0, width: 480, height: 200 } });
+    await editor.press("Control+Enter");
+    await capture.getByText("Saved on this PC.", { exact: true }).waitFor();
+    await capture.getByRole("button", { name: "Saved (1)" }).click();
+    await capture.getByText("Draft for tomorrow", { exact: true }).waitFor();
+    await capture.getByRole("button", { name: "Remove capture" }).click();
+    await capture.getByRole("button", { name: "Undo", exact: true }).click();
+    await capture.getByText("Draft for tomorrow", { exact: true }).waitFor();
+    await capture.getByRole("button", { name: "Write", exact: true }).click();
+    await editor.fill("Keep this unfinished");
+    await p.reload();
+    await overlay.click();
+    await openToolsFromHome(p);
+    await focus.getByRole("button", { name: "Quick capture", exact: true }).click();
+    assert.equal(await editor.inputValue(), "Keep this unfinished");
+    await capture.getByRole("button", { name: "Saved (1)" }).click();
+    await capture.getByText("Draft for tomorrow", { exact: true }).waitFor();
+    await capture.getByRole("button", { name: "Home", exact: true }).click();
+    await p.keyboard.press("Escape");
+    await p.clock.fastForward(5 * 60_000);
+    await overlay.getByText("Focus complete", { exact: true }).waitFor();
+    await p.getByRole("button", { name: "Open focus timer" }).click();
+    await focus.getByText("Session complete", { exact: true }).waitFor();
+    await focus.getByRole("button", { name: "Reset focus timer" }).click();
+    await focus.getByRole("button", { name: "Start focus" }).waitFor();
+    assert.deepEqual(toolsPage.errors, []);
+    await toolsPage.context.close();
+  }
+  console.log("Notch tools: both swipes, volume, timer pause/reload/completion, and local captures passed");
+
+  for (const style of ["notch", "island"]) {
+    const { page, context, errors } = await setup({ style, media: style === "island" });
+    const current = page.locator(".notch-content-current");
+    const primary = page.locator(".notch-surface");
+    const secondary = page.locator(".notch-split-secondary");
+    const updateBluetooth = (devices) => page.evaluate((list) => window.__emit("bluetooth-devices-updated", list), devices);
+    const device = { id: "headphones", name: "Live Headphones", connected: true, battery_percent: null };
+    const startupReads = await page.evaluate(() => window.__bluetoothReads);
+    assert(startupReads > 0);
+
+    await updateBluetooth([device]);
+    await secondary.waitFor({ timeout: 1000 });
+    await page.waitForFunction(() => window.__regions.at(-1)?.regions.length === 2, undefined, { timeout: 1000 });
+    if (style === "island") await secondary.click(); // Put Bluetooth in the primary pill when media is present.
+    await (style === "island" ? primary : secondary).click();
+    await current.getByText("Live Headphones", { exact: true }).waitFor({ timeout: 1000 });
+    assert.equal(await current.locator(".notch-bt-ring-text").textContent(), "–");
+    await updateBluetooth([{ ...device, battery_percent: 73 }]);
+    await current.getByText("73%", { exact: true }).waitFor({ timeout: 1000 });
+    await updateBluetooth([]);
+    await page.locator(".dynamic-notch--bluetooth-expanded").waitFor({ state: "detached", timeout: 1000 });
+    await page.waitForFunction(() => window.__regions.at(-1)?.regions.length === 1, undefined, { timeout: 1000 });
+    await updateBluetooth([device]);
+    await secondary.waitFor({ timeout: 1000 });
+    await updateBluetooth([]);
+    await secondary.waitFor({ state: "detached", timeout: 1000 });
+    assert.equal(await page.evaluate(() => window.__bluetoothReads), startupReads, "connection changes must arrive without polling");
+
+    await primary.click();
+    const wheel = (target, deltaX, deltaY = 0) => target.dispatchEvent("wheel", { deltaX, deltaY, bubbles: true });
+    const focus = current.getByRole("region", { name: "Focus timer" });
+    const capture = current.getByRole("region", { name: "Quick capture" });
+    await wheel(current, 70);
+    await focus.waitFor({ timeout: 1000 });
+    // Momentum in the first gesture must not turn an extra page.
+    await wheel(focus, 18);
+    await wheel(focus, 6);
+    assert.equal(await focus.count(), 1);
+    await page.waitForTimeout(95);
+    await wheel(focus.getByRole("button", { name: "Reset focus timer" }), 64);
+    const editor = capture.getByRole("textbox", { name: "Capture text" });
+    await editor.waitFor({ timeout: 1000 });
+    await wheel(editor, -68); // Reverse without waiting for the previous slide to finish.
+    await focus.waitFor({ timeout: 1000 });
+    await wheel(focus, 65);
+    await editor.fill("Swipe test note");
+    await editor.press("Control+Enter");
+    await capture.getByRole("button", { name: "Saved (1)" }).click();
+    const saved = capture.locator(".notch-capture-list");
+    await wheel(saved, 0, 70);
+    assert.deepEqual(await page.evaluate(() => window.__volumeSteps), []);
+    await wheel(saved, 65);
+    await current.locator(style === "island" ? ".notch-media-layout--expanded" : ".notch-expanded-settings-card")
+      .waitFor({ timeout: 1000 }); // Next wraps from Capture to the prior Home view.
+    await wheel(current, -65);
+    await capture.waitFor({ timeout: 1000 });
+    const homeButton = capture.getByRole("button", { name: "Home", exact: true });
+    await page.waitForTimeout(245);
+    const box = await homeButton.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + 55, box.y + box.height / 2, { steps: 5 });
+    await page.mouse.up();
+    await focus.waitFor({ timeout: 1000 }); // A drag that starts on Home must swipe left without clicking Home.
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+  console.log("Live Bluetooth connect/disconnect and consecutive swipes passed in both layouts");
+
   const preferences = await setup({ settings: true, hover: true });
   const settingsPage = preferences.page;
   const apply = async (name) => settingsPage.getByRole("button", { name, exact: true }).click();
@@ -424,6 +621,9 @@ try {
     assert((await emitLevel(1)).every((height) => Math.abs(height - 0.18) < 0.01), "paused media must stay still");
     await page.getByRole("button", { name: "Play", exact: true }).click();
     assert((await emitLevel(0)).every((height) => Math.abs(height - 0.18) < 0.01), "silence must stay still");
+    const mediaInset = await page.locator(".notch-content-current .notch-card-art").evaluate((art) =>
+      art.getBoundingClientRect().left - art.closest(".notch-surface").getBoundingClientRect().left);
+    assert(Math.abs(mediaInset - 16) < 1, "focusing media controls must keep the cover inset from the edge");
     if (output) await page.screenshot({ path: `${output}/island-media.png`, clip: { x: 400, y: 0, width: 480, height: 200 } });
     await page.evaluate(() => window.__emit("notch-peek-changed", true));
     assert(await page.locator(".dynamic-notch-wrapper--peek-through").count());

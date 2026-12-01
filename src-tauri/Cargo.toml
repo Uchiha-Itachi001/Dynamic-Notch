@@ -20,6 +20,7 @@ serde_json = "1"
 base64 = "0.22"
 
 [target.'cfg(target_os = "windows")'.dependencies]
+windows-collections = "0.2"
 windows = { version = "0.61", features = [
   "Win32_Foundation",
   "Win32_UI_WindowsAndMessaging",
@@ -46,6 +47,7 @@ windows = { version = "0.61", features = [
   "Win32_Media_Audio",
   "Win32_Media_Audio_Endpoints",
   "Win32_Devices_FunctionDiscovery",
+  "Devices_Enumeration",
   "Media_Control",
   "Storage_Streams",
 ] }
