@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { isTauri } from "@tauri-apps/api/core";
-import { tauriBridge, type PipAttentionSample } from "../services/tauriBridge";
-import { createAttentionTracker, INITIAL_ATTENTION } from "./attention";
+import { tauriBridge, type DesktopPoint, type PipAttentionSample } from "../services/tauriBridge";
+import { computePipGaze, createAttentionTracker, INITIAL_ATTENTION } from "./attention";
 
 export function usePipAttention(face: RefObject<HTMLSpanElement | null>) {
   const attention = useRef(INITIAL_ATTENTION);
@@ -14,11 +14,34 @@ export function usePipAttention(face: RefObject<HTMLSpanElement | null>) {
     let mounted = true;
     let timer = 0;
     let fallback: PipAttentionSample | null = null;
+    let cachedCenter: DesktopPoint | null = null;
+    let boxDirty = true;
+    let lastSource = "";
+    let sampleCount = 0;
+    const cachedVars: Record<string, string> = {};
+
+    const syncCssVar = (el: HTMLElement, name: string, value: string) => {
+      if (cachedVars[name] === value) return;
+      el.style.setProperty(name, value);
+      cachedVars[name] = value;
+    };
+
+    const markDirty = () => {
+      boxDirty = true;
+    };
 
     const rememberPointer = (event: PointerEvent) => {
       const scale = window.devicePixelRatio || 1;
       fallback = { pointer: { x: event.clientX * scale, y: event.clientY * scale }, caret: null, origin: { x: 0, y: 0 } };
     };
+
+    const element = face.current;
+    const resizeObserver = element && typeof ResizeObserver !== "undefined"
+      ? new ResizeObserver(markDirty)
+      : null;
+    if (element && resizeObserver) resizeObserver.observe(element);
+    window.addEventListener("resize", markDirty, { passive: true });
+    if (!native) window.addEventListener("pointermove", rememberPointer, { passive: true });
 
     const sample = async () => {
       let reading = fallback;
@@ -31,30 +54,50 @@ export function usePipAttention(face: RefObject<HTMLSpanElement | null>) {
         }
       }
       if (!mounted) return;
-      const next = track(now(), reading);
+      const sampleNow = now();
+      const next = track(sampleNow, reading);
       const previous = attention.current;
       attention.current = next;
       if (previous.sleeping !== next.sleeping) setSleeping(next.sleeping);
 
-      const element = face.current;
-      if (element) {
-        const box = element.getBoundingClientRect();
-        const scale = window.devicePixelRatio || 1;
-        const dx = next.target ? (next.target.x - next.origin.x) / scale - (box.left + box.width / 2) : 0;
-        const dy = next.target ? (next.target.y - next.origin.y) / scale - (box.top + box.height / 2) : 0;
-        element.style.setProperty("--pip-gaze-x", `${(Math.tanh(dx / 265) * 23).toFixed(2)}px`);
-        element.style.setProperty("--pip-gaze-y", `${(Math.tanh(dy / 260) * 3).toFixed(2)}px`);
-        element.dataset.gazeSource = next.source;
+      const targetEl = face.current;
+      if (targetEl) {
+        if (next.sleeping) {
+          // Skip layout reads while asleep; reset gaze once on entry.
+          if (lastSource !== "none") {
+            targetEl.dataset.gazeSource = "none";
+            lastSource = "none";
+          }
+          syncCssVar(targetEl, "--pip-gaze-x", "0.00px");
+          syncCssVar(targetEl, "--pip-gaze-y", "0.00px");
+          syncCssVar(targetEl, "--pip-gaze-tilt", "0.00deg");
+        } else {
+          if (boxDirty || !cachedCenter || sampleCount % 20 === 0) {
+            const box = targetEl.getBoundingClientRect();
+            cachedCenter = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+            boxDirty = false;
+          }
+          sampleCount += 1;
+          const gaze = computePipGaze(sampleNow, next, cachedCenter, window.devicePixelRatio || 1);
+          syncCssVar(targetEl, "--pip-gaze-x", `${gaze.x.toFixed(2)}px`);
+          syncCssVar(targetEl, "--pip-gaze-y", `${gaze.y.toFixed(2)}px`);
+          syncCssVar(targetEl, "--pip-gaze-tilt", `${gaze.tiltDeg.toFixed(2)}deg`);
+          if (next.source !== lastSource) {
+            targetEl.dataset.gazeSource = next.source;
+            lastSource = next.source;
+          }
+        }
       }
       timer = window.setTimeout(sample, next.sleeping ? 170 : 105);
     };
 
-    window.addEventListener("pointermove", rememberPointer, { passive: true });
     void sample();
     return () => {
       mounted = false;
       window.clearTimeout(timer);
-      window.removeEventListener("pointermove", rememberPointer);
+      resizeObserver?.disconnect();
+      window.removeEventListener("resize", markDirty);
+      if (!native) window.removeEventListener("pointermove", rememberPointer);
     };
   }, [face]);
 

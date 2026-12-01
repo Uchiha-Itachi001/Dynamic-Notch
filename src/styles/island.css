@@ -56,6 +56,7 @@
   align-items: flex-start;
   justify-content: center;
   pointer-events: auto;
+  -webkit-user-select: none;
   user-select: none;
   isolation: isolate;
   will-change: transform, opacity;
@@ -461,6 +462,7 @@
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
+  -webkit-user-select: none;
   user-select: none;
 }
 
@@ -494,6 +496,7 @@
   align-items: center;
   gap: 2.5px;
   flex-shrink: 0;
+  -webkit-user-select: none;
   user-select: none;
 }
 
@@ -870,6 +873,7 @@
   white-space: normal;
   display: -webkit-box;
   -webkit-line-clamp: 2;
+  line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
@@ -932,6 +936,7 @@
   height: 100%;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "SF Pro", system-ui, sans-serif;
   animation: notchCardContentFadeIn var(--glace-duration-base) var(--glace-ease-spring) both;
+  -webkit-user-select: none;
   user-select: none;
 }
 
@@ -1318,6 +1323,7 @@
   transition: transform var(--glace-duration-fast) var(--glace-ease-spring), opacity 0.16s ease, color 0.2s ease;
   opacity: 0.85;
   -webkit-tap-highlight-color: transparent;
+  -webkit-user-select: none;
   user-select: none;
 }
 
@@ -1973,6 +1979,7 @@
   height: 100%;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "SF Pro", system-ui, sans-serif;
   animation: notchCardContentFadeIn var(--glace-duration-base) var(--glace-ease-spring) both;
+  -webkit-user-select: none;
   user-select: none;
 }
 
@@ -1991,6 +1998,7 @@
   color: rgba(245, 247, 250, 0.94);
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, sans-serif;
   animation: notchCardContentFadeIn var(--glace-duration-base) var(--glace-ease-spring) both;
+  -webkit-user-select: none;
   user-select: none;
 }
 
@@ -2249,8 +2257,8 @@
   letter-spacing: 0.04em;
   cursor: pointer;
   transition: background-color 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s cubic-bezier(0.16, 1, 0.3, 1), color 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s cubic-bezier(0.16, 1, 0.3, 1), transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-  backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
   line-height: 1;
 }
 
@@ -2319,8 +2327,8 @@
   justify-content: center;
   cursor: pointer;
   transition: background-color 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s cubic-bezier(0.16, 1, 0.3, 1), color 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s cubic-bezier(0.16, 1, 0.3, 1), transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-  backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
 }
 
 .apple-action-icon:hover {
@@ -2379,8 +2387,8 @@
   justify-content: center;
   cursor: pointer;
   transition: background-color 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s cubic-bezier(0.16, 1, 0.3, 1), color 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s cubic-bezier(0.16, 1, 0.3, 1), transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-  backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
 }
 
 .apple-exit-icon:hover {
@@ -3318,8 +3326,8 @@
   background: rgba(255, 248, 245, 0.06);
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 14px;
-  backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
   box-sizing: border-box;
   overflow: hidden;
@@ -3540,6 +3548,7 @@
   height: 100%;
   gap: 6px;
   cursor: pointer;
+  -webkit-user-select: none;
   user-select: none;
 }
 
@@ -3958,6 +3967,7 @@
   transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1),
               border-color 0.18s ease,
               box-shadow 0.18s ease;
+  -webkit-user-select: none;
   user-select: none;
 }
 

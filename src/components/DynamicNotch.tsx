@@ -848,16 +848,48 @@ export const DynamicNotch: React.FC = () => {
   };
   const showHomeCompact = expandedType === null && !showingOSD && !compactTool;
   const showIdleCompact = showHomeCompact && !isMultiActivity && !hasMediaSession && (!isBtConnected || activeBtDevice === null);
-  const companionEligible = showIdleCompact && !volumeFeedbackVisible && !isPeekActive && companionDelay > 0;
+  const showMediaCompact = showHomeCompact && !isMultiActivity && hasMediaSession;
+  const showDualSplit = showHomeCompact && !isMultiActivity && !hasMediaSession && isBtConnected && activeBtDevice !== null;
+  const showMultiSplit = showHomeCompact && isMultiActivity;
+  const showDetachedBluetooth = !showMultiSplit && isBtConnected && activeBtDevice !== null
+    && (showDualSplit || (compactTool !== null && !showingOSD && expandedType === null));
+  const companionEligible = (showIdleCompact || showDualSplit) && !volumeFeedbackVisible && !isPeekActive && companionDelay > 0;
+  const companionVisible = companionEligible && companionReady;
+  const [pipPowerFlash, setPipPowerFlash] = useState(false);
+  const prevPipChargingRef = useRef(isCharging);
+  const pipPowerTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const pluggedIn = isCharging && !prevPipChargingRef.current;
+    prevPipChargingRef.current = isCharging;
+    if (!companionVisible || !isCharging) {
+      if (pipPowerTimerRef.current !== null) {
+        window.clearTimeout(pipPowerTimerRef.current);
+        pipPowerTimerRef.current = null;
+      }
+      setPipPowerFlash(false);
+      return;
+    }
+    if (pluggedIn) {
+      setPipPowerFlash(true);
+      if (pipPowerTimerRef.current !== null) window.clearTimeout(pipPowerTimerRef.current);
+      pipPowerTimerRef.current = window.setTimeout(() => {
+        setPipPowerFlash(false);
+        pipPowerTimerRef.current = null;
+      }, 3200);
+    }
+  }, [isCharging, companionVisible]);
+
+  useEffect(() => () => {
+    if (pipPowerTimerRef.current !== null) window.clearTimeout(pipPowerTimerRef.current);
+  }, []);
+
   useEffect(() => { setCompanionReady(false); }, [companionDelay, companionEligible]);
   useEffect(() => {
     if (!companionEligible || companionHovered || isNotchHovered || companionReady) return;
     const timer = window.setTimeout(() => setCompanionReady(true), companionDelay * 1000);
     return () => window.clearTimeout(timer);
   }, [companionDelay, companionEligible, companionHovered, isNotchHovered, companionReady]);
-  const showMediaCompact = showHomeCompact && !isMultiActivity && hasMediaSession;
-  const showDualSplit = showHomeCompact && !isMultiActivity && !hasMediaSession && isBtConnected && activeBtDevice !== null;
-  const showMultiSplit = showHomeCompact && isMultiActivity;
   const showMediaSurface = expandedType === "media" || showMediaCompact || (showMultiSplit && splitViewMode === "media_main");
   const mediaExpanded = expandedType === "media";
 
@@ -875,7 +907,7 @@ export const DynamicNotch: React.FC = () => {
     : showMediaCompact ? "dynamic-notch--activity" : "dynamic-notch--compact";
   const wrapperRef = useRef<HTMLDivElement>(null);
   useAudioLevels(wrapperRef, hasLiveMedia && activeIsPlaying);
-  useNotchRegion(wrapperRef, `${surfaceKey}-${displayStyle}-${islandTheme}-${volumeFeedbackVisible}-${stylePhase}`);
+  useNotchRegion(wrapperRef, `${surfaceKey}-${displayStyle}-${islandTheme}-${volumeFeedbackVisible}-${stylePhase}-${showDetachedBluetooth}`);
 
   return (
     <>
@@ -979,6 +1011,7 @@ export const DynamicNotch: React.FC = () => {
           <div className="notch-ear notch-ear--left" /><div className="notch-ear notch-ear--right" />
           {renderLightBorder()}
           {renderNotchBgCover(showMediaSurface, true)}
+          <div className="notch-pip-power-bg" data-active={pipPowerFlash} aria-hidden="true" />
           <NotchContent stateKey={showMediaSurface ? "media" : surfaceKey} sharedMedia={showMediaSurface} slide={pageSlide}>
         {expandedType === "focus" && <FocusCard timer={focusTimer} onNavigate={navigatePage} />}
         {expandedType === "capture" && <CaptureCard capture={capture} onNavigate={navigatePage} />}
@@ -1419,32 +1452,14 @@ export const DynamicNotch: React.FC = () => {
             </>
         )}
 
-        {/* ── CASE 5: Dual Split (Clock+Battery left / BT right, no media) ── */}
-        {showDualSplit && (
-            <>
-              <div className="notch-compact-layout">
-                <div className="notch-compact-left">{renderCompactClock()}</div>
-                <div className="notch-compact-right-morph">
-                  <div className={`notch-swap-layer-compact ${volumeFeedbackVisible ? "notch-swap-layer-compact--hidden" : "notch-swap-layer-compact--active"}`}>
-                    {showBattery && renderCompactBattery()}
-                  </div>
-                  <div className={`notch-swap-layer-compact ${volumeFeedbackVisible ? "notch-swap-layer-compact--active" : "notch-swap-layer-compact--hidden"}`}>
-                    <div className="notch-compact-volume">
-                      <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
-                        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" />
-                        {inlineVolumePct > 0 && <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />}
-                      </svg>
-                      <span>{inlineVolumePct}%</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </>
-        )}
-
-        {/* ── CASE 6 & 7: Compact Single Pill (Idle Clock/Battery <-> Active Media Activity) ── */}
-        {showIdleCompact && (companionEligible && companionReady ? (
-          <IdleCompanion hovered={companionHovered || isNotchHovered} />
+        {/* -- CASE 5, 6 & 7: Compact Idle / Dual Split (Clock/Battery <-> Pip Companion) -- */}
+        {(showIdleCompact || showDualSplit) && (companionEligible && companionReady ? (
+          <IdleCompanion
+            hovered={companionHovered || isNotchHovered}
+            dragOver={isTextDragOver}
+            charging={isCharging}
+            cpuHot={cpuPct >= 80}
+          />
         ) : (
           <>
               <div key="compact-layout" className="notch-compact-layout">
@@ -1499,7 +1514,7 @@ export const DynamicNotch: React.FC = () => {
                 </div>
               )}
             </div>)}
-        {showDualSplit && (<div data-notch-surface className={`dynamic-notch notch-split-secondary ${volumeFeedbackVisible ? "notch-split-secondary--volume" : ""}`}
+        {showDetachedBluetooth && (<div data-notch-surface className={`dynamic-notch notch-split-secondary ${volumeFeedbackVisible ? "notch-split-secondary--volume" : ""}`}
               onClick={handleExpandBluetooth}
               onMouseEnter={() => scheduleHoverExpand("bluetooth")}
               style={{ ["--wave-color" as any]: "#22c55e", ["--wave-glow" as any]: "rgba(34,197,94,0.45)", cursor: "pointer" }}

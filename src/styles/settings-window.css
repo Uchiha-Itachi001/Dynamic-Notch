@@ -20,6 +20,7 @@ body, html {
   width: 100%;
   height: 100%;
   overflow: hidden;
+  -webkit-user-select: none;
   user-select: none;
   font-family: var(--settings-font);
   background: var(--settings-bg);
@@ -273,6 +274,7 @@ body, html {
   background: var(--settings-card-bg);
   border: 1px solid var(--settings-card-border);
   border-radius: 14px;
+  -webkit-backdrop-filter: blur(16px);
   backdrop-filter: blur(16px);
   overflow: hidden;
 }
@@ -435,8 +437,8 @@ body, html {
 .settings-dropdown-trigger:hover,
 .settings-dropdown-trigger[aria-expanded="true"] { background: #2c3240; border-color: #596984; }
 .settings-dropdown-trigger:focus-visible { outline: 2px solid #a3baff; outline-offset: 2px; }
-.settings-dropdown-trigger svg { color: #adb9ce; transition: rotate 140ms ease; }
-.settings-dropdown-trigger[aria-expanded="true"] svg { rotate: 180deg; }
+.settings-dropdown-trigger svg { color: #adb9ce; transition: transform 140ms ease; }
+.settings-dropdown-trigger[aria-expanded="true"] svg { transform: rotate(180deg); }
 
 .settings-dropdown-menu {
   position: fixed;
@@ -452,7 +454,7 @@ body, html {
   background: #191e28;
   color-scheme: dark;
   color: #e3e9f5;
-  box-shadow: 0 9px 24px #0008;
+  box-shadow: 0 9px 24px rgba(0, 0, 0, 0.53);
   font: 600 12px/1.4 "Segoe UI", system-ui, sans-serif;
 }
 .settings-dropdown-option {

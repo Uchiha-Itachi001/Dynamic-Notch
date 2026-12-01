@@ -2,19 +2,31 @@ import { useEffect, useState } from "react";
 
 const STORAGE_KEY = "notch_focus_timer_v1";
 export const FOCUS_PRESETS = [5, 15, 25, 50] as const;
-type Minutes = typeof FOCUS_PRESETS[number];
+export const MIN_FOCUS_MINUTES = 1;
+export const MAX_FOCUS_MINUTES = 180;
+export const FOCUS_COMPLETE_DURATION_MS = 5_000;
+
+export function getCompletionRemainingMs(finishedAt: number, now = Date.now()): number {
+  return Math.max(0, finishedAt + FOCUS_COMPLETE_DURATION_MS - now);
+}
+
+export function normalizeFocusMinutes(value: unknown): number | null {
+  const num = typeof value === "number" ? value : typeof value === "string" && value.trim() !== "" ? Number(value) : Number.NaN;
+  if (!Number.isFinite(num) || num < MIN_FOCUS_MINUTES) return null;
+  return Math.min(MAX_FOCUS_MINUTES, Math.round(num));
+}
 
 type Session =
-  | { phase: "idle"; minutes: Minutes }
-  | { phase: "running"; minutes: Minutes; endAt: number }
-  | { phase: "paused"; minutes: Minutes; remainingMs: number }
-  | { phase: "complete"; minutes: Minutes; finishedAt: number };
+  | { phase: "idle"; minutes: number }
+  | { phase: "running"; minutes: number; endAt: number }
+  | { phase: "paused"; minutes: number; remainingMs: number }
+  | { phase: "complete"; minutes: number; finishedAt: number };
 
 function readSession(): Session {
   try {
     const value = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null");
-    const minutes = FOCUS_PRESETS.find((preset) => preset === value?.minutes);
-    if (minutes !== undefined) {
+    const minutes = normalizeFocusMinutes(value?.minutes);
+    if (minutes !== null) {
       if (value.phase === "running" && Number.isFinite(value.endAt)) {
         const left = value.endAt - Date.now();
         if (left <= 0) return { phase: "complete", minutes, finishedAt: value.endAt };
@@ -25,7 +37,9 @@ function readSession(): Session {
         return { phase: "paused", minutes, remainingMs: value.remainingMs };
       }
       if (value.phase === "complete" && Number.isFinite(value.finishedAt) && value.finishedAt <= Date.now()) {
-        return { phase: "complete", minutes, finishedAt: value.finishedAt };
+        return getCompletionRemainingMs(value.finishedAt) > 0
+          ? { phase: "complete", minutes, finishedAt: value.finishedAt }
+          : { phase: "idle", minutes };
       }
       return { phase: "idle", minutes };
     }
@@ -66,12 +80,18 @@ export function useFocusTimer() {
       setShowCompletion(false);
       return;
     }
-    const left = session.finishedAt + 5_000 - Date.now();
-    setShowCompletion(left > 0);
-    if (left > 0) {
-      const timer = window.setTimeout(() => setShowCompletion(false), left);
-      return () => window.clearTimeout(timer);
+    const left = getCompletionRemainingMs(session.finishedAt);
+    const resetCompleted = () => {
+      setShowCompletion(false);
+      setSession((current) => current.phase === "complete" ? { phase: "idle", minutes: current.minutes } : current);
+    };
+    if (left <= 0) {
+      resetCompleted();
+      return;
     }
+    setShowCompletion(true);
+    const timer = window.setTimeout(resetCompleted, left);
+    return () => window.clearTimeout(timer);
   }, [session]);
 
   const remainingMs = session.phase === "running" ? Math.max(0, session.endAt - now)
@@ -86,7 +106,10 @@ export function useFocusTimer() {
     progress: Math.min(1, remainingMs / (session.minutes * 60_000)),
     showCompletion,
     dismissCompletion: () => setShowCompletion(false),
-    select: (minutes: Minutes) => setSession({ phase: "idle", minutes }),
+    select: (minutes: number) => {
+      const valid = normalizeFocusMinutes(minutes);
+      if (valid !== null) setSession({ phase: "idle", minutes: valid });
+    },
     toggle: () => {
       const time = Date.now();
       setNow(time);

@@ -3,17 +3,32 @@ import { usePipBehavior } from "../companion/usePipBehavior";
 import { usePipAttention } from "../companion/usePipAttention";
 import "../styles/idle-companion.css";
 
-export function IdleCompanion({ hovered }: { hovered: boolean }) {
+export interface IdleCompanionProps {
+  hovered: boolean;
+  dragOver?: boolean;
+  charging?: boolean;
+  cpuHot?: boolean;
+}
+
+export function IdleCompanion({ hovered, dragOver = false, charging = false, cpuHot = false }: IdleCompanionProps) {
   const face = useRef<HTMLSpanElement>(null);
   const { attention, sleeping } = usePipAttention(face);
-  const beat = usePipBehavior(hovered, sleeping, attention);
+  const beat = usePipBehavior(hovered, sleeping, attention, { dragOver, charging, cpuHot });
   const motion = {
     "--pip-duration": `${beat.motionMs}ms`,
     "--pip-look": `${beat.direction * beat.reach}px`,
     "--pip-turn": `${beat.direction * 6}deg`,
+    "--pip-tilt": `${beat.tiltDeg}deg`,
   } as CSSProperties;
   return (
-    <span ref={face} className="idle-companion" data-sleeping={sleeping} role="img" aria-label={sleeping ? "Pip sleeping" : "Pip"}>
+    <span
+      ref={face}
+      className="idle-companion"
+      data-sleeping={sleeping}
+      data-pip-mood={sleeping ? "sleeping" : beat.mood}
+      role="img"
+      aria-label={sleeping ? "Pip sleeping" : "Pip"}
+    >
       <span className="idle-companion-look">
         <span key={beat.sequence} className="idle-companion-motion"
           data-pip-action={sleeping ? "sleep" : beat.action}

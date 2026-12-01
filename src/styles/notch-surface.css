@@ -214,7 +214,7 @@
 
 /* Content has one reveal, instead of separate staggered bounce stages. Keep
    ongoing waveform, charging and progress animations alive. */
-.notch-continuous .notch-content-clip *:not(.notch-wave-bar, .idle-companion-motion, .idle-companion-eye, .idle-companion-dreams, .idle-companion-z) {
+.notch-continuous .notch-content-clip *:not(.notch-wave-bar, .idle-companion-motion, .idle-companion-eye, .idle-companion-dreams, .idle-companion-z, .notch-focus-celebration, .notch-focus-celebration i) {
   animation: none !important;
 }
 .notch-continuous .notch-content-clip .notch-content-current {
@@ -241,17 +241,13 @@
   left: calc(100% + 16px);
   top: 0;
   flex: none;
-  animation: none !important;
-  transform: none !important;
-  translate: 0 0;
-  transition: opacity 160ms ease, translate 160ms var(--surface-ease);
+  animation: notch-secondary-in 160ms var(--surface-ease) backwards;
+  transition: opacity 160ms ease;
 }
 
-@starting-style {
-  .notch-continuous .notch-split-secondary {
-    opacity: 0;
-    translate: -5px 0;
-  }
+@keyframes notch-secondary-in {
+  from { opacity: 0; transform: translateX(-5px); }
+  to { opacity: 1; transform: translateX(0); }
 }
 
 .notch-continuous.dynamic-notch-wrapper--island .notch-split-secondary {
@@ -344,6 +340,7 @@
   --media-row-left: 11px;
   position: absolute;
   inset: 0;
+  -webkit-user-select: none;
   user-select: none;
 }
 .dynamic-notch-wrapper--island .notch-media-layout {

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, Clipboard, NotebookPen, Timer, Trash2, Volume2 } from "lucide-react";
-import { FOCUS_PRESETS, type FocusTimerState } from "../hooks/useFocusTimer";
+import { FOCUS_PRESETS, MAX_FOCUS_MINUTES, MIN_FOCUS_MINUTES, normalizeFocusMinutes, type FocusTimerState } from "../hooks/useFocusTimer";
 import { CAPTURE_MAX_LENGTH, type QuickCaptureState } from "../hooks/useQuickCapture";
 import { formatTime } from "../services/notchFormatters";
 import "../styles/notch-tools.css";
@@ -67,7 +67,10 @@ export function ToolPreview({ page, timer, volume }: {
 }) {
   const complete = page === "focus" && timer.phase === "complete";
   return (
-    <div className="notch-tool-preview" aria-label={volume !== null ? "Volume feedback" : PAGE_LABELS[page]}>
+    <div
+      className={`notch-tool-preview ${complete && volume === null ? "notch-tool-preview--celebrate" : ""}`}
+      aria-label={volume !== null ? "Volume feedback" : PAGE_LABELS[page]}
+    >
       {volume !== null ? (
         <div className="notch-tool-preview-icon"><Volume2 size={13} /></div>
       ) : complete ? (
@@ -87,15 +90,49 @@ export function ToolPreview({ page, timer, volume }: {
 
 export function FocusCard({ timer, onNavigate }: { timer: FocusTimerState; onNavigate: (page: ToolPage) => void }) {
   const active = timer.phase === "running" || timer.phase === "paused";
+  const [editingCustom, setEditingCustom] = useState(false);
+  const [draftMinutes, setDraftMinutes] = useState(String(timer.minutes));
+  const isCustomPreset = !(FOCUS_PRESETS as readonly number[]).includes(timer.minutes);
   const label = timer.phase === "running" ? "Pause" : timer.phase === "paused" ? "Resume" : "Start focus";
   const status = timer.phase === "complete" ? "Session complete" : timer.phase === "running" ? "Focusing"
     : timer.phase === "paused" ? "Paused" : "Ready to focus";
+
+  useEffect(() => {
+    if (active) setEditingCustom(false);
+  }, [active]);
+
+  const openCustomEditor = () => {
+    if (active) return;
+    setDraftMinutes(String(timer.minutes));
+    setEditingCustom(true);
+  };
+
+  const applyCustomMinutes = (nextValue: unknown = draftMinutes) => {
+    const valid = normalizeFocusMinutes(nextValue);
+    if (valid !== null) timer.select(valid);
+    setEditingCustom(false);
+  };
+
+  const stepDraft = (delta: number) => {
+    const base = normalizeFocusMinutes(draftMinutes) ?? timer.minutes;
+    const next = Math.min(MAX_FOCUS_MINUTES, Math.max(MIN_FOCUS_MINUTES, base + delta));
+    setDraftMinutes(String(next));
+    timer.select(next);
+  };
+
   return (
     <section className="notch-tool-card notch-focus-card" aria-label="Focus timer">
       <ToolHeader page="focus" onNavigate={onNavigate} />
       <div className="notch-focus-main" data-phase={timer.phase}>
         <div className="notch-focus-readout">
-          <span role="timer" aria-label="Time remaining">{formatTime(timer.remaining)}</span>
+          <span
+            role="timer"
+            aria-label="Time remaining"
+            className={!active ? "notch-focus-timer--editable" : undefined}
+            onClick={() => { if (!active) openCustomEditor(); }}
+          >
+            {formatTime(timer.remaining)}
+          </span>
           <small role="status">{status}</small>
         </div>
         <div className="notch-focus-dial" aria-hidden="true">
@@ -104,15 +141,63 @@ export function FocusCard({ timer, onNavigate }: { timer: FocusTimerState; onNav
         </div>
       </div>
       <div className="notch-focus-footer">
-        <div className="notch-focus-presets" role="group" aria-label="Duration">
-          {FOCUS_PRESETS.map((minutes) => (
-            <button key={minutes} type="button" disabled={active} aria-label={`${minutes} minutes`}
-              aria-pressed={timer.minutes === minutes} onClick={() => timer.select(minutes)}>{minutes}m</button>
-          ))}
-        </div>
+        {editingCustom && !active ? (
+          <div className="notch-focus-custom" data-volume-gesture-ignore role="group" aria-label="Custom duration">
+            <button type="button" className="notch-focus-step" aria-label="Decrease minutes" onClick={() => stepDraft(-1)}>-</button>
+            <input
+              type="number"
+              className="notch-focus-input"
+              min={MIN_FOCUS_MINUTES}
+              max={MAX_FOCUS_MINUTES}
+              value={draftMinutes}
+              autoFocus
+              aria-label="Custom minutes"
+              onFocus={(e) => e.currentTarget.select()}
+              onChange={(e) => setDraftMinutes(e.target.value)}
+              onWheel={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                stepDraft(e.deltaY < 0 ? 1 : -1);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  applyCustomMinutes();
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setEditingCustom(false);
+                }
+              }}
+            />
+            <span className="notch-focus-unit">m</span>
+            <button type="button" className="notch-focus-step" aria-label="Increase minutes" onClick={() => stepDraft(1)}>+</button>
+            <button type="button" className="notch-focus-apply" aria-label="Set custom duration" onClick={() => applyCustomMinutes()}>Set</button>
+          </div>
+        ) : (
+          <div className="notch-focus-presets" role="group" aria-label="Duration">
+            {FOCUS_PRESETS.map((minutes) => (
+              <button key={minutes} type="button" disabled={active} aria-label={`${minutes} minutes`}
+                aria-pressed={timer.minutes === minutes} onClick={() => timer.select(minutes)}>{minutes}m</button>
+            ))}
+            <button
+              type="button"
+              className="notch-focus-custom-trigger"
+              disabled={active}
+              aria-label="Custom focus duration"
+              aria-pressed={isCustomPreset}
+              onClick={openCustomEditor}
+            >
+              Custom
+            </button>
+          </div>
+        )}
         <button type="button" className="notch-tool-button" aria-label="Reset focus timer"
           disabled={timer.phase === "idle"} onClick={timer.reset}>Reset</button>
-        <button type="button" className="notch-tool-button notch-tool-button--primary" onClick={timer.toggle}>{label}</button>
+        <button type="button" className="notch-tool-button notch-tool-button--primary" onClick={() => {
+          if (editingCustom) applyCustomMinutes();
+          timer.toggle();
+        }}>{label}</button>
       </div>
     </section>
   );
