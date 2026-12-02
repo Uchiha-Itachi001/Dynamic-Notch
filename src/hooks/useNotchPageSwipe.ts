@@ -91,8 +91,19 @@ export function shouldAutoReturnCompactPage(
   return resolveCompactAutoReturnTarget(page, focusRunning, hasMediaSession, isPlaying) !== null;
 }
 
+const BUTTON_CAPTURE_THRESHOLD = 28;
+
+export function shouldCaptureSwipe(dx: number, dy: number, onControl: boolean): boolean {
+  const minDx = onControl ? BUTTON_CAPTURE_THRESHOLD : 12;
+  return Math.abs(dx) > minDx && Math.abs(dx) > Math.abs(dy) * 1.2;
+}
+
+export function isHorizontalSwipeCommit(dx: number, dy: number): boolean {
+  return Math.abs(dx) >= THRESHOLD && Math.abs(dx) > Math.abs(dy) * 1.2;
+}
+
 export function useNotchPageSwipe(enabled: boolean, changePage: (direction: -1 | 1) => void) {
-  const start = useRef<{ id: number; x: number; y: number } | null>(null);
+  const start = useRef<{ id: number; x: number; y: number; onControl: boolean } | null>(null);
   const wheel = useRef({ distance: 0, lastAt: -Infinity, magnitude: 0, changedAt: -Infinity });
   const suppressClick = useRef(false);
 
@@ -104,15 +115,20 @@ export function useNotchPageSwipe(enabled: boolean, changePage: (direction: -1 |
       if (!enabled || event.button !== 0 || !(event.target instanceof Element)
         || !event.target.closest(REGION) || event.target.closest(DRAG_CONTROLS)
         || (event.pointerType === "mouse" && event.target.closest("textarea") === document.activeElement)) return;
-      start.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
+      start.current = {
+        id: event.pointerId,
+        x: event.clientX,
+        y: event.clientY,
+        onControl: Boolean(event.target.closest("button, a")),
+      };
     },
     move: (event: PointerEvent<HTMLDivElement>) => {
       const point = start.current;
       if (!point || point.id !== event.pointerId) return;
-      const dx = Math.abs(event.clientX - point.x);
-      const dy = Math.abs(event.clientY - point.y);
-      if (dy > 16 && dy > dx) start.current = null;
-      else if (dx > 12 && dx > dy * 1.2) {
+      const dx = event.clientX - point.x;
+      const dy = event.clientY - point.y;
+      if (Math.abs(dy) > 16 && Math.abs(dy) > Math.abs(dx)) start.current = null;
+      else if (shouldCaptureSwipe(dx, dy, point.onControl)) {
         suppressClick.current = true;
         if (!event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.setPointerCapture(event.pointerId);
         event.preventDefault();
@@ -123,8 +139,8 @@ export function useNotchPageSwipe(enabled: boolean, changePage: (direction: -1 |
       if (!point || point.id !== event.pointerId || !enabled) return;
       start.current = null;
       const dx = event.clientX - point.x;
-      const dy = Math.abs(event.clientY - point.y);
-      if (Math.abs(dx) >= THRESHOLD && Math.abs(dx) > dy * 1.2) {
+      const dy = event.clientY - point.y;
+      if (isHorizontalSwipeCommit(dx, dy)) {
         suppressClick.current = true;
         changePage(dx < 0 ? 1 : -1);
       }

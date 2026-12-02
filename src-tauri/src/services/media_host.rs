@@ -44,10 +44,12 @@ impl MediaSessionInfo {
     }
 }
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 static APP_HANDLE: Mutex<Option<tauri::AppHandle>> = Mutex::new(None);
+static MEDIA_REFRESH_GEN: AtomicU64 = AtomicU64::new(0);
 
 struct MediaCache {
     manager: Option<GlobalSystemMediaTransportControlsSessionManager>,
@@ -56,6 +58,7 @@ struct MediaCache {
     active_session: Option<GlobalSystemMediaTransportControlsSession>,
     active_app_id: String,
     active_title: String,
+    active_start_ticks: i64,
     last_active_time: Option<Instant>,
 }
 
@@ -66,6 +69,7 @@ static MEDIA_CACHE: Mutex<MediaCache> = Mutex::new(MediaCache {
     active_session: None,
     active_app_id: String::new(),
     active_title: String::new(),
+    active_start_ticks: 0,
     last_active_time: None,
 });
 
@@ -635,6 +639,78 @@ fn scan_win32_media_players() -> Option<MediaSessionInfo> {
     None
 }
 
+fn acquire_session_manager() -> Option<GlobalSystemMediaTransportControlsSessionManager> {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+    }
+    if let Ok(guard) = MEDIA_CACHE.lock() {
+        if let Some(ref mgr) = guard.manager {
+            return Some(mgr.clone());
+        }
+    }
+    let mgr = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
+        .ok()
+        .and_then(|op| op.get().ok())?;
+    if let Ok(mut guard) = MEDIA_CACHE.lock() {
+        guard.manager = Some(mgr.clone());
+    }
+    Some(mgr)
+}
+
+fn refresh_session_manager() -> Option<GlobalSystemMediaTransportControlsSessionManager> {
+    if let Ok(mut guard) = MEDIA_CACHE.lock() {
+        guard.manager = None;
+    }
+    acquire_session_manager()
+}
+
+fn is_session_active_status(status: Option<GlobalSystemMediaTransportControlsSessionPlaybackStatus>) -> bool {
+    !matches!(
+        status,
+        Some(GlobalSystemMediaTransportControlsSessionPlaybackStatus::Closed)
+            | Some(GlobalSystemMediaTransportControlsSessionPlaybackStatus::Stopped)
+    )
+}
+
+fn select_best_gsmtc_session(
+    mgr: &GlobalSystemMediaTransportControlsSessionManager,
+) -> Result<Option<GlobalSystemMediaTransportControlsSession>, windows::core::Error> {
+    if let Ok(curr) = mgr.GetCurrentSession() {
+        let status = curr.GetPlaybackInfo().ok().and_then(|info| info.PlaybackStatus().ok());
+        if status == Some(GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing) {
+            return Ok(Some(curr));
+        }
+    }
+
+    let sessions = mgr.GetSessions()?;
+    let mut candidates: Vec<(GlobalSystemMediaTransportControlsSession, i64, bool)> = Vec::new();
+    for session in sessions {
+        let playback_status = session.GetPlaybackInfo().ok().and_then(|info| info.PlaybackStatus().ok());
+        if !is_session_active_status(playback_status) {
+            continue;
+        }
+        let is_playing = playback_status == Some(GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing);
+        let last_updated = session.GetTimelineProperties().ok()
+            .and_then(|tl| tl.LastUpdatedTime().ok())
+            .map(|t| t.UniversalTime)
+            .unwrap_or(0);
+        candidates.push((session, last_updated, is_playing));
+    }
+
+    candidates.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| b.1.cmp(&a.1)));
+    if let Some((best, _, _)) = candidates.into_iter().next() {
+        return Ok(Some(best));
+    }
+
+    if let Ok(curr) = mgr.GetCurrentSession() {
+        let curr_status = curr.GetPlaybackInfo().ok().and_then(|info| info.PlaybackStatus().ok());
+        if is_session_active_status(curr_status) {
+            return Ok(Some(curr));
+        }
+    }
+    Ok(None)
+}
+
 pub fn get_current_media_session() -> Option<MediaSessionInfo> {
     let now = Instant::now();
 
@@ -647,84 +723,23 @@ pub fn get_current_media_session() -> Option<MediaSessionInfo> {
         }
     }
 
-    // Ensure COM apartment is initialized on calling thread
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
     }
 
-    let mut cache = MEDIA_CACHE.lock().ok()?;
-
-    // 2. Reuse cached session manager or request a new one
-    if cache.manager.is_none() {
-        if let Ok(async_op) = GlobalSystemMediaTransportControlsSessionManager::RequestAsync() {
-            if let Ok(mgr) = async_op.get() {
-                cache.manager = Some(mgr);
-            }
-        }
-    }
-
     let mut selected_session: Option<GlobalSystemMediaTransportControlsSession> = None;
-
-    let mgr_opt = cache.manager.clone();
-    if let Some(mgr) = mgr_opt {
-        // Priority 1: Check Windows' designated CurrentSession first!
-        if let Ok(curr) = mgr.GetCurrentSession() {
-            let status = curr.GetPlaybackInfo().ok().and_then(|info| info.PlaybackStatus().ok());
-            if status == Some(GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing) {
-                selected_session = Some(curr);
-            }
-        }
-
-        // Priority 2: If CurrentSession is not playing, inspect all sessions and sort by Playing status and newest LastUpdatedTime
-        if selected_session.is_none() {
-            if let Ok(sessions) = mgr.GetSessions() {
-                let mut candidates: Vec<(GlobalSystemMediaTransportControlsSession, i64, bool)> = Vec::new();
-                for session in sessions {
-                    let playback_status = session.GetPlaybackInfo().ok().and_then(|info| info.PlaybackStatus().ok());
-                    if playback_status == Some(GlobalSystemMediaTransportControlsSessionPlaybackStatus::Closed)
-                        || playback_status == Some(GlobalSystemMediaTransportControlsSessionPlaybackStatus::Stopped)
-                    {
-                        continue;
-                    }
-                    let is_playing = playback_status == Some(GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing);
-                    let last_updated = session.GetTimelineProperties().ok()
-                        .and_then(|tl| tl.LastUpdatedTime().ok())
-                        .map(|t| t.UniversalTime)
-                        .unwrap_or(0);
-
-                    candidates.push((session, last_updated, is_playing));
-                }
-
-                // Sort: Playing first (true > false), then newest LastUpdatedTime first
-                candidates.sort_by(|a, b| {
-                    b.2.cmp(&a.2)
-                        .then_with(|| b.1.cmp(&a.1))
-                });
-
-                if let Some((best, _, _)) = candidates.into_iter().next() {
-                    selected_session = Some(best);
-                }
-            } else {
-                cache.manager = None;
-            }
-        }
-
-        // Priority 3: Fallback to paused CurrentSession
-        if selected_session.is_none() {
-            if let Ok(curr) = mgr.GetCurrentSession() {
-                let curr_status = curr.GetPlaybackInfo().ok().and_then(|info| info.PlaybackStatus().ok());
-                if curr_status != Some(GlobalSystemMediaTransportControlsSessionPlaybackStatus::Closed)
-                    && curr_status != Some(GlobalSystemMediaTransportControlsSessionPlaybackStatus::Stopped)
-                {
-                    selected_session = Some(curr);
-                }
-            }
-        }
+    if let Some(mgr) = acquire_session_manager() {
+        selected_session = match select_best_gsmtc_session(&mgr) {
+            Ok(session) => session,
+            Err(_) => refresh_session_manager()
+                .and_then(|fresh_mgr| select_best_gsmtc_session(&fresh_mgr).ok().flatten()),
+        };
     }
 
     let mut session_info: Option<MediaSessionInfo> = None;
     let mut resolved_app_id = String::new();
     let mut resolved_title = String::new();
+    let mut resolved_start_ticks: i64 = 0;
 
     if let Some(ref session) = selected_session {
         let playback_info = session.GetPlaybackInfo().ok();
@@ -832,7 +847,7 @@ pub fn get_current_media_session() -> Option<MediaSessionInfo> {
             let has_track_details = !title.trim().is_empty() || !artist.trim().is_empty();
             if has_track_details || is_playing {
                 let timeline = session.GetTimelineProperties().ok();
-                let (mut current_sec, mut duration_sec, mut position_ms, mut duration_ms) = if let Some(tl) = timeline {
+                let (mut current_sec, mut duration_sec, mut position_ms, mut duration_ms, start_ticks_val) = if let Some(tl) = timeline {
                     let start_ticks = tl.StartTime().map(|d| d.Duration).unwrap_or(0);
                     let end_ticks = tl.EndTime().map(|d| d.Duration).unwrap_or(0);
                     let pos_ticks = tl.Position().map(|d| d.Duration).unwrap_or(0);
@@ -884,10 +899,11 @@ pub fn get_current_media_session() -> Option<MediaSessionInfo> {
                     let pos_ms = (current_ticks / 10_000) as u64;
                     let dur_ms = (duration_ticks / 10_000) as u64;
 
-                    (current_sec, duration_sec, Some(pos_ms), Some(dur_ms))
+                    (current_sec, duration_sec, Some(pos_ms), Some(dur_ms), start_ticks)
                 } else {
-                    (0, 0, None, None)
+                    (0, 0, None, None, 0)
                 };
+                resolved_start_ticks = start_ticks_val;
 
                 // If duration or position dropped on pause, restore from LAST_VALID_TRACK
                 if duration_sec == 0 {
@@ -1068,12 +1084,14 @@ pub fn get_current_media_session() -> Option<MediaSessionInfo> {
         None
     };
 
+    let mut win32_picked = false;
     let mut final_session = match (session_info, win32_media) {
         (Some(gsmtc), Some(w32)) => {
             if gsmtc.is_playing && !gsmtc.title.is_empty() {
                 Some(gsmtc)
             } else if w32.is_playing && !w32.title.is_empty() {
                 // Actively playing Win32 player overrides paused/idle GSMTC session
+                win32_picked = true;
                 Some(w32)
             } else {
                 Some(gsmtc)
@@ -1086,9 +1104,23 @@ pub fn get_current_media_session() -> Option<MediaSessionInfo> {
                 None
             }
         }
-        (None, Some(w32)) => Some(w32),
+        (None, Some(w32)) => {
+            win32_picked = true;
+            Some(w32)
+        }
         (None, None) => None,
     };
+
+    if win32_picked {
+        selected_session = None;
+        resolved_app_id.clear();
+        resolved_start_ticks = 0;
+        if let Some(ref w32) = final_session {
+            resolved_title = w32.title.clone();
+        }
+    }
+
+    let mut cache = MEDIA_CACHE.lock().ok()?;
 
     // Track Transition Grace Period:
     // If GSMTC briefly dropped during a track switch (e.g. Next Song buffering for 0.5 - 2.5s),
@@ -1124,10 +1156,12 @@ pub fn get_current_media_session() -> Option<MediaSessionInfo> {
         cache.active_session = None;
         cache.active_app_id.clear();
         cache.active_title.clear();
+        cache.active_start_ticks = 0;
     } else {
         cache.active_session = selected_session;
         cache.active_app_id = resolved_app_id;
         cache.active_title = resolved_title;
+        cache.active_start_ticks = resolved_start_ticks;
     }
 
     cache.last_fetch = Some(now);
@@ -1137,16 +1171,18 @@ pub fn get_current_media_session() -> Option<MediaSessionInfo> {
 }
 
 pub fn notify_media_changed() {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+    }
     if let Ok(mut guard) = MEDIA_CACHE.lock() {
         guard.last_fetch = None;
     }
-    if let Ok(guard) = APP_HANDLE.lock() {
-        if let Some(ref app) = *guard {
-            use tauri::Emitter;
-            let session = get_current_media_session();
-            super::audio_levels::set_active(session.as_ref().is_some_and(|s| s.is_playing));
-            let _ = app.emit("media-session-updated", session);
-        }
+    let app_opt = APP_HANDLE.lock().ok().and_then(|g| g.clone());
+    if let Some(app) = app_opt {
+        use tauri::Emitter;
+        let session = get_current_media_session();
+        super::audio_levels::set_active(session.as_ref().is_some_and(|s| s.is_playing));
+        let _ = app.emit("media-session-updated", session);
     }
 }
 
@@ -1196,178 +1232,154 @@ pub fn start_watcher(app: tauri::AppHandle) {
     });
 }
 
-pub fn toggle_play_pause() {
-    let mut sent = false;
-    if let Ok(guard) = MEDIA_CACHE.lock() {
-        if let Some(ref session) = guard.active_session {
-            if let Ok(op) = session.TryTogglePlayPauseAsync() {
-                if let Ok(success) = op.get() {
-                    sent = success;
-                }
-            }
-        }
-        if !sent {
-            if let Some(ref mgr) = guard.manager {
-                if let Ok(session) = mgr.GetCurrentSession() {
-                    if let Ok(op) = session.TryTogglePlayPauseAsync() {
-                        if let Ok(success) = op.get() {
-                            sent = success;
-                        }
-                    }
-                }
-            }
-        }
+fn send_vk(vk: u8) {
+    unsafe {
+        keybd_event(vk, 0, KEYBD_EVENT_FLAGS(0), 0);
+        keybd_event(vk, 0, KEYEVENTF_KEYUP, 0);
     }
-    if !sent {
+}
+
+fn schedule_media_refresh(delays_ms: &'static [u64]) {
+    let gen = MEDIA_REFRESH_GEN.fetch_add(1, Ordering::Relaxed) + 1;
+    std::thread::spawn(move || {
         unsafe {
-            // VK_MEDIA_PLAY_PAUSE = 0xB3 fallback
-            keybd_event(0xB3, 0, KEYBD_EVENT_FLAGS(0), 0);
-            keybd_event(0xB3, 0, KEYEVENTF_KEYUP, 0);
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
+        for &delay_ms in delays_ms {
+            std::thread::sleep(Duration::from_millis(delay_ms));
+            if MEDIA_REFRESH_GEN.load(Ordering::Relaxed) != gen {
+                return;
+            }
+            notify_media_changed();
+        }
+    });
+}
+
+fn dispatch_gsmtc_command(
+    fallback_vk: Option<u8>,
+    refresh_delays_ms: &'static [u64],
+    action: impl Fn(&GlobalSystemMediaTransportControlsSession) -> Option<bool>,
+) {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+    }
+
+    let cached_session = MEDIA_CACHE.lock().ok().and_then(|g| g.active_session.clone());
+    let mut sent = false;
+
+    if let Some(ref session) = cached_session {
+        let status = session.GetPlaybackInfo().ok().and_then(|info| info.PlaybackStatus().ok());
+        if is_session_active_status(status) {
+            if let Some(true) = action(session) {
+                sent = true;
+            }
         }
     }
-    notify_media_changed();
-    std::thread::spawn(|| {
-        std::thread::sleep(Duration::from_millis(100));
-        notify_media_changed();
+
+    if !sent {
+        if let Some(mgr) = acquire_session_manager() {
+            let resolved = match select_best_gsmtc_session(&mgr) {
+                Ok(s) => s,
+                Err(_) => refresh_session_manager()
+                    .and_then(|fresh_mgr| select_best_gsmtc_session(&fresh_mgr).ok().flatten()),
+            };
+            if let Some(fresh_session) = resolved {
+                if let Ok(mut guard) = MEDIA_CACHE.lock() {
+                    guard.active_session = Some(fresh_session.clone());
+                }
+                if let Some(true) = action(&fresh_session) {
+                    sent = true;
+                }
+            }
+        }
+    }
+
+    if !sent {
+        if let Some(vk) = fallback_vk {
+            send_vk(vk);
+        }
+    }
+
+    if let Ok(mut guard) = MEDIA_CACHE.lock() {
+        guard.last_fetch = None;
+    }
+    schedule_media_refresh(refresh_delays_ms);
+}
+
+pub fn toggle_play_pause() {
+    // VK_MEDIA_PLAY_PAUSE = 0xB3 fallback
+    dispatch_gsmtc_command(Some(0xB3), &[120, 420], |session| {
+        session.TryTogglePlayPauseAsync().ok().and_then(|op| op.get().ok())
     });
 }
 
 pub fn next_track() {
-    let mut sent = false;
-    if let Ok(guard) = MEDIA_CACHE.lock() {
-        if let Some(ref session) = guard.active_session {
-            if let Ok(op) = session.TrySkipNextAsync() {
-                if let Ok(success) = op.get() {
-                    sent = success;
-                }
-            }
-        }
-        if !sent {
-            if let Some(ref mgr) = guard.manager {
-                if let Ok(session) = mgr.GetCurrentSession() {
-                    if let Ok(op) = session.TrySkipNextAsync() {
-                        if let Ok(success) = op.get() {
-                            sent = success;
-                        }
-                    }
-                }
-            }
-        }
-    }
-    if !sent {
-        unsafe {
-            // VK_MEDIA_NEXT_TRACK = 0xB0 fallback
-            keybd_event(0xB0, 0, KEYBD_EVENT_FLAGS(0), 0);
-            keybd_event(0xB0, 0, KEYEVENTF_KEYUP, 0);
-        }
-    }
-    notify_media_changed();
-    std::thread::spawn(|| {
-        std::thread::sleep(Duration::from_millis(150));
-        notify_media_changed();
-        std::thread::sleep(Duration::from_millis(250));
-        notify_media_changed();
+    // VK_MEDIA_NEXT_TRACK = 0xB0 fallback
+    dispatch_gsmtc_command(Some(0xB0), &[140, 420], |session| {
+        session.TrySkipNextAsync().ok().and_then(|op| op.get().ok())
     });
 }
 
 pub fn prev_track() {
-    let mut sent = false;
-    if let Ok(guard) = MEDIA_CACHE.lock() {
-        if let Some(ref session) = guard.active_session {
-            if let Ok(op) = session.TrySkipPreviousAsync() {
-                if let Ok(success) = op.get() {
-                    sent = success;
-                }
-            }
-        }
-        if !sent {
-            if let Some(ref mgr) = guard.manager {
-                if let Ok(session) = mgr.GetCurrentSession() {
-                    if let Ok(op) = session.TrySkipPreviousAsync() {
-                        if let Ok(success) = op.get() {
-                            sent = success;
-                        }
-                    }
-                }
-            }
-        }
-    }
-    if !sent {
-        unsafe {
-            // VK_MEDIA_PREV_TRACK = 0xB1 fallback
-            keybd_event(0xB1, 0, KEYBD_EVENT_FLAGS(0), 0);
-            keybd_event(0xB1, 0, KEYEVENTF_KEYUP, 0);
-        }
-    }
-    notify_media_changed();
-    std::thread::spawn(|| {
-        std::thread::sleep(Duration::from_millis(150));
-        notify_media_changed();
-        std::thread::sleep(Duration::from_millis(250));
-        notify_media_changed();
+    // VK_MEDIA_PREV_TRACK = 0xB1 fallback
+    dispatch_gsmtc_command(Some(0xB1), &[140, 420], |session| {
+        session.TrySkipPreviousAsync().ok().and_then(|op| op.get().ok())
     });
 }
 
 pub fn volume_up() {
-    unsafe {
-        // VK_VOLUME_UP = 0xAF
-        keybd_event(0xAF, 0, KEYBD_EVENT_FLAGS(0), 0);
-        keybd_event(0xAF, 0, KEYEVENTF_KEYUP, 0);
-    }
+    // VK_VOLUME_UP = 0xAF
+    send_vk(0xAF);
 }
 
 pub fn volume_down() {
-    unsafe {
-        // VK_VOLUME_DOWN = 0xAE
-        keybd_event(0xAE, 0, KEYBD_EVENT_FLAGS(0), 0);
-        keybd_event(0xAE, 0, KEYEVENTF_KEYUP, 0);
-    }
+    // VK_VOLUME_DOWN = 0xAE
+    send_vk(0xAE);
 }
 
 pub fn volume_mute() {
-    unsafe {
-        // VK_VOLUME_MUTE = 0xAD
-        keybd_event(0xAD, 0, KEYBD_EVENT_FLAGS(0), 0);
-        keybd_event(0xAD, 0, KEYEVENTF_KEYUP, 0);
-    }
+    // VK_VOLUME_MUTE = 0xAD
+    send_vk(0xAD);
 }
 
 pub fn seek_media(position_sec: u64) {
     // Security/Safety: Clamp to 24h ceiling to prevent integer overflow when computing ticks
     let safe_pos = position_sec.min(86400);
-    if let Ok(mut guard) = MEDIA_CACHE.lock() {
+    let start_ticks = if let Ok(mut guard) = MEDIA_CACHE.lock() {
         guard.last_fetch = None;
         if let Some(ref mut session) = guard.cached_session {
             session.current_sec = safe_pos;
             session.position_ms = Some(safe_pos.saturating_mul(1000));
         }
-        let ticks = (safe_pos as i64).saturating_mul(10_000_000);
-        let mut sought = false;
-        if let Some(ref session) = guard.active_session {
-            if session.TryChangePlaybackPositionAsync(ticks).is_ok() {
-                sought = true;
-            }
-        }
-        if !sought {
-            if let Some(ref mgr) = guard.manager {
-                if let Ok(session) = mgr.GetCurrentSession() {
-                    let _ = session.TryChangePlaybackPositionAsync(ticks);
-                }
-            }
-        }
-    }
-    notify_media_changed();
+        guard.active_start_ticks
+    } else {
+        0
+    };
+    let target_ticks = start_ticks.saturating_add((safe_pos as i64).saturating_mul(10_000_000));
+    dispatch_gsmtc_command(None, &[120], |session| {
+        session.TryChangePlaybackPositionAsync(target_ticks).ok().and_then(|op| op.get().ok())
+    });
 }
 
 pub fn focus_media_app() {
-    let mut app_id = String::new();
-    let mut session_title = String::new();
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+    }
 
-    if let Ok(guard) = MEDIA_CACHE.lock() {
-        if !guard.active_app_id.is_empty() || !guard.active_title.is_empty() {
+    let (mut app_id, mut session_title) = MEDIA_CACHE.lock()
+        .map(|g| (g.active_app_id.to_lowercase(), g.active_title.to_lowercase()))
+        .unwrap_or_default();
+
+    if app_id.is_empty() && session_title.is_empty() {
+        let _ = get_current_media_session();
+        if let Ok(guard) = MEDIA_CACHE.lock() {
             app_id = guard.active_app_id.to_lowercase();
             session_title = guard.active_title.to_lowercase();
-        } else if let Some(ref mgr) = guard.manager {
+        }
+    }
+
+    if app_id.is_empty() && session_title.is_empty() {
+        if let Some(mgr) = acquire_session_manager() {
             if let Ok(session) = mgr.GetCurrentSession() {
                 if let Ok(src) = session.SourceAppUserModelId() {
                     app_id = src.to_string().to_lowercase();

@@ -10,6 +10,23 @@ export function formatCompactDate(date: Date = new Date()) {
   return COMPACT_DATE_FORMATTER.format(date);
 }
 
+export interface OptimisticPlayState {
+  target: boolean;
+  expiresAt: number;
+}
+
+export function resolveOptimisticPlaying(
+  sessionPlaying: boolean,
+  optimistic: OptimisticPlayState | null,
+  nowMs: number,
+): { isPlaying: boolean; nextOptimistic: OptimisticPlayState | null } {
+  if (!optimistic) return { isPlaying: sessionPlaying, nextOptimistic: null };
+  if (sessionPlaying === optimistic.target || nowMs > optimistic.expiresAt) {
+    return { isPlaying: sessionPlaying, nextOptimistic: null };
+  }
+  return { isPlaying: optimistic.target, nextOptimistic: optimistic };
+}
+
 export function formatTime(secs: number) {
   if (typeof secs !== "number" || isNaN(secs) || secs < 0) return "0:00";
   const minutes = Math.floor(secs / 60);

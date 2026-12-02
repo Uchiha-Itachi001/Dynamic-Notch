@@ -2,11 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   COMPACT_AUTO_RETURN_MS,
+  isHorizontalSwipeCommit,
   resolveCompactAutoReturnTarget,
+  shouldCaptureSwipe,
   stepCompactSwipePage,
   stepExpandedSwipePage,
 } from "../src/hooks/useNotchPageSwipe.ts";
-import { formatCompactDate } from "../src/services/notchFormatters.ts";
+import { formatCompactDate, resolveOptimisticPlaying } from "../src/services/notchFormatters.ts";
 
 test("expanded swipe includes dashboard and calendar when media session is active", () => {
   const forward = [];
@@ -96,4 +98,28 @@ test("formatCompactDate outputs compact readable date containing day number", ()
   const label = formatCompactDate(sample);
   assert(label.length > 0 && label.length <= 16, `unexpected compact date length: ${label}`);
   assert(label.includes("2"), `expected day number in compact date, got ${label}`);
+});
+
+test("swipe pointer capture allows normal jitter on control buttons without blocking drags", () => {
+  assert.equal(shouldCaptureSwipe(18, 2, true), false);
+  assert.equal(shouldCaptureSwipe(18, 2, false), true);
+  assert.equal(shouldCaptureSwipe(33, 2, true), true);
+  assert.equal(isHorizontalSwipeCommit(55, 2), true);
+  assert.equal(isHorizontalSwipeCommit(25, 2), false);
+});
+
+test("resolveOptimisticPlaying clears immediately when native status catches up or window expires", () => {
+  const pending = { target: false, expiresAt: 2000 };
+  assert.deepEqual(resolveOptimisticPlaying(true, pending, 1500), {
+    isPlaying: false,
+    nextOptimistic: pending,
+  });
+  assert.deepEqual(resolveOptimisticPlaying(false, pending, 1120), {
+    isPlaying: false,
+    nextOptimistic: null,
+  });
+  assert.deepEqual(resolveOptimisticPlaying(true, pending, 2001), {
+    isPlaying: true,
+    nextOptimistic: null,
+  });
 });

@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from "react";
 import { MediaSessionInfo, TrackColorTheme } from "../types";
 import { tauriBridge } from "../services/tauriBridge";
 import { albumArtService } from "../services/albumArtService";
+import { resolveOptimisticPlaying, type OptimisticPlayState } from "../services/notchFormatters";
 
 export interface MediaSessionState {
   liveMedia: MediaSessionInfo | null;
@@ -41,7 +42,8 @@ let unlistenMediaEvents: (() => void) | null = null;
 let anchorPositionSec = 0;
 let anchorTimestamp = performance.now();
 let lastReportedPosition: number | undefined;
-let optimisticPlayState: { target: boolean; expiresAt: number } | null = null;
+let optimisticPlayState: OptimisticPlayState | null = null;
+
 
 let disconnectGraceTimer: number | null = null;
 const DISCONNECT_GRACE_MS = 3200;
@@ -286,14 +288,9 @@ function processIncomingSession(session: MediaSessionInfo | null) {
       lastKnownTrack = mergedSession;
     }
 
-    let isPlaying = session.is_playing;
-    if (optimisticPlayState) {
-      if (performance.now() > optimisticPlayState.expiresAt) {
-        optimisticPlayState = null;
-      } else {
-        isPlaying = optimisticPlayState.target;
-      }
-    }
+    const resolvedPlay = resolveOptimisticPlaying(session.is_playing, optimisticPlayState, performance.now());
+    optimisticPlayState = resolvedPlay.nextOptimistic;
+    const isPlaying = resolvedPlay.isPlaying;
 
     const predictedPosition = getMediaPlaybackPosition();
     const playbackChanged = isPlaying !== currentState.isPlaying;
@@ -451,7 +448,7 @@ export function useMediaSession(enabled: boolean = true) {
     const position = getMediaPlaybackPosition();
     optimisticPlayState = {
       target: nextPlaying,
-      expiresAt: performance.now() + 850,
+      expiresAt: performance.now() + 1200,
     };
     anchorPositionSec = position;
     anchorTimestamp = performance.now();
@@ -470,15 +467,13 @@ export function useMediaSession(enabled: boolean = true) {
   const nextTrack = useCallback((e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
     tauriBridge.mediaNextTrack().catch(console.error);
-    setTimeout(fetchAndUpdate, 100);
-    setTimeout(fetchAndUpdate, 350);
+    setTimeout(fetchAndUpdate, 500);
   }, []);
 
   const prevTrack = useCallback((e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
     tauriBridge.mediaPrevTrack().catch(console.error);
-    setTimeout(fetchAndUpdate, 100);
-    setTimeout(fetchAndUpdate, 350);
+    setTimeout(fetchAndUpdate, 500);
   }, []);
 
   const toggleMute = useCallback((e?: React.MouseEvent) => {

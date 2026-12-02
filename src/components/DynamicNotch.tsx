@@ -1160,18 +1160,18 @@ export const DynamicNotch: React.FC = () => {
               <div className="notch-media-details" inert={!mediaExpanded} aria-hidden={!mediaExpanded}>
               <MediaScrubber active={mediaExpanded} durationSec={activeDuration} onSeek={seekTrack} />
               <div className="notch-card-controls-row">
-                <button className="notch-btn-icon" onClick={focusMediaApp} aria-label="Open Playing App">
+                <button type="button" className="notch-btn-icon" onClick={focusMediaApp} aria-label="Open Playing App">
                   <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
                     <polyline points="15 3 21 3 21 9" /><line x1="10" y1="14" x2="21" y2="3" />
                   </svg>
                 </button>
-                <button className="notch-btn-icon" onClick={handlePrevTrack} aria-label="Previous">
+                <button type="button" className="notch-btn-icon" onClick={handlePrevTrack} aria-label="Previous">
                   <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor">
                     <path d="M22 5.5a1.2 1.2 0 0 0-1.85-.98L13.3 9.7a1.2 1.2 0 0 0 0 1.96l6.85 5.18A1.2 1.2 0 0 0 22 15.86V5.5zm-11 0a1.2 1.2 0 0 0-1.85-.98L2.3 9.7a1.2 1.2 0 0 0 0 1.96l6.85 5.18A1.2 1.2 0 0 0 11 15.86V5.5z" />
                   </svg>
                 </button>
-                <button className="notch-btn-icon notch-btn-icon--play" onClick={handleTogglePlay} aria-label={activeIsPlaying ? "Pause" : "Play"}>
+                <button type="button" className="notch-btn-icon notch-btn-icon--play" onClick={handleTogglePlay} aria-label={activeIsPlaying ? "Pause" : "Play"}>
                   {activeIsPlaying ? (
                     <svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor">
                       <rect x="5.5" y="3.5" width="4.5" height="17" rx="1.8" /><rect x="14" y="3.5" width="4.5" height="17" rx="1.8" />
@@ -1182,7 +1182,7 @@ export const DynamicNotch: React.FC = () => {
                     </svg>
                   )}
                 </button>
-                <button className="notch-btn-icon" onClick={handleNextTrack} aria-label="Next">
+                <button type="button" className="notch-btn-icon" onClick={handleNextTrack} aria-label="Next">
                   <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor">
                     <path d="M2 5.5a1.2 1.2 0 0 1 1.85-.98L10.7 9.7a1.2 1.2 0 0 1 0 1.96l-6.85 5.18A1.2 1.2 0 0 1 2 15.86V5.5zm11 0a1.2 1.2 0 0 1 1.85-.98L21.7 9.7a1.2 1.2 0 0 1 0 1.96l-6.85 5.18A1.2 1.2 0 0 1 13 15.86V5.5z" />
                   </svg>
