@@ -106,6 +106,10 @@ export function useOSDEvents() {
     setOSD((prev) => ({ ...prev, isVolumeMuted: !prev.isVolumeMuted }));
   }, []);
 
+  const setVolumeMuted = useCallback((muted: boolean) => {
+    setOSD((prev) => (prev.isVolumeMuted === muted ? prev : { ...prev, isVolumeMuted: muted }));
+  }, []);
+
   const showBrightness = useCallback((pct: number) => {
     setOSD((prev) => ({ ...prev, type: "brightness", brightnessPct: Math.max(0, Math.min(100, pct)) }));
     scheduleAutoDismiss();
@@ -253,6 +257,7 @@ export function useOSDEvents() {
     osd,
     showVolume,
     toggleVolumeMuteState,
+    setVolumeMuted,
     showBrightness,
     toggleDND,
     startRecording,

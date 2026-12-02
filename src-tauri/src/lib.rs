@@ -39,6 +39,7 @@ pub fn run() {
             commands::media::get_media_session_info,
             commands::metrics::get_system_metrics,
             commands::bluetooth::get_bluetooth_devices,
+            commands::system::is_speaker_muted,
             commands::system::set_microphone_muted,
             commands::system::get_auto_start_status,
             commands::system::set_auto_start,

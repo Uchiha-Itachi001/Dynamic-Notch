@@ -151,6 +151,14 @@ export const tauriBridge = {
   // Microphone
 
 
+  isSpeakerMuted: async (): Promise<boolean> => {
+    try {
+      return await invoke<boolean>("is_speaker_muted");
+    } catch {
+      return false;
+    }
+  },
+
   setMicrophoneMuted: async (muted: boolean): Promise<boolean> => {
     try {
       await invoke("set_microphone_muted", { muted });

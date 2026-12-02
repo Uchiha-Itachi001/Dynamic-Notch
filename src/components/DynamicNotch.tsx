@@ -259,6 +259,7 @@ export const DynamicNotch: React.FC = () => {
     osd,
     showVolume,
     toggleVolumeMuteState,
+    setVolumeMuted,
     setMicMuted,
     dismissCall,
     pauseResumeTimer,
@@ -272,6 +273,7 @@ export const DynamicNotch: React.FC = () => {
   // Wire Windows state into the island. No OSD is shown without native input.
   useSystemEvents({
     showVolume,
+    setVolumeMuted,
     setMicMuted,
     showDownload,
     dismissDownload,
@@ -1145,11 +1147,14 @@ export const DynamicNotch: React.FC = () => {
                     </div>
                   </div>
                 </div>
-                <div className="notch-card-wave-right">
+                <div className="notch-card-wave-right" data-muted={!mediaExpanded && osd.isVolumeMuted}>
                   <div className={`notch-equalizer-wave ${!activeIsPlaying ? "notch-equalizer-wave--paused" : ""}`}>
                     <span className="notch-wave-bar" /><span className="notch-wave-bar" /><span className="notch-wave-bar" />
                     <span className="notch-wave-bar" /><span className="notch-wave-bar" /><span className="notch-wave-bar" />
                   </div>
+                  <span className="notch-media-mute-icon" aria-label="Audio muted" aria-hidden={mediaExpanded || !osd.isVolumeMuted}>
+                    <VolumeX size={13} strokeWidth={2.4} />
+                  </span>
                 </div>
               </div>
               <div className="notch-media-details" inert={!mediaExpanded} aria-hidden={!mediaExpanded}>

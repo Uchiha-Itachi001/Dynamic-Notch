@@ -3,6 +3,7 @@ import { DownloadActivity, tauriBridge } from "../services/tauriBridge";
 
 interface SystemEventActions {
   showVolume: (pct: number, muted?: boolean) => void;
+  setVolumeMuted: (muted: boolean) => void;
   setMicMuted: (muted: boolean) => void;
   showDownload: (data: {
     filename: string;
@@ -18,16 +19,21 @@ interface SystemEventActions {
  * truth: the UI never invents a download or radio state. */
 export function useSystemEvents({
   showVolume,
+  setVolumeMuted,
   setMicMuted,
   showDownload,
   dismissDownload,
 }: SystemEventActions) {
   useEffect(() => {
+    let active = true;
     const unlisteners: Array<() => void> = [];
     const add = (listener: Promise<() => void>) => {
       listener.then((unlisten) => unlisteners.push(unlisten)).catch(() => undefined);
     };
 
+    void tauriBridge.isSpeakerMuted().then((muted) => {
+      if (active) setVolumeMuted(muted);
+    });
     add(tauriBridge.onVolumeChanged(({ volume_pct, muted }) => showVolume(volume_pct, muted)));
     add(tauriBridge.onMicStatusChanged(({ muted }) => setMicMuted(muted)));
     add(tauriBridge.onDownloadUpdated((download: DownloadActivity) => {
@@ -44,6 +50,9 @@ export function useSystemEvents({
       });
     }));
 
-    return () => unlisteners.forEach((unlisten) => unlisten());
-  }, [dismissDownload, setMicMuted, showDownload, showVolume]);
+    return () => {
+      active = false;
+      unlisteners.forEach((unlisten) => unlisten());
+    };
+  }, [dismissDownload, setMicMuted, setVolumeMuted, showDownload, showVolume]);
 }

@@ -50,12 +50,13 @@ fn read_mic_muted(
     unsafe { endpoint.GetMute().ok().map(|b| b.as_bool()) }
 }
 
-/// Sets the default capture endpoint's mute state without shelling out. The
-/// IPC surface is boolean-only, avoiding device names or command strings.
 #[cfg(target_os = "windows")]
-pub fn set_microphone_muted(muted: bool) -> Result<(), String> {
+fn with_default_endpoint_volume<T>(
+    flow: windows::Win32::Media::Audio::EDataFlow,
+    action: impl FnOnce(&windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume) -> Result<T, String>,
+) -> Result<T, String> {
     use windows::Win32::Media::Audio::{
-        eCapture, eConsole, IMMDeviceEnumerator, MMDeviceEnumerator,
+        eConsole, IMMDeviceEnumerator, MMDeviceEnumerator,
     };
     use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
     use windows::Win32::System::Com::{
@@ -68,15 +69,37 @@ pub fn set_microphone_muted(muted: bool) -> Result<(), String> {
             &MMDeviceEnumerator,
             None,
             CLSCTX_INPROC_SERVER,
-        ).map_err(|_| "Windows could not open the microphone.".to_string())?;
-        let device = enumerator.GetDefaultAudioEndpoint(eCapture, eConsole)
-            .map_err(|_| "No default microphone is available.".to_string())?;
+        ).map_err(|_| "Windows could not open audio controls.".to_string())?;
+        let device = enumerator.GetDefaultAudioEndpoint(flow, eConsole)
+            .map_err(|_| "No default audio device is available.".to_string())?;
         let endpoint: IAudioEndpointVolume = device.Activate(CLSCTX_INPROC_SERVER, None)
-            .map_err(|_| "Windows could not control the microphone.".to_string())?;
-        endpoint.SetMute(muted, std::ptr::null())
-            .map_err(|_| "Windows could not change microphone mute.".to_string())?;
+            .map_err(|_| "Windows could not access audio endpoint.".to_string())?;
+        action(&endpoint)
     }
-    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+pub fn is_speaker_muted() -> bool {
+    with_default_endpoint_volume(windows::Win32::Media::Audio::eRender, |endpoint| {
+        Ok(read_speaker_volume(endpoint).map(|(_, muted)| muted).unwrap_or(false))
+    }).unwrap_or(false)
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn is_speaker_muted() -> bool {
+    false
+}
+
+/// Sets the default capture endpoint's mute state without shelling out. The
+/// IPC surface is boolean-only, avoiding device names or command strings.
+#[cfg(target_os = "windows")]
+pub fn set_microphone_muted(muted: bool) -> Result<(), String> {
+    with_default_endpoint_volume(windows::Win32::Media::Audio::eCapture, |endpoint| {
+        unsafe {
+            endpoint.SetMute(muted, std::ptr::null())
+                .map_err(|_| "Windows could not change microphone mute.".to_string())
+        }
+    })
 }
 
 #[cfg(not(target_os = "windows"))]

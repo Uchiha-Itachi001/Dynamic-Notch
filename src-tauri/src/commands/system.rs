@@ -1,6 +1,11 @@
 use crate::services::{startup, system_events};
 
 #[tauri::command]
+pub fn is_speaker_muted() -> bool {
+    system_events::is_speaker_muted()
+}
+
+#[tauri::command]
 pub fn set_microphone_muted(muted: bool) -> Result<(), String> {
     system_events::set_microphone_muted(muted)
 }
