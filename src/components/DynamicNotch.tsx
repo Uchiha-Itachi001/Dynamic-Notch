@@ -27,8 +27,8 @@ import {
 } from "../hooks/useNotchPageSwipe";
 import { parseCompanionDelay, readCompanionDelay, resolvePipTheme } from "../services/companionSettings";
 import { extractSafeDroppedText, hasSafeDroppableText } from "../services/captureSanitizer";
-// import "../styles/island.css";
-// import "../styles/notch-surface.css";
+import "../styles/island.css";
+import "../styles/notch-surface.css";
 
 const ART_PLACEHOLDER = "/albumcover-placeholder.png";
 type HomeCard = "media" | "settings" | "calendar" | "bluetooth";
