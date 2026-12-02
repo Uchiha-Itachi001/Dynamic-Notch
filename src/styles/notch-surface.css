@@ -114,8 +114,10 @@
 }
 
 .notch-continuous .notch-surface.dynamic-notch--calendar {
-  --surface-width: 304px;
-  --surface-height: 160px;
+  --surface-width: 320px;
+  --surface-height: 200px;
+  --surface-pad-x: 16px;
+  --surface-pad-y: 11px;
 }
 
 .notch-continuous .notch-surface.dynamic-notch--tool {
@@ -195,20 +197,21 @@
 }
 
 .notch-content-current {
-  animation: notch-content-reveal 260ms var(--surface-ease) both;
+  animation: notch-content-reveal 180ms var(--surface-ease) 70ms both;
 }
 
 .notch-content-outgoing {
   pointer-events: none;
-  animation: notch-content-retire 120ms ease-out both;
+  animation: notch-content-retire 65ms ease-out both;
 }
 
 @keyframes notch-content-reveal {
-  0% { opacity: 0.35; transform: translateX(-50%) translateY(-3px); }
+  0% { opacity: 0; transform: translateX(-50%) translateY(-3px); }
   100% { opacity: 1; transform: translateX(-50%) translateY(0); }
 }
 
 @keyframes notch-content-retire {
+  from { opacity: 1; transform: translateX(-50%) translateY(0); }
   to { opacity: 0; transform: translateX(-50%) translateY(-2px); }
 }
 
@@ -218,10 +221,10 @@
   animation: none !important;
 }
 .notch-continuous .notch-content-clip .notch-content-current {
-  animation: notch-content-reveal 260ms var(--surface-ease) both !important;
+  animation: notch-content-reveal 180ms var(--surface-ease) 70ms both !important;
 }
 .notch-continuous .notch-content-clip .notch-content-outgoing {
-  animation: notch-content-retire 120ms ease-out both !important;
+  animation: notch-content-retire 65ms ease-out both !important;
 }
 .notch-continuous .notch-content-clip .osd-rec-dot {
   animation: notchRecordBlink 1s ease-in-out infinite !important;
@@ -304,9 +307,22 @@
 .notch-continuous .calendar-panel { padding: 0 2px; }
 .notch-continuous .calendar-day { height: 16px; }
 
-/* A persistent media header follows the surface's actual animated bounds. */
+/* A persistent media or tool shell follows the surface's actual animated bounds. */
+.notch-continuous .notch-content-clip .notch-content-current--shared {
+  inset: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  transform: none;
+  animation: notch-shared-reveal 180ms var(--surface-ease) 70ms both !important;
+}
+@keyframes notch-shared-reveal {
+  0% { opacity: 0; transform: translateY(-3px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
 .notch-continuous .notch-content-clip .notch-content-current--media {
   inset: 0;
+  left: 0;
   width: 100%;
   height: 100%;
   transform: none;
@@ -316,10 +332,10 @@
 .notch-content-clip[data-slide-from="left"] { --notch-slide: -22px; }
 .notch-content-clip[data-slide-from="right"] { --notch-slide: 22px; }
 .notch-continuous .notch-content-clip[data-slide-from] .notch-content-current {
-  animation: notch-tool-slide-in 220ms var(--surface-ease) both !important;
+  animation: notch-tool-slide-in 190ms var(--surface-ease) 55ms both !important;
 }
 .notch-continuous .notch-content-clip[data-slide-from] .notch-content-outgoing {
-  animation: notch-tool-slide-out 220ms var(--surface-ease) both !important;
+  animation: notch-tool-slide-out 65ms ease-out both !important;
 }
 @keyframes notch-tool-slide-in {
   from { opacity: 0.35; translate: var(--notch-slide) 0; }

@@ -71,6 +71,28 @@ fn newest_partial_download() -> Option<DownloadSample> {
 
 pub fn start(app: AppHandle) {
     std::thread::spawn(move || {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::core::PCWSTR;
+        use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
+        use windows::Win32::Storage::FileSystem::{
+            FindCloseChangeNotification, FindFirstChangeNotificationW, FindNextChangeNotification,
+            FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_CHANGE_SIZE,
+        };
+        use windows::Win32::System::Threading::WaitForSingleObject;
+
+        struct DirWatch(HANDLE);
+        impl Drop for DirWatch {
+            fn drop(&mut self) {
+                unsafe { let _ = FindCloseChangeNotification(self.0); }
+            }
+        }
+
+        let mut dir_watch: Option<DirWatch> = downloads_dir().and_then(|dir| {
+            let wide: Vec<u16> = dir.as_os_str().encode_wide().chain(Some(0)).collect();
+            let flags = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE;
+            unsafe { FindFirstChangeNotificationW(PCWSTR(wide.as_ptr()), false, flags).ok() }.map(DirWatch)
+        });
+
         let mut prior_sizes: HashMap<PathBuf, (u64, Instant)> = HashMap::new();
         let mut last_download_path: Option<PathBuf> = None;
 
@@ -95,19 +117,28 @@ pub fn start(app: AppHandle) {
                     speed_bps: speed_bps.round() as u64,
                     paused,
                 });
-            } else if last_download_path.take().is_some() {
-                prior_sizes.clear();
-                let _ = app.emit("download-updated", DownloadPayload {
-                    active: false,
-                    filename: String::new(),
-                    downloaded_bytes: 0,
-                    total_bytes: None,
-                    speed_bps: 0,
-                    paused: false,
-                });
+                std::thread::sleep(Duration::from_millis(600));
+            } else {
+                if last_download_path.take().is_some() {
+                    prior_sizes.clear();
+                    let _ = app.emit("download-updated", DownloadPayload {
+                        active: false,
+                        filename: String::new(),
+                        downloaded_bytes: 0,
+                        total_bytes: None,
+                        speed_bps: 0,
+                        paused: false,
+                    });
+                }
+                if let Some(ref watch) = dir_watch {
+                    let signaled = unsafe { WaitForSingleObject(watch.0, 5000) == WAIT_OBJECT_0 };
+                    if signaled && unsafe { FindNextChangeNotification(watch.0).is_err() } {
+                        dir_watch = None;
+                    }
+                } else {
+                    std::thread::sleep(Duration::from_millis(3000));
+                }
             }
-
-            std::thread::sleep(Duration::from_millis(600));
         }
     });
 }

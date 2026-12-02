@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
 use tauri::{AppHandle, Emitter};
@@ -38,7 +38,7 @@ static IS_HOVERED: AtomicBool = AtomicBool::new(false);
 static NOTCH_REGIONS: Mutex<Vec<NotchRegion>> = Mutex::new(Vec::new());
 static REGION_UPDATE_LOCK: Mutex<()> = Mutex::new(());
 static HOVER_WATCHER_ACTIVE: AtomicBool = AtomicBool::new(false);
-static CURRENT_PEEK_KEY: Mutex<String> = Mutex::new(String::new());
+static PEEK_VKEY: AtomicU16 = AtomicU16::new(VK_SHIFT.0);
 
 unsafe extern "system" fn notch_subclass_proc(
     hwnd: windows::Win32::Foundation::HWND,
@@ -183,8 +183,8 @@ pub fn set_peek(peek: bool) {
 }
 
 pub fn set_hover_active(app: AppHandle, hovered: bool, peek_key: String) {
-    let normalized_key = if peek_key == "Control" || peek_key == "Ctrl" { "Control" } else { "Shift" };
-    if let Ok(mut guard) = CURRENT_PEEK_KEY.lock() { *guard = normalized_key.to_string(); }
+    let vkey = if peek_key == "Control" || peek_key == "Ctrl" { VK_CONTROL.0 } else { VK_SHIFT.0 };
+    PEEK_VKEY.store(vkey, Ordering::Relaxed);
     IS_HOVERED.store(hovered, Ordering::Relaxed);
     start_hover_watcher(app);
 }
@@ -205,9 +205,17 @@ fn cursor_over_surface(pt: POINT) -> bool {
     let Some(config) = config else { return false; };
     let x = pt.x - config.monitor_x;
     let y = pt.y - config.monitor_y;
-    NOTCH_REGIONS.lock().map(|regions| regions.iter().any(|region|
+    let lx = x as f64 / config.scale_factor;
+    let ly = y as f64 / config.scale_factor;
+    NOTCH_REGIONS.lock().map(|regions| regions.iter().any(|region| {
+        // Fast AABB reject avoids heap Vec allocation and corner trig when cursor is away from the notch.
+        if lx < region.x - region.ear_size - 2.0 || lx > region.x + region.width + region.ear_size + 2.0
+            || ly < region.y - 2.0 || ly > region.y + region.height + 2.0
+        {
+            return false;
+        }
         region.polygons(config.scale_factor).iter().any(|polygon| polygon_contains(polygon, x, y))
-    )).unwrap_or(false)
+    })).unwrap_or(false)
 }
 
 fn run_peek_watcher(app: AppHandle) {
@@ -216,9 +224,20 @@ fn run_peek_watcher(app: AppHandle) {
             || (GetAsyncKeyState(VK_RBUTTON.0 as i32) as u16 & 0x8000) != 0
     };
     loop {
-        let key = CURRENT_PEEK_KEY.lock().map(|key| key.clone()).unwrap_or_default();
-        let vkey = if key == "Control" { VK_CONTROL } else { VK_SHIFT };
-        let key_down = unsafe { (GetAsyncKeyState(vkey.0 as i32) as u16 & 0x8000) != 0 };
+        if IS_FULLSCREEN_SUPPRESSED.load(Ordering::Relaxed) {
+            if IS_PEEK.load(Ordering::Relaxed) {
+                set_peek(false);
+                let _ = app.emit("notch-peek-changed", false);
+            }
+            if IS_HOVERED.swap(false, Ordering::Relaxed) {
+                let _ = app.emit("notch-hover-state", false);
+            }
+            was_pressed = false;
+            std::thread::sleep(std::time::Duration::from_millis(120));
+            continue;
+        }
+        let vkey = PEEK_VKEY.load(Ordering::Relaxed);
+        let key_down = unsafe { (GetAsyncKeyState(vkey as i32) as u16 & 0x8000) != 0 };
         let pressed = unsafe {
             (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0
                 || (GetAsyncKeyState(VK_RBUTTON.0 as i32) as u16 & 0x8000) != 0
@@ -232,8 +251,7 @@ fn run_peek_watcher(app: AppHandle) {
             super::pip_attention::observe_mouse(pt, sampled_at);
         }
         let over = cursor_ok && cursor_over_surface(pt);
-        let should_peek = key_down && (over || peeking)
-            && !IS_FULLSCREEN_SUPPRESSED.load(Ordering::Relaxed);
+        let should_peek = key_down && (over || peeking);
         if should_peek != peeking {
             set_peek(should_peek);
             let _ = app.emit("notch-peek-changed", should_peek);
@@ -247,7 +265,7 @@ fn run_peek_watcher(app: AppHandle) {
             let _ = app.emit("notch-outside-pointer-down", ());
         }
         was_pressed = pressed;
-        std::thread::sleep(std::time::Duration::from_millis(if expanded || over || should_peek { 16 } else { 40 }));
+        std::thread::sleep(std::time::Duration::from_millis(if expanded || over || should_peek { 16 } else { 50 }));
     }
 }
 

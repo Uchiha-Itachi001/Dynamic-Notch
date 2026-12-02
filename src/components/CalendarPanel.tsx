@@ -1,5 +1,7 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useState } from "react";
+import { formatCompactDate } from "../services/notchFormatters";
+import { ToolBadge } from "./NotchTools";
 
 const weekdayLabels = ["S", "M", "T", "W", "T", "F", "S"];
 const monthFormatter = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" });
@@ -19,7 +21,7 @@ function getCalendarDays(month: Date) {
   return Array.from({ length: 42 }, (_, index) => new Date(gridStart.getFullYear(), gridStart.getMonth(), gridStart.getDate() + index));
 }
 
-export function CalendarPanel() {
+export function CalendarPanel({ showHeader = true }: { showHeader?: boolean }) {
   const today = startOfDay(new Date());
   const [visibleMonth, setVisibleMonth] = useState(() => new Date(today.getFullYear(), today.getMonth(), 1));
   const [selectedDay, setSelectedDay] = useState(today);
@@ -36,6 +38,12 @@ export function CalendarPanel() {
 
   return (
     <div className="calendar-panel" onClick={(event) => event.stopPropagation()}>
+      {showHeader && (
+        <header className="calendar-panel-top">
+          <ToolBadge page="calendar" size="md" />
+          <span className="calendar-panel-current-date">{formatCompactDate(today)}</span>
+        </header>
+      )}
       <div className="calendar-panel-body">
         <section className="calendar-month-view" aria-label="Month calendar">
           <div className="calendar-month-toolbar">

@@ -1,5 +1,15 @@
 import type { TrackColorTheme } from "../types";
 
+const COMPACT_DATE_FORMATTER = new Intl.DateTimeFormat(undefined, {
+  weekday: "short",
+  month: "short",
+  day: "numeric",
+});
+
+export function formatCompactDate(date: Date = new Date()) {
+  return COMPACT_DATE_FORMATTER.format(date);
+}
+
 export function formatTime(secs: number) {
   if (typeof secs !== "number" || isNaN(secs) || secs < 0) return "0:00";
   const minutes = Math.floor(secs / 60);

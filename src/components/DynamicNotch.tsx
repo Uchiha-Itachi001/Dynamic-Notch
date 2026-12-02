@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { CalendarDays, LayoutDashboard, Music2, Volume2 } from "lucide-react";
+import { Volume2, VolumeX } from "lucide-react";
 import { useSystemMetrics } from "../hooks/useSystemMetrics";
 import { getMediaPlaybackPosition, useMediaProgress, useMediaSession } from "../hooks/useMediaSession";
 import { useBluetooth } from "../hooks/useBluetooth";
@@ -9,21 +9,27 @@ import { useSystemEvents } from "../hooks/useSystemEvents";
 import { tauriBridge } from "../services/tauriBridge";
 import { calcNetPercent, formatBytes, formatRate, formatTime, getBatteryColor, getTrackColor } from "../services/notchFormatters";
 import { NotchOsd } from "./NotchOsd";
-import { CalendarPanel } from "./CalendarPanel";
 import { NotchContent, type PageSlide } from "./NotchContent";
 import { useNotchRegion } from "../hooks/useNotchRegion";
 import { useAudioLevels } from "../hooks/useAudioLevels";
 import { IdleCompanion } from "./IdleCompanion";
-import { CaptureCard, FocusCard, ToolPreview, TOOL_PAGES, type Tool, type ToolPage } from "./NotchTools";
+import { CalendarCard, CaptureCard, FocusCard, ToolBadge, TOOL_PAGES, type CompactTool, type ToolPage } from "./NotchTools";
 import { useFocusTimer } from "../hooks/useFocusTimer";
 import { useQuickCapture } from "../hooks/useQuickCapture";
-import { useNotchPageSwipe } from "../hooks/useNotchPageSwipe";
+import {
+  COMPACT_AUTO_RETURN_MS,
+  resolveCompactAutoReturnTarget,
+  stepCompactSwipePage,
+  stepExpandedSwipePage,
+  useNotchPageSwipe,
+  type CompactSwipePage,
+} from "../hooks/useNotchPageSwipe";
 import { parseCompanionDelay, readCompanionDelay, resolvePipTheme } from "../services/companionSettings";
 import "../styles/notch-surface.css";
 
 const ART_PLACEHOLDER = "/albumcover-placeholder.png";
 type HomeCard = "media" | "settings" | "calendar" | "bluetooth";
-type ExpandedCard = HomeCard | Tool;
+type ExpandedCard = HomeCard | CompactTool;
 
 function handleArtworkError(event: React.SyntheticEvent<HTMLImageElement>, fallback?: string) {
   const image = event.currentTarget;
@@ -116,6 +122,39 @@ const MediaScrubber: React.FC<{
   );
 };
 
+// Isolated minute-aligned clock so DynamicNotch avoids 1-second root re-renders.
+const CompactClock: React.FC = React.memo(() => {
+  const [currentTime, setCurrentTime] = useState(() =>
+    new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit", hour12: true }),
+  );
+
+  useEffect(() => {
+    let timer = 0;
+    const scheduleNext = () => {
+      const now = new Date();
+      const delay = Math.max(1000, (60 - now.getSeconds()) * 1000 - now.getMilliseconds() + 50);
+      timer = window.setTimeout(() => {
+        setCurrentTime(new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit", hour12: true }));
+        scheduleNext();
+      }, delay);
+    };
+    scheduleNext();
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  const match = currentTime.match(/^(.*?)\s*([A-Za-z]{2,})$/);
+  const timeDigits = match ? match[1] : currentTime;
+  const timePeriod = match ? match[2] : "";
+  return (
+    <div className="notch-compact-clock-widget">
+      <div className="notch-compact-digits-wrapper">
+        <span className="notch-compact-digits">{timeDigits}</span>
+        {timePeriod && <span className="notch-compact-period">{timePeriod}</span>}
+      </div>
+    </div>
+  );
+});
+
 export const DynamicNotch: React.FC = () => {
   const [companionDelay, setCompanionDelay] = useState(readCompanionDelay);
   const [companionReady, setCompanionReady] = useState(false);
@@ -191,7 +230,9 @@ export const DynamicNotch: React.FC = () => {
     return () => window.removeEventListener("storage", handleStorage);
   }, [transitionToStyle]);
 
-  const systemMetrics = useSystemMetrics(true);
+  // Core expanded-card state (persistent, user-invoked)
+  const [expandedType, setExpandedType] = useState<ExpandedCard | null>(null);
+  const systemMetrics = useSystemMetrics(true, expandedType === "settings" ? 2000 : 5000);
   const batteryPercent = systemMetrics?.battery_percent ?? 100;
   const isCharging = Boolean(systemMetrics?.is_charging);
 
@@ -217,6 +258,7 @@ export const DynamicNotch: React.FC = () => {
   const {
     osd,
     showVolume,
+    toggleVolumeMuteState,
     setMicMuted,
     dismissCall,
     pauseResumeTimer,
@@ -235,24 +277,7 @@ export const DynamicNotch: React.FC = () => {
     dismissDownload,
   });
 
-  // Single combined tick state
-  const [tick, setTick] = useState<{ date: Date; uptimeSec: number }>(() => ({
-    date: new Date(),
-    uptimeSec: 4980,
-  }));
-  const clockDate = tick.date;
-  const currentTime = clockDate.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", hour12: true });
-
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setTick((prev) => ({ date: new Date(), uptimeSec: prev.uptimeSec + 1 }));
-    }, 1000);
-    return () => clearInterval(timer);
-  }, []);
-
-  // Core expanded-card state (persistent, user-invoked)
-  const [expandedType, setExpandedType] = useState<ExpandedCard | null>(null);
-  const [compactPage, setCompactPage] = useState<ToolPage>("home");
+  const [compactPage, setCompactPage] = useState<CompactSwipePage>("home");
   const [pageSlide, setPageSlide] = useState<PageSlide | null>(null);
   const previousHomeCard = useRef<HomeCard | null>(null);
   const focusTimer = useFocusTimer();
@@ -377,6 +402,7 @@ export const DynamicNotch: React.FC = () => {
   const handleExpandMedia = (e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
     if (collapseTimeoutRef.current) { window.clearTimeout(collapseTimeoutRef.current); collapseTimeoutRef.current = null; }
+    setPageSlide(null);
     setIsHoverExpanded(false);
     tauriBridge.setNotchExpanded(true);
     setExpandedType("media");
@@ -385,6 +411,7 @@ export const DynamicNotch: React.FC = () => {
   const handleExpandSettings = (e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
     if (collapseTimeoutRef.current) { window.clearTimeout(collapseTimeoutRef.current); collapseTimeoutRef.current = null; }
+    setPageSlide(null);
     setIsHoverExpanded(false);
     tauriBridge.setNotchExpanded(true);
     setExpandedType("settings");
@@ -399,6 +426,7 @@ export const DynamicNotch: React.FC = () => {
   const handleExpandBluetooth = (e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
     if (collapseTimeoutRef.current) { window.clearTimeout(collapseTimeoutRef.current); collapseTimeoutRef.current = null; }
+    setPageSlide(null);
     setIsHoverExpanded(false);
     tauriBridge.setNotchExpanded(true);
     setExpandedType("bluetooth");
@@ -420,6 +448,7 @@ export const DynamicNotch: React.FC = () => {
     if (collapseTimeoutRef.current) { window.clearTimeout(collapseTimeoutRef.current); collapseTimeoutRef.current = null; }
     if (hoverTimeoutRef.current) { window.clearTimeout(hoverTimeoutRef.current); hoverTimeoutRef.current = null; }
     hoverTargetRef.current = null;
+    setPageSlide(null);
     setIsHoverExpanded(false);
     setIsPeekActive(false);
     setExpandedType(null);
@@ -464,6 +493,7 @@ export const DynamicNotch: React.FC = () => {
     if (expandOnHover && expandedType === null && osd.type === null && !isPeekActive) {
       if (hoverTimeoutRef.current) window.clearTimeout(hoverTimeoutRef.current);
       hoverTimeoutRef.current = window.setTimeout(() => {
+        setPageSlide(null);
         tauriBridge.setNotchExpanded(true);
         const resolvedTarget = hoverTargetRef.current ?? (hasMediaSession ? "media" : "settings");
         setExpandedType(resolvedTarget);
@@ -523,28 +553,36 @@ export const DynamicNotch: React.FC = () => {
   const wheelAccumulatorRef = useRef<number>(0);
   const lastWheelTimeRef = useRef<number>(0);
   const finishingPreview = focusTimer.showCompletion && compactPage === "home" && expandedType === null && !volumeFeedbackVisible;
-  const activePage: ToolPage = expandedType === "focus" || expandedType === "capture" ? expandedType
-    : expandedType === null ? (finishingPreview ? "focus" : compactPage) : "home";
+  const activeCompactPage: CompactSwipePage = finishingPreview ? "focus" : compactPage;
+  const activeToolPage: ToolPage = expandedType === "focus" || expandedType === "capture" ? expandedType
+    : expandedType === null && (activeCompactPage === "focus" || activeCompactPage === "capture") ? activeCompactPage : "home";
 
-  // Return inactive compact tool pills (Quick capture / idle Focus timer) to Home (default or media) after 5s.
+  // Clear compact idle override when the active media session ends.
   useEffect(() => {
-    const isInactiveCompactTool =
-      compactPage === "capture" || (compactPage === "focus" && focusTimer.phase !== "running");
-    if (!isInactiveCompactTool || expandedType !== null || osd.type !== null || volumeFeedbackVisible || isNotchHovered || isTextDragOver || stylePhase !== "idle") {
+    if (!hasMediaSession && compactPage === "idle") {
+      setCompactPage("home");
+    }
+  }, [hasMediaSession, compactPage]);
+
+  // Return inactive compact tool/calendar/idle pills after 5s: Media when playing, default notch/island otherwise.
+  useEffect(() => {
+    const target = resolveCompactAutoReturnTarget(
+      compactPage,
+      focusTimer.phase === "running",
+      hasMediaSession,
+      activeIsPlaying,
+    );
+    if (!target || expandedType !== null || osd.type !== null || volumeFeedbackVisible || isNotchHovered || isTextDragOver || stylePhase !== "idle") {
       return;
     }
     const timer = window.setTimeout(() => {
       setPageSlide({ from: "left" });
-      setCompactPage("home");
-    }, 5000);
+      setCompactPage(target);
+    }, COMPACT_AUTO_RETURN_MS);
     return () => window.clearTimeout(timer);
-  }, [compactPage, focusTimer.phase, expandedType, osd.type, volumeFeedbackVisible, isNotchHovered, isTextDragOver, stylePhase]);
+  }, [compactPage, focusTimer.phase, hasMediaSession, activeIsPlaying, expandedType, osd.type, volumeFeedbackVisible, isNotchHovered, isTextDragOver, stylePhase]);
 
-  const navigatePage = (page: ToolPage, from?: PageSlide["from"]) => {
-    if (page === activePage) return;
-    setPageSlide({ from: from ?? (TOOL_PAGES.indexOf(page) > TOOL_PAGES.indexOf(activePage) ? "right" : "left") });
-    setCompactPage(page);
-    focusTimer.dismissCompletion();
+  const clearSurfaceTimers = () => {
     if (hoverTimeoutRef.current !== null) {
       window.clearTimeout(hoverTimeoutRef.current);
       hoverTimeoutRef.current = null;
@@ -553,21 +591,50 @@ export const DynamicNotch: React.FC = () => {
       window.clearTimeout(collapseTimeoutRef.current);
       collapseTimeoutRef.current = null;
     }
+  };
+
+  const resolveHomeCard = (): HomeCard => {
+    const previous = previousHomeCard.current;
+    const available = previous && (previous !== "media" || hasMediaSession) && (previous !== "bluetooth" || isBtConnected);
+    return available ? previous : hasMediaSession ? "media" : "settings";
+  };
+
+  const navigatePage = (page: ToolPage, from?: PageSlide["from"]) => {
+    if (page === activeToolPage && !(expandedType === null && (activeCompactPage === "idle" || activeCompactPage === "calendar"))) return;
+    setPageSlide({ from: from ?? (TOOL_PAGES.indexOf(page) > TOOL_PAGES.indexOf(activeToolPage) ? "right" : "left") });
+    setCompactPage(page);
+    focusTimer.dismissCompletion();
+    clearSurfaceTimers();
     if (expandedType === null) return;
     setIsHoverExpanded(false);
-    if (expandedType !== "focus" && expandedType !== "capture") previousHomeCard.current = expandedType;
-    if (page === "home") {
-      const previous = previousHomeCard.current;
-      const available = previous && (previous !== "media" || hasMediaSession) && (previous !== "bluetooth" || isBtConnected);
-      setExpandedType(available ? previous : hasMediaSession ? "media" : "settings");
-    } else {
-      setExpandedType(page);
+    if (expandedType !== "focus" && expandedType !== "capture" && expandedType !== "calendar") {
+      previousHomeCard.current = expandedType;
     }
+    setExpandedType(page === "home" ? resolveHomeCard() : page);
   };
 
   const pageSwipe = useNotchPageSwipe(!isPeekActive && stylePhase === "idle" && (expandedType !== null || osd.type === null), (direction) => {
-    const index = (TOOL_PAGES.indexOf(activePage) + direction + TOOL_PAGES.length) % TOOL_PAGES.length;
-    navigatePage(TOOL_PAGES[index], direction > 0 ? "right" : "left");
+    const slideFrom: PageSlide["from"] = direction > 0 ? "right" : "left";
+    if (expandedType === null) {
+      const next = stepCompactSwipePage(activeCompactPage, direction, hasMediaSession);
+      if (next === activeCompactPage) return;
+      clearSurfaceTimers();
+      setPageSlide({ from: slideFrom });
+      setCompactPage(next);
+      focusTimer.dismissCompletion();
+      return;
+    }
+    const next = stepExpandedSwipePage(expandedType, direction, hasMediaSession);
+    if (next === expandedType) return;
+    clearSurfaceTimers();
+    setPageSlide({ from: slideFrom });
+    setCompactPage(next === "calendar" || next === "focus" || next === "capture" ? next : "home");
+    focusTimer.dismissCompletion();
+    setIsHoverExpanded(false);
+    if (expandedType !== "focus" && expandedType !== "capture" && expandedType !== "calendar") {
+      previousHomeCard.current = expandedType;
+    }
+    setExpandedType(next === "home" ? resolveHomeCard() : next);
   });
 
   const handleWheel = (e: React.WheelEvent) => {
@@ -581,6 +648,7 @@ export const DynamicNotch: React.FC = () => {
       hoverTimeoutRef.current = null;
     }
     if (isHoverExpanded) {
+      setPageSlide(null);
       setIsHoverExpanded(false);
       setExpandedType(null);
     }
@@ -729,20 +797,6 @@ export const DynamicNotch: React.FC = () => {
   };
 
   // ── Shared sub-renders ────────────────────────────────────────────────────
-  const renderCompactClock = () => {
-    const match = currentTime.match(/^(.*?)\s*([A-Za-z]{2,})$/);
-    const timeDigits = match ? match[1] : currentTime;
-    const timePeriod = match ? match[2] : "";
-    return (
-      <div className="notch-compact-clock-widget">
-        <div className="notch-compact-digits-wrapper">
-          <span className="notch-compact-digits">{timeDigits}</span>
-          {timePeriod && <span className="notch-compact-period">{timePeriod}</span>}
-        </div>
-      </div>
-    );
-  };
-
   const renderCompactBattery = () => {
     const safePct = Math.min(100, Math.max(0, Math.round(batteryPercent)));
     const color = getBatteryColor(safePct, isCharging);
@@ -836,18 +890,23 @@ export const DynamicNotch: React.FC = () => {
   const showingOSD = activeOSD !== null && expandedType === null && !isPeekActive;
 
   // ── Determine base idle state ─────────────────────────────────────────────
-  const compactTool = expandedType === null && !showingOSD && activePage !== "home" ? activePage : null;
-  const openCompactTool = (tool: Tool) => {
+  const compactTool: CompactTool | null = expandedType === null && !showingOSD
+    && (activeCompactPage === "calendar" || activeCompactPage === "focus" || activeCompactPage === "capture")
+    ? activeCompactPage
+    : null;
+  const openCompactTool = (tool: CompactTool) => {
     if (hoverTimeoutRef.current !== null) window.clearTimeout(hoverTimeoutRef.current);
     hoverTimeoutRef.current = null;
     previousHomeCard.current = null;
+    setPageSlide(null);
     setIsHoverExpanded(false);
     setExpandedType(tool);
     setCompactPage(tool);
     focusTimer.dismissCompletion();
   };
-  const showHomeCompact = expandedType === null && !showingOSD && !compactTool;
-  const showIdleCompact = showHomeCompact && !isMultiActivity && !hasMediaSession && (!isBtConnected || activeBtDevice === null);
+  const showCompactDefault = expandedType === null && !showingOSD && activeCompactPage === "idle";
+  const showHomeCompact = expandedType === null && !showingOSD && !compactTool && !showCompactDefault;
+  const showIdleCompact = showCompactDefault || (showHomeCompact && !isMultiActivity && !hasMediaSession && (!isBtConnected || activeBtDevice === null));
   const showMediaCompact = showHomeCompact && !isMultiActivity && hasMediaSession;
   const showDualSplit = showHomeCompact && !isMultiActivity && !hasMediaSession && isBtConnected && activeBtDevice !== null;
   const showMultiSplit = showHomeCompact && isMultiActivity;
@@ -892,6 +951,10 @@ export const DynamicNotch: React.FC = () => {
   }, [companionDelay, companionEligible, companionHovered, isNotchHovered, companionReady]);
   const showMediaSurface = expandedType === "media" || showMediaCompact || (showMultiSplit && splitViewMode === "media_main");
   const mediaExpanded = expandedType === "media";
+  const sharedTool: CompactTool | null = expandedType === "calendar" || expandedType === "focus" || expandedType === "capture"
+    ? expandedType
+    : compactTool;
+  const toolExpanded = expandedType === "calendar" || expandedType === "focus" || expandedType === "capture";
 
   const surfaceKey = expandedType ?? (showingOSD ? `osd-${activeOSD}` : compactTool ? `compact-${compactTool}` : showMultiSplit ? `split-${splitViewMode}` : showDualSplit ? "split-idle" : showMediaCompact ? "activity" : "compact");
   const surfaceClass = expandedType === "media" ? "dynamic-notch--expanded"
@@ -981,7 +1044,7 @@ export const DynamicNotch: React.FC = () => {
           data-notch-surface
           role={compactTool ? "button" : undefined}
           tabIndex={compactTool ? 0 : undefined}
-          aria-label={compactTool === "focus" ? "Open focus timer" : compactTool === "capture" ? "Open quick capture" : undefined}
+          aria-label={compactTool === "focus" ? "Open focus timer" : compactTool === "capture" ? "Open quick capture" : compactTool === "calendar" ? "Open calendar" : undefined}
           className={`dynamic-notch notch-surface ${surfaceClass}`}
           onKeyDown={(event) => {
             if (!compactTool || event.target !== event.currentTarget || isPeekActive
@@ -1012,11 +1075,34 @@ export const DynamicNotch: React.FC = () => {
           {renderLightBorder()}
           {renderNotchBgCover(showMediaSurface, true)}
           <div className="notch-pip-power-bg" data-active={pipPowerFlash} aria-hidden="true" />
-          <NotchContent stateKey={showMediaSurface ? "media" : surfaceKey} sharedMedia={showMediaSurface} slide={pageSlide}>
-        {expandedType === "focus" && <FocusCard timer={focusTimer} onNavigate={navigatePage} />}
-        {expandedType === "capture" && <CaptureCard capture={capture} onNavigate={navigatePage} />}
-        {compactTool && <ToolPreview page={compactTool} timer={focusTimer}
-          volume={volumeFeedbackVisible ? inlineVolumePct : null} />}
+          <NotchContent
+            stateKey={showMediaSurface ? "media" : sharedTool ? `tool-${sharedTool}` : surfaceKey}
+            sharedMedia={showMediaSurface}
+            sharedLayout={sharedTool !== null}
+            slide={pageSlide}
+          >
+        {sharedTool === "focus" && (
+          <FocusCard
+            timer={focusTimer}
+            expanded={toolExpanded}
+            volume={!toolExpanded && volumeFeedbackVisible ? inlineVolumePct : null}
+            onNavigate={navigatePage}
+          />
+        )}
+        {sharedTool === "capture" && (
+          <CaptureCard
+            capture={capture}
+            expanded={toolExpanded}
+            volume={!toolExpanded && volumeFeedbackVisible ? inlineVolumePct : null}
+            onNavigate={navigatePage}
+          />
+        )}
+        {sharedTool === "calendar" && (
+          <CalendarCard
+            expanded={toolExpanded}
+            volume={!toolExpanded && volumeFeedbackVisible ? inlineVolumePct : null}
+          />
+        )}
         <NotchOsd
           osd={osd}
           showing={showingOSD}
@@ -1029,12 +1115,6 @@ export const DynamicNotch: React.FC = () => {
           cancelTimer={cancelTimer}
           dismissDownload={dismissDownload}
         />
-
-        {expandedType === "calendar" && (
-          <>
-            <CalendarPanel />
-          </>
-        )}
 
         {/* ════════════════════════════════════════════════════════════════════
             EXPANDED CARDS (persistent, user-invoked)
@@ -1103,11 +1183,17 @@ export const DynamicNotch: React.FC = () => {
                   </svg>
                 </button>
                 <button
-                  className="notch-btn-icon notch-btn-icon--dashboard"
-                  onClick={(e) => { e.stopPropagation(); setExpandedType("settings"); }}
-                  aria-label="Dashboard"
+                  type="button"
+                  className={`notch-btn-icon notch-btn-icon--mute ${osd.isVolumeMuted ? "notch-btn-icon--muted" : ""}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleMute(e);
+                    toggleVolumeMuteState();
+                  }}
+                  aria-label={osd.isVolumeMuted ? "Unmute" : "Mute"}
+                  aria-pressed={osd.isVolumeMuted}
                 >
-                  <LayoutDashboard size={18} strokeWidth={2.2} />
+                  {osd.isVolumeMuted ? <VolumeX size={18} strokeWidth={2.2} /> : <Volume2 size={18} strokeWidth={2.2} />}
                 </button>
               </div>
               </div>
@@ -1127,22 +1213,7 @@ export const DynamicNotch: React.FC = () => {
                 <div className="apple-full-header">
                   <div className="apple-full-actions">
                     <div className="apple-header-nav">
-                      {hasMediaSession && (
-                      <button
-                        type="button"
-                        className="apple-action-icon apple-action-icon--music"
-                        onClick={() => setExpandedType("media")}
-                        aria-label={`Now Playing: ${activeTitle}`}
-                      >
-                        <Music2 size={12} strokeWidth={2.2} />
-                      </button>
-                      )}
-                      <button type="button" className="apple-action-icon apple-dashboard-action apple-dashboard-action--active" onClick={() => setExpandedType("settings")} data-tooltip="Dashboard" aria-label="Dashboard">
-                        <LayoutDashboard size={12} strokeWidth={2.1} />
-                      </button>
-                      <button type="button" className="apple-action-icon apple-calendar-action" onClick={() => setExpandedType("calendar")} data-tooltip="Calendar" aria-label="Calendar">
-                        <CalendarDays size={12} strokeWidth={2.1} />
-                      </button>
+                      <ToolBadge page="dashboard" size="md" />
                       <button type="button" className="notch-tool-nav-button" onClick={() => navigatePage("focus")}>Tools</button>
                     </div>
                     <div className="apple-header-controls">
@@ -1464,7 +1535,7 @@ export const DynamicNotch: React.FC = () => {
         ) : (
           <>
               <div key="compact-layout" className="notch-compact-layout">
-                <div className="notch-compact-left">{renderCompactClock()}</div>
+                <div className="notch-compact-left"><CompactClock /></div>
                 <div className="notch-compact-right-morph">
                   <div className={`notch-swap-layer-compact ${volumeFeedbackVisible ? "notch-swap-layer-compact--hidden" : "notch-swap-layer-compact--active"}`}>
                     {showBattery && renderCompactBattery()}

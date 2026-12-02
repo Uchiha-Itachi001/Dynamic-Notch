@@ -1144,6 +1144,7 @@ pub fn notify_media_changed() {
         if let Some(ref app) = *guard {
             use tauri::Emitter;
             let session = get_current_media_session();
+            super::audio_levels::set_active(session.as_ref().is_some_and(|s| s.is_playing));
             let _ = app.emit("media-session-updated", session);
         }
     }
@@ -1161,15 +1162,19 @@ pub fn start_watcher(app: tauri::AppHandle) {
 
         let mut last_session_key = String::new();
         let mut last_is_playing = false;
+        let mut first = true;
 
         loop {
-            // Pause detection is coarse — frontend JS handles smooth 250ms progress animation.
-            // Rust only needs to detect track changes and play/pause transitions.
-            let sleep_ms = if last_is_playing { 500 } else { 1500 };
-            std::thread::sleep(Duration::from_millis(sleep_ms));
+            if first {
+                first = false;
+            } else {
+                let sleep_ms = if last_is_playing { 500 } else { 1500 };
+                std::thread::sleep(Duration::from_millis(sleep_ms));
+            }
 
             use tauri::Emitter;
             if let Some(session) = get_current_media_session() {
+                super::audio_levels::set_active(session.is_playing);
                 let session_key = format!("{}::{}::{}", session.title, session.artist, session.duration_sec);
                 let changed = session_key != last_session_key
                     || session.is_playing != last_is_playing;
@@ -1179,10 +1184,13 @@ pub fn start_watcher(app: tauri::AppHandle) {
                     last_is_playing = session.is_playing;
                     let _ = app.emit("media-session-updated", Some(&session));
                 }
-            } else if !last_session_key.is_empty() || last_is_playing {
-                last_session_key.clear();
-                last_is_playing = false;
-                let _ = app.emit("media-session-updated", Option::<MediaSessionInfo>::None);
+            } else {
+                super::audio_levels::set_active(false);
+                if !last_session_key.is_empty() || last_is_playing {
+                    last_session_key.clear();
+                    last_is_playing = false;
+                    let _ = app.emit("media-session-updated", Option::<MediaSessionInfo>::None);
+                }
             }
         }
     });

@@ -42,6 +42,7 @@ export interface CallData {
 export interface OSDState {
   type: OSDType;
   volumePct: number;
+  isVolumeMuted: boolean;
   brightnessPct: number;
   dndEnabled: boolean;
   isRecording: boolean;
@@ -60,6 +61,7 @@ export function useOSDEvents() {
   const [osd, setOSD] = useState<OSDState>({
     type: null,
     volumePct: 65,
+    isVolumeMuted: false,
     brightnessPct: 80,
     dndEnabled: false,
     isRecording: false,
@@ -92,8 +94,16 @@ export function useOSDEvents() {
 
   // --- Public API ---
 
-  const showVolume = useCallback((pct: number) => {
-    setOSD((prev) => ({ ...prev, volumePct: Math.max(0, Math.min(100, pct)) }));
+  const showVolume = useCallback((pct: number, muted?: boolean) => {
+    setOSD((prev) => ({
+      ...prev,
+      volumePct: Math.max(0, Math.min(100, pct)),
+      isVolumeMuted: muted ?? prev.isVolumeMuted,
+    }));
+  }, []);
+
+  const toggleVolumeMuteState = useCallback(() => {
+    setOSD((prev) => ({ ...prev, isVolumeMuted: !prev.isVolumeMuted }));
   }, []);
 
   const showBrightness = useCallback((pct: number) => {
@@ -242,6 +252,7 @@ export function useOSDEvents() {
   return {
     osd,
     showVolume,
+    toggleVolumeMuteState,
     showBrightness,
     toggleDND,
     startRecording,

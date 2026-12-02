@@ -72,7 +72,7 @@ export function usePipAttention(face: RefObject<HTMLSpanElement | null>) {
           syncCssVar(targetEl, "--pip-gaze-y", "0.00px");
           syncCssVar(targetEl, "--pip-gaze-tilt", "0.00deg");
         } else {
-          if (boxDirty || !cachedCenter || sampleCount % 20 === 0) {
+          if (boxDirty || !cachedCenter || (!resizeObserver && sampleCount % 20 === 0)) {
             const box = targetEl.getBoundingClientRect();
             cachedCenter = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
             boxDirty = false;
@@ -88,7 +88,7 @@ export function usePipAttention(face: RefObject<HTMLSpanElement | null>) {
           }
         }
       }
-      timer = window.setTimeout(sample, next.sleeping ? 170 : 105);
+      timer = window.setTimeout(sample, next.sleeping ? 220 : 130);
     };
 
     void sample();

@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { DownloadActivity, tauriBridge } from "../services/tauriBridge";
 
 interface SystemEventActions {
-  showVolume: (pct: number) => void;
+  showVolume: (pct: number, muted?: boolean) => void;
   setMicMuted: (muted: boolean) => void;
   showDownload: (data: {
     filename: string;
@@ -28,7 +28,7 @@ export function useSystemEvents({
       listener.then((unlisten) => unlisteners.push(unlisten)).catch(() => undefined);
     };
 
-    add(tauriBridge.onVolumeChanged(({ volume_pct }) => showVolume(volume_pct)));
+    add(tauriBridge.onVolumeChanged(({ volume_pct, muted }) => showVolume(volume_pct, muted)));
     add(tauriBridge.onMicStatusChanged(({ muted }) => setMicMuted(muted)));
     add(tauriBridge.onDownloadUpdated((download: DownloadActivity) => {
       if (!download.active) {

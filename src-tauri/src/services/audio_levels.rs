@@ -1,4 +1,14 @@
-use std::{collections::VecDeque, f32::consts::TAU, ptr, thread, time::{Duration, Instant}};
+use std::{
+    collections::VecDeque,
+    f32::consts::TAU,
+    ptr,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Condvar, Mutex, OnceLock,
+    },
+    thread,
+    time::{Duration, Instant},
+};
 use tauri::{AppHandle, Emitter};
 use windows::Win32::{
     Media::Audio::{
@@ -15,19 +25,65 @@ const BANDS: [(f32, f32); 6] = [
     (35., 110.), (110., 260.), (260., 640.), (640., 1600.), (1600., 4200.), (4200., 12000.),
 ];
 
+struct FftTables {
+    hann: [f32; WINDOW],
+    twiddles: Vec<(f32, f32)>,
+}
+
+static FFT_TABLES: OnceLock<FftTables> = OnceLock::new();
+static AUDIO_ACTIVE: AtomicBool = AtomicBool::new(false);
+static AUDIO_GATE: OnceLock<(Mutex<bool>, Condvar)> = OnceLock::new();
+
+fn gate() -> &'static (Mutex<bool>, Condvar) {
+    AUDIO_GATE.get_or_init(|| (Mutex::new(false), Condvar::new()))
+}
+
+pub fn set_active(active: bool) {
+    let prev = AUDIO_ACTIVE.swap(active, Ordering::Relaxed);
+    if prev != active {
+        let (lock, cvar) = gate();
+        if let Ok(mut guard) = lock.lock() {
+            *guard = active;
+            cvar.notify_all();
+        }
+    }
+}
+
+fn should_capture() -> bool {
+    AUDIO_ACTIVE.load(Ordering::Relaxed) && !super::window_manager::is_fullscreen_suppressed()
+}
+
+fn fft_tables() -> &'static FftTables {
+    FFT_TABLES.get_or_init(|| {
+        let hann = std::array::from_fn(|i| 0.5 - 0.5 * (TAU * i as f32 / (WINDOW - 1) as f32).cos());
+        let mut twiddles = Vec::with_capacity(WINDOW - 1);
+        let mut size = 2;
+        while size <= WINDOW {
+            let half = size / 2;
+            for k in 0..half {
+                twiddles.push((-TAU * k as f32 / size as f32).sin_cos());
+            }
+            size *= 2;
+        }
+        FftTables { hann, twiddles }
+    })
+}
+
 fn spectrum(samples: &VecDeque<[f32; 2]>, rate: f32, channel: usize) -> [f32; 6] {
+    let tables = fft_tables();
     let mut bins = [(0_f32, 0_f32); WINDOW];
+    let shift = usize::BITS - WINDOW.ilog2();
     for (i, sample) in samples.iter().rev().take(WINDOW).enumerate() {
-        let index = i.reverse_bits() >> (usize::BITS - WINDOW.ilog2());
-        let window = 0.5 - 0.5 * (TAU * i as f32 / (WINDOW - 1) as f32).cos();
-        bins[index].0 = sample[channel] * window;
+        let index = i.reverse_bits() >> shift;
+        bins[index].0 = sample[channel] * tables.hann[i];
     }
 
+    let mut offset = 0;
     let mut size = 2;
     while size <= WINDOW {
         let half = size / 2;
         for k in 0..half {
-            let (sin, cos) = (-TAU * k as f32 / size as f32).sin_cos();
+            let (sin, cos) = tables.twiddles[offset + k];
             for start in (0..WINDOW).step_by(size) {
                 let (ar, ai) = bins[start + k];
                 let (br, bi) = bins[start + k + half];
@@ -37,6 +93,7 @@ fn spectrum(samples: &VecDeque<[f32; 2]>, rate: f32, channel: usize) -> [f32; 6]
                 bins[start + k + half] = (ar - re, ai - im);
             }
         }
+        offset += half;
         size *= 2;
     }
 
@@ -74,6 +131,10 @@ unsafe fn watch(app: &AppHandle, enumerator: &IMMDeviceEnumerator, device: IMMDe
     let mut previous = [0.; 6];
     let mut check_device = Instant::now() + Duration::from_secs(1);
     loop {
+        if !should_capture() {
+            let _ = client.Stop();
+            return Ok(());
+        }
         if Instant::now() >= check_device {
             // Compare immutable endpoint IDs; enumeration may return a new COM object.
             let current = enumerator.GetDefaultAudioEndpoint(eRender, eConsole)?;
@@ -136,13 +197,35 @@ pub fn start(app: AppHandle) {
     thread::spawn(move || unsafe {
         if CoInitializeEx(None, COINIT_MULTITHREADED).is_err() { return; }
         loop {
+            {
+                let (lock, cvar) = gate();
+                if let Ok(mut guard) = lock.lock() {
+                    while !should_capture() {
+                        if !AUDIO_ACTIVE.load(Ordering::Relaxed) {
+                            *guard = false;
+                            guard = match cvar.wait(guard) {
+                                Ok(g) => g,
+                                Err(p) => p.into_inner(),
+                            };
+                        } else {
+                            let (g, _) = match cvar.wait_timeout(guard, Duration::from_millis(250)) {
+                                Ok(res) => res,
+                                Err(p) => p.into_inner(),
+                            };
+                            guard = g;
+                        }
+                    }
+                }
+            }
             let result = (|| -> windows::core::Result<()> {
                 let enumerator: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_INPROC_SERVER)?;
                 let device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole)?;
                 watch(&app, &enumerator, device)
             })();
             let _ = app.emit_to("main", "audio-output-bands", [0_f32; 6]);
-            if result.is_err() { thread::sleep(Duration::from_secs(1)); }
+            if result.is_err() && should_capture() {
+                thread::sleep(Duration::from_secs(1));
+            }
         }
     });
 }

@@ -15,8 +15,8 @@ type ContentSnapshot = {
 // The shell stays mounted. Keep the departing content briefly inside its clip
 // while unrelated destinations fade in. Media uses a stable key and a header
 // that resizes with the shell, so compact/expanded states never replace it.
-export function NotchContent({ stateKey, children, sharedMedia = false, slide = null }: {
-  stateKey: string; children: ReactNode; sharedMedia?: boolean; slide?: PageSlide | null;
+export function NotchContent({ stateKey, children, sharedMedia = false, sharedLayout = false, slide = null }: {
+  stateKey: string; children: ReactNode; sharedMedia?: boolean; sharedLayout?: boolean; slide?: PageSlide | null;
 }) {
   const currentRef = useRef<HTMLDivElement>(null);
   const previous = useRef<ContentSnapshot>({ key: stateKey, children, slide });
@@ -36,7 +36,7 @@ export function NotchContent({ stateKey, children, sharedMedia = false, slide = 
 
   useLayoutEffect(() => {
     if (!outgoing) return;
-    const timeout = window.setTimeout(() => setOutgoing(null), direction ? 240 : 140);
+    const timeout = window.setTimeout(() => setOutgoing(null), direction ? 95 : 70);
     return () => window.clearTimeout(timeout);
   }, [outgoing, direction]);
 
@@ -48,7 +48,7 @@ export function NotchContent({ stateKey, children, sharedMedia = false, slide = 
           {departing.children}
         </div>
       )}
-      <div key={stateKey} ref={currentRef} className={`notch-content-current ${sharedMedia ? "notch-content-current--media" : ""}`}>
+      <div key={stateKey} ref={currentRef} className={`notch-content-current ${sharedMedia ? "notch-content-current--media" : ""} ${sharedLayout ? "notch-content-current--shared" : ""}`}>
         {children}
       </div>
     </div>

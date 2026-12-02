@@ -4,6 +4,93 @@ const REGION = "[data-notch-surface]";
 const DRAG_CONTROLS = "input, select, [contenteditable], .notch-scrubber-track";
 const THRESHOLD = 40;
 
+export type CompactSwipePage = "home" | "idle" | "calendar" | "focus" | "capture";
+export type ExpandedSwipeCard = "media" | "settings" | "calendar" | "bluetooth" | "focus" | "capture";
+
+const EXPANDED_MEDIA_SWIPE_PAGES: readonly ("media" | "settings" | "calendar" | "focus" | "capture")[] = [
+  "media",
+  "settings",
+  "calendar",
+  "focus",
+  "capture",
+];
+const EXPANDED_DEFAULT_SWIPE_PAGES: readonly ("home" | "calendar" | "focus" | "capture")[] = [
+  "home",
+  "calendar",
+  "focus",
+  "capture",
+];
+const COMPACT_MEDIA_SWIPE_PAGES: readonly CompactSwipePage[] = [
+  "home",
+  "idle",
+  "calendar",
+  "focus",
+  "capture",
+];
+const COMPACT_DEFAULT_SWIPE_PAGES: readonly CompactSwipePage[] = [
+  "home",
+  "calendar",
+  "focus",
+  "capture",
+];
+
+export function stepExpandedSwipePage(
+  current: ExpandedSwipeCard,
+  direction: -1 | 1,
+  hasMediaSession: boolean,
+): "home" | "media" | "settings" | "calendar" | "focus" | "capture" {
+  if (hasMediaSession) {
+    const rawIdx = EXPANDED_MEDIA_SWIPE_PAGES.indexOf(
+      current as (typeof EXPANDED_MEDIA_SWIPE_PAGES)[number],
+    );
+    const idx = rawIdx >= 0 ? rawIdx : 0;
+    const nextIdx = (idx + direction + EXPANDED_MEDIA_SWIPE_PAGES.length) % EXPANDED_MEDIA_SWIPE_PAGES.length;
+    return EXPANDED_MEDIA_SWIPE_PAGES[nextIdx];
+  }
+  const slot: "home" | "calendar" | "focus" | "capture" =
+    current === "calendar" || current === "focus" || current === "capture" ? current : "home";
+  const idx = EXPANDED_DEFAULT_SWIPE_PAGES.indexOf(slot);
+  const nextIdx = (idx + direction + EXPANDED_DEFAULT_SWIPE_PAGES.length) % EXPANDED_DEFAULT_SWIPE_PAGES.length;
+  return EXPANDED_DEFAULT_SWIPE_PAGES[nextIdx];
+}
+
+export function stepCompactSwipePage(
+  current: CompactSwipePage,
+  direction: -1 | 1,
+  hasMediaSession: boolean,
+): CompactSwipePage {
+  const pages = hasMediaSession ? COMPACT_MEDIA_SWIPE_PAGES : COMPACT_DEFAULT_SWIPE_PAGES;
+  const idx = Math.max(0, pages.indexOf(current));
+  return pages[(idx + direction + pages.length) % pages.length];
+}
+
+export const COMPACT_AUTO_RETURN_MS = 5000;
+
+export function resolveCompactAutoReturnTarget(
+  page: CompactSwipePage,
+  focusRunning: boolean,
+  hasMediaSession: boolean,
+  isPlaying: boolean,
+): CompactSwipePage | null {
+  if (hasMediaSession && isPlaying) {
+    if (page === "home") return null;
+    if (page === "focus" && focusRunning) return null;
+    return "home";
+  }
+  if (page === "home" || page === "idle") return null;
+  if (page === "focus" && focusRunning) return null;
+  return hasMediaSession ? "idle" : "home";
+}
+
+export function shouldAutoReturnCompactPage(
+  page: CompactSwipePage,
+  focusRunning: boolean,
+  hasMediaSession: boolean,
+  isPlaying: boolean,
+): boolean {
+  return resolveCompactAutoReturnTarget(page, focusRunning, hasMediaSession, isPlaying) !== null;
+}
+
 export function useNotchPageSwipe(enabled: boolean, changePage: (direction: -1 | 1) => void) {
   const start = useRef<{ id: number; x: number; y: number } | null>(null);
   const wheel = useRef({ distance: 0, lastAt: -Infinity, magnitude: 0, changedAt: -Infinity });

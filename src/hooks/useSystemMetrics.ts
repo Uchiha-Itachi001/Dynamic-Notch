@@ -22,51 +22,85 @@ const DEFAULT_METRICS: SystemMetrics = {
 };
 
 let currentMetrics: SystemMetrics = DEFAULT_METRICS;
-const listeners = new Set<(metrics: SystemMetrics) => void>();
+const listeners = new Map<(metrics: SystemMetrics) => void, number>();
 let pollTimer: number | null = null;
+let activePollIntervalMs: number | null = null;
+
+function metricsChanged(a: SystemMetrics, b: SystemMetrics): boolean {
+  return (
+    a.cpu_percent !== b.cpu_percent
+    || a.ram_percent !== b.ram_percent
+    || a.used_ram_mb !== b.used_ram_mb
+    || a.battery_percent !== b.battery_percent
+    || a.is_charging !== b.is_charging
+    || a.net_recv_speed_bps !== b.net_recv_speed_bps
+    || a.net_sent_speed_bps !== b.net_sent_speed_bps
+    || a.net_type !== b.net_type
+    || a.storage_used_gb !== b.storage_used_gb
+    || a.gpu_percent !== b.gpu_percent
+  );
+}
+
+function desiredIntervalMs(): number | null {
+  if (listeners.size === 0) return null;
+  let min = Infinity;
+  for (const ms of listeners.values()) {
+    if (ms < min) min = ms;
+  }
+  return min;
+}
 
 function fetchAndUpdate() {
   if (listeners.size === 0) {
-    stopPolling();
+    syncPolling();
     return;
   }
 
   tauriBridge
     .getSystemMetrics()
     .then((metrics) => {
+      const changed = metricsChanged(currentMetrics, metrics);
       currentMetrics = metrics;
-      listeners.forEach((fn) => fn(metrics));
+      if (changed) {
+        listeners.forEach((_, fn) => fn(metrics));
+      }
     })
     .catch(console.error);
 }
 
-function startPolling() {
-  if (pollTimer !== null || listeners.size === 0) return;
-  fetchAndUpdate();
-  pollTimer = window.setInterval(fetchAndUpdate, 2000);
-}
-
-function stopPolling() {
-  if (pollTimer !== null && listeners.size === 0) {
-    clearInterval(pollTimer);
-    pollTimer = null;
+function syncPolling() {
+  const nextInterval = desiredIntervalMs();
+  if (nextInterval === null) {
+    if (pollTimer !== null) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+      activePollIntervalMs = null;
+    }
+    return;
   }
+  if (pollTimer !== null && activePollIntervalMs === nextInterval) return;
+
+  const spedUp = activePollIntervalMs === null || nextInterval < activePollIntervalMs;
+  if (pollTimer !== null) clearInterval(pollTimer);
+  activePollIntervalMs = nextInterval;
+  if (spedUp) fetchAndUpdate();
+  pollTimer = window.setInterval(fetchAndUpdate, nextInterval);
 }
 
-export function useSystemMetrics(enabled: boolean = true): SystemMetrics {
+export function useSystemMetrics(enabled: boolean = true, intervalMs: number = 2000): SystemMetrics {
   const [metrics, setMetrics] = useState<SystemMetrics>(currentMetrics);
 
   useEffect(() => {
     if (!enabled) return;
 
-    listeners.add(setMetrics);
-    startPolling();
+    listeners.set(setMetrics, intervalMs);
+    syncPolling();
 
     return () => {
       listeners.delete(setMetrics);
-      stopPolling();
+      syncPolling();
     };
-  }, [enabled]);
+  }, [enabled, intervalMs]);
 
   return metrics;
 }

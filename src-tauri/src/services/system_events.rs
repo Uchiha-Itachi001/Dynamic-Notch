@@ -17,29 +17,25 @@ pub struct MicStatusPayload {
     pub muted: bool,
 }
 
-/// WASAPI: get default render (speaker) endpoint scalar volume 0.0-1.0
-/// Returns (volume_pct 0-100, is_muted)
 #[cfg(target_os = "windows")]
-fn get_speaker_volume() -> Option<(u8, bool)> {
-    use windows::Win32::Media::Audio::{
-        eRender, eConsole, IMMDeviceEnumerator, MMDeviceEnumerator,
-    };
-    use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
-    use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
-    };
+fn open_endpoint_volume(
+    enumerator: &windows::Win32::Media::Audio::IMMDeviceEnumerator,
+    flow: windows::Win32::Media::Audio::EDataFlow,
+) -> Option<windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume> {
+    use windows::Win32::Media::Audio::eConsole;
+    use windows::Win32::System::Com::CLSCTX_INPROC_SERVER;
 
     unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        let enumerator: IMMDeviceEnumerator = CoCreateInstance(
-            &MMDeviceEnumerator,
-            None,
-            CLSCTX_INPROC_SERVER,
-        ).ok()?;
+        let device = enumerator.GetDefaultAudioEndpoint(flow, eConsole).ok()?;
+        device.Activate(CLSCTX_INPROC_SERVER, None).ok()
+    }
+}
 
-        let device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
-        let endpoint: IAudioEndpointVolume = device.Activate(CLSCTX_INPROC_SERVER, None).ok()?;
-
+#[cfg(target_os = "windows")]
+fn read_speaker_volume(
+    endpoint: &windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume,
+) -> Option<(u8, bool)> {
+    unsafe {
         let scalar = endpoint.GetMasterVolumeLevelScalar().ok()?;
         let muted = endpoint.GetMute().ok()?.as_bool();
         let pct = (scalar * 100.0).round().clamp(0.0, 100.0) as u8;
@@ -47,30 +43,11 @@ fn get_speaker_volume() -> Option<(u8, bool)> {
     }
 }
 
-/// WASAPI: get default capture (microphone) endpoint mute state
 #[cfg(target_os = "windows")]
-fn get_mic_muted() -> Option<bool> {
-    use windows::Win32::Media::Audio::{
-        eCapture, eConsole, IMMDeviceEnumerator, MMDeviceEnumerator,
-    };
-    use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
-    use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
-    };
-
-    unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        let enumerator: IMMDeviceEnumerator = CoCreateInstance(
-            &MMDeviceEnumerator,
-            None,
-            CLSCTX_INPROC_SERVER,
-        ).ok()?;
-
-        let device = enumerator.GetDefaultAudioEndpoint(eCapture, eConsole).ok()?;
-        let endpoint: IAudioEndpointVolume = device.Activate(CLSCTX_INPROC_SERVER, None).ok()?;
-        let muted = endpoint.GetMute().ok()?.as_bool();
-        Some(muted)
-    }
+fn read_mic_muted(
+    endpoint: &windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume,
+) -> Option<bool> {
+    unsafe { endpoint.GetMute().ok().map(|b| b.as_bool()) }
 }
 
 /// Sets the default capture endpoint's mute state without shelling out. The
@@ -113,40 +90,71 @@ pub fn start(app: AppHandle) {
     let last_mic_muted = Arc::new(AtomicU8::new(255)); // sentinel: uninitialized
 
     std::thread::spawn(move || {
+        #[cfg(target_os = "windows")]
+        let enumerator = unsafe {
+            use windows::Win32::Media::Audio::{IMMDeviceEnumerator, MMDeviceEnumerator};
+            use windows::Win32::System::Com::{
+                CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
+            };
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_INPROC_SERVER).ok()
+        };
+        #[cfg(target_os = "windows")]
+        let mut speaker_ep: Option<windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume> = None;
+        #[cfg(target_os = "windows")]
+        let mut mic_ep: Option<windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume> = None;
+        #[cfg(target_os = "windows")]
+        let mut ticks_since_rebind: u8 = 10;
+
         loop {
             std::thread::sleep(std::time::Duration::from_millis(500));
 
-            // ── Speaker volume + mute ──────────────────────────────────────
             #[cfg(target_os = "windows")]
-            if let Some((pct, muted)) = get_speaker_volume() {
-                let prev_vol = last_vol.load(Ordering::Relaxed);
-                let prev_muted = last_muted.load(Ordering::Relaxed);
-
-                // Capture the initial snapshot silently. A volume card should
-                // only appear after an actual user or system change.
-                if prev_vol == 255 {
-                    last_vol.store(pct, Ordering::Relaxed);
-                    last_muted.store(u8::from(muted), Ordering::Relaxed);
-                } else if prev_vol != pct || prev_muted != u8::from(muted) {
-                    last_vol.store(pct, Ordering::Relaxed);
-                    last_muted.store(u8::from(muted), Ordering::Relaxed);
-
-                    let _ = app.emit("volume-changed", VolumeChangedPayload {
-                        volume_pct: pct,
-                        muted,
-                    });
+            if let Some(ref enum_ref) = enumerator {
+                use windows::Win32::Media::Audio::{eCapture, eRender};
+                // Re-bind default audio endpoints every 5s (10 ticks) or on COM error to catch device switches.
+                if ticks_since_rebind >= 10 {
+                    speaker_ep = open_endpoint_volume(enum_ref, eRender);
+                    mic_ep = open_endpoint_volume(enum_ref, eCapture);
+                    ticks_since_rebind = 0;
+                } else {
+                    ticks_since_rebind += 1;
                 }
-            }
 
-            // ── Mic mute state ────────────────────────────────────────────
-            #[cfg(target_os = "windows")]
-            if let Some(mic_muted) = get_mic_muted() {
-                let prev = last_mic_muted.load(Ordering::Relaxed);
-                if prev == 255 {
-                    last_mic_muted.store(u8::from(mic_muted), Ordering::Relaxed);
-                } else if prev != u8::from(mic_muted) {
-                    last_mic_muted.store(u8::from(mic_muted), Ordering::Relaxed);
-                    let _ = app.emit("mic-status-changed", MicStatusPayload { muted: mic_muted });
+                let speaker_val = speaker_ep.as_ref().and_then(read_speaker_volume).or_else(|| {
+                    speaker_ep = open_endpoint_volume(enum_ref, eRender);
+                    speaker_ep.as_ref().and_then(read_speaker_volume)
+                });
+                if let Some((pct, muted)) = speaker_val {
+                    let prev_vol = last_vol.load(Ordering::Relaxed);
+                    let prev_muted = last_muted.load(Ordering::Relaxed);
+
+                    if prev_vol == 255 {
+                        last_vol.store(pct, Ordering::Relaxed);
+                        last_muted.store(u8::from(muted), Ordering::Relaxed);
+                    } else if prev_vol != pct || prev_muted != u8::from(muted) {
+                        last_vol.store(pct, Ordering::Relaxed);
+                        last_muted.store(u8::from(muted), Ordering::Relaxed);
+
+                        let _ = app.emit("volume-changed", VolumeChangedPayload {
+                            volume_pct: pct,
+                            muted,
+                        });
+                    }
+                }
+
+                let mic_val = mic_ep.as_ref().and_then(read_mic_muted).or_else(|| {
+                    mic_ep = open_endpoint_volume(enum_ref, eCapture);
+                    mic_ep.as_ref().and_then(read_mic_muted)
+                });
+                if let Some(mic_muted) = mic_val {
+                    let prev = last_mic_muted.load(Ordering::Relaxed);
+                    if prev == 255 {
+                        last_mic_muted.store(u8::from(mic_muted), Ordering::Relaxed);
+                    } else if prev != u8::from(mic_muted) {
+                        last_mic_muted.store(u8::from(mic_muted), Ordering::Relaxed);
+                        let _ = app.emit("mic-status-changed", MicStatusPayload { muted: mic_muted });
+                    }
                 }
             }
         }

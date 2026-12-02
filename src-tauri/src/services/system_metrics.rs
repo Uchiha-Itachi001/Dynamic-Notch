@@ -1,5 +1,4 @@
 use std::sync::{Mutex, OnceLock};
-use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 use crate::models::types::SystemMetrics;
 use windows::Win32::Foundation::FILETIME;
@@ -25,11 +24,6 @@ struct NetState {
     last_sent_speed: u64,
 }
 
-struct ConnectivityState {
-    checked_at: Option<Instant>,
-    reachable: bool,
-}
-
 static CPU_STATE: Mutex<CpuState> = Mutex::new(CpuState {
     last_idle: 0,
     last_kernel: 0,
@@ -45,10 +39,7 @@ static NET_STATE: Mutex<NetState> = Mutex::new(NetState {
     last_sent_speed: 0,
 });
 
-static CONNECTIVITY_STATE: Mutex<ConnectivityState> = Mutex::new(ConnectivityState {
-    checked_at: None,
-    reachable: false,
-});
+static DISK_CACHE: Mutex<Option<(Instant, (u32, u32))>> = Mutex::new(None);
 
 fn filetime_to_u64(ft: &FILETIME) -> u64 {
     ((ft.dwHighDateTime as u64) << 32) | (ft.dwLowDateTime as u64)
@@ -64,30 +55,6 @@ fn format_speed(bytes_per_sec: u64) -> String {
     } else {
         format!("{:.0} B/s", bytes_per_sec)
     }
-}
-
-fn has_internet_connection() -> bool {
-    let now = Instant::now();
-    if let Ok(state) = CONNECTIVITY_STATE.lock() {
-        if state.checked_at.is_some_and(|checked_at| now.duration_since(checked_at).as_secs() < 10) {
-            return state.reachable;
-        }
-    }
-
-    let reachable = ["1.1.1.1:443", "8.8.8.8:443"].iter().any(|address| {
-        address
-            .parse::<SocketAddr>()
-            .ok()
-            .and_then(|target| TcpStream::connect_timeout(&target, Duration::from_millis(600)).ok())
-            .is_some()
-    });
-
-    if let Ok(mut state) = CONNECTIVITY_STATE.lock() {
-        state.checked_at = Some(now);
-        state.reachable = reachable;
-    }
-
-    reachable
 }
 
 fn get_network_speeds() -> (u64, u64, String, String, String) {
@@ -135,7 +102,8 @@ fn get_network_speeds() -> (u64, u64, String, String, String) {
         }
     }
 
-    let net_type = if (has_wifi_up || has_ethernet_up) && has_internet_connection() {
+    // Derive online state from Windows route table + UP interface without blocking TCP dials.
+    let net_type = if has_best_if && (has_wifi_up || has_ethernet_up) {
         if let Some(t) = best_if_type {
             t
         } else if has_wifi_up {
@@ -286,26 +254,39 @@ pub fn get_system_metrics() -> SystemMetrics {
     let (net_recv_speed_bps, net_sent_speed_bps, net_recv_formatted, net_sent_formatted, net_type) =
         get_network_speeds();
 
-    // Storage statistics for primary system drive (C:\)
-    let dir_w: [u16; 4] = [b'C' as u16, b':' as u16, b'\\' as u16, 0];
-    let mut free_bytes_avail = 0u64;
-    let mut total_bytes = 0u64;
-    let mut total_free_bytes = 0u64;
-    let (storage_used_gb, storage_total_gb) = unsafe {
-        use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
-        use windows::core::PCWSTR;
-        if GetDiskFreeSpaceExW(
-            PCWSTR(dir_w.as_ptr()),
-            Some(&mut free_bytes_avail),
-            Some(&mut total_bytes),
-            Some(&mut total_free_bytes),
-        ).is_ok() && total_bytes > 0 {
-            let total_gb = (total_bytes / (1024 * 1024 * 1024)) as u32;
-            let free_gb = (total_free_bytes / (1024 * 1024 * 1024)) as u32;
-            let used_gb = total_gb.saturating_sub(free_gb);
-            (used_gb, total_gb)
+    // Storage statistics for primary system drive (C:\), cached for 60s
+    let (storage_used_gb, storage_total_gb) = {
+        let cached = DISK_CACHE.lock().ok().and_then(|guard| {
+            guard.and_then(|(at, vals)| (now.duration_since(at) < Duration::from_secs(60)).then_some(vals))
+        });
+        if let Some(vals) = cached {
+            vals
         } else {
-            (229, 512)
+            let dir_w: [u16; 4] = [b'C' as u16, b':' as u16, b'\\' as u16, 0];
+            let mut free_bytes_avail = 0u64;
+            let mut total_bytes = 0u64;
+            let mut total_free_bytes = 0u64;
+            let vals = unsafe {
+                use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+                use windows::core::PCWSTR;
+                if GetDiskFreeSpaceExW(
+                    PCWSTR(dir_w.as_ptr()),
+                    Some(&mut free_bytes_avail),
+                    Some(&mut total_bytes),
+                    Some(&mut total_free_bytes),
+                ).is_ok() && total_bytes > 0 {
+                    let total_gb = (total_bytes / (1024 * 1024 * 1024)) as u32;
+                    let free_gb = (total_free_bytes / (1024 * 1024 * 1024)) as u32;
+                    let used_gb = total_gb.saturating_sub(free_gb);
+                    (used_gb, total_gb)
+                } else {
+                    (229, 512)
+                }
+            };
+            if let Ok(mut guard) = DISK_CACHE.lock() {
+                *guard = Some((now, vals));
+            }
+            vals
         }
     };
 
