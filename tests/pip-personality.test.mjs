@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createAttentionTracker, INITIAL_ATTENTION, PIP_SLEEP_AFTER_MS } from "../src/companion/attention.ts";
 import { createPipBehavior } from "../src/companion/behavior.ts";
+import { resolvePipTheme } from "../src/services/companionSettings.ts";
 
 test("attention tracker detects gaze jump, petting reversals, and pre-sleep drowsiness", () => {
   const track = createAttentionTracker(0);
@@ -158,4 +159,11 @@ test("behavior engine triggers unplugged eye reaction only on true -> false char
   decide(2000, false, INITIAL_ATTENTION, false, { charging: true });
   const unplugged = decide(3000, false, INITIAL_ATTENTION, false, { charging: false });
   assert.equal(unplugged.action, "unplugged");
+});
+
+test("resolvePipTheme switches Pip to EMO eyes only when One UI island is active", () => {
+  assert.equal(resolvePipTheme("island", "oneui"), "emo");
+  assert.equal(resolvePipTheme("island", "ios"), "ios");
+  assert.equal(resolvePipTheme("notch", "ios"), "ios");
+  assert.equal(resolvePipTheme("notch", "oneui"), "ios");
 });

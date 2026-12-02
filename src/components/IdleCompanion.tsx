@@ -1,16 +1,26 @@
 import { useRef, type CSSProperties } from "react";
 import { usePipBehavior } from "../companion/usePipBehavior";
 import { usePipAttention } from "../companion/usePipAttention";
+import type { PipTheme } from "../services/companionSettings";
 import "../styles/idle-companion.css";
+
+export type { PipTheme };
 
 export interface IdleCompanionProps {
   hovered: boolean;
   dragOver?: boolean;
   charging?: boolean;
   cpuHot?: boolean;
+  theme?: PipTheme;
 }
 
-export function IdleCompanion({ hovered, dragOver = false, charging = false, cpuHot = false }: IdleCompanionProps) {
+export function IdleCompanion({
+  hovered,
+  dragOver = false,
+  charging = false,
+  cpuHot = false,
+  theme = "ios",
+}: IdleCompanionProps) {
   const face = useRef<HTMLSpanElement>(null);
   const { attention, sleeping } = usePipAttention(face);
   const beat = usePipBehavior(hovered, sleeping, attention, { dragOver, charging, cpuHot });
@@ -24,6 +34,7 @@ export function IdleCompanion({ hovered, dragOver = false, charging = false, cpu
     <span
       ref={face}
       className="idle-companion"
+      data-pip-theme={theme}
       data-sleeping={sleeping}
       data-pip-mood={sleeping ? "sleeping" : beat.mood}
       role="img"

@@ -17,7 +17,7 @@ import {
   Check,
   Shield,
   Layers,
-  Smartphone,
+  Shapes,
 } from "lucide-react";
 import { tauriBridge } from "../services/tauriBridge";
 import { useSystemMetrics } from "../hooks/useSystemMetrics";
@@ -286,11 +286,11 @@ export function SettingsWindow() {
                 <div className="settings-row">
                   <div className="settings-row-left">
                     <div className="settings-icon-squircle gradient-cyan">
-                      <Smartphone size={16} strokeWidth={2.4} />
+                      <Shapes size={16} strokeWidth={2.4} />
                     </div>
                     <div className="settings-row-info">
-                      <span className="settings-row-title">Island Version</span>
-                      <span className="settings-row-desc">Switch between iOS circular pill and Samsung One UI wider squircle style.</span>
+                      <span className="settings-row-title">Island Shape</span>
+                      <span className="settings-row-desc">Switch between a rounded capsule pill and a wider squircle pill.</span>
                     </div>
                   </div>
                   <div className="settings-row-right">
@@ -300,14 +300,14 @@ export function SettingsWindow() {
                         onClick={() => handleChangeIslandTheme("ios")}
                         type="button"
                       >
-                        iOS
+                        Capsule
                       </button>
                       <button
                         className={`settings-segmented-btn ${islandTheme === "oneui" ? "settings-segmented-btn--active" : ""}`}
                         onClick={() => handleChangeIslandTheme("oneui")}
                         type="button"
                       >
-                        One UI
+                        Squircle
                       </button>
                     </div>
                   </div>

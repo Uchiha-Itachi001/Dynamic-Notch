@@ -18,7 +18,7 @@ import { CaptureCard, FocusCard, ToolPreview, TOOL_PAGES, type Tool, type ToolPa
 import { useFocusTimer } from "../hooks/useFocusTimer";
 import { useQuickCapture } from "../hooks/useQuickCapture";
 import { useNotchPageSwipe } from "../hooks/useNotchPageSwipe";
-import { parseCompanionDelay, readCompanionDelay } from "../services/companionSettings";
+import { parseCompanionDelay, readCompanionDelay, resolvePipTheme } from "../services/companionSettings";
 import "../styles/notch-surface.css";
 
 const ART_PLACEHOLDER = "/albumcover-placeholder.png";
@@ -1459,6 +1459,7 @@ export const DynamicNotch: React.FC = () => {
             dragOver={isTextDragOver}
             charging={isCharging}
             cpuHot={cpuPct >= 80}
+            theme={resolvePipTheme(displayStyle, islandTheme)}
           />
         ) : (
           <>
