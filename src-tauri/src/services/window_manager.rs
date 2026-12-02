@@ -1,5 +1,5 @@
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 use tauri::{AppHandle, Emitter};
 use super::notch_geometry::{NotchRegion, polygon_contains};
@@ -35,7 +35,13 @@ static IS_EXPANDED: AtomicBool = AtomicBool::new(false);
 static IS_PEEK: AtomicBool = AtomicBool::new(false);
 static IS_FULLSCREEN_SUPPRESSED: AtomicBool = AtomicBool::new(false);
 static IS_HOVERED: AtomicBool = AtomicBool::new(false);
-static NOTCH_REGIONS: Mutex<Vec<NotchRegion>> = Mutex::new(Vec::new());
+struct SurfaceGeometry {
+    region: NotchRegion,
+    scale: f64,
+    hit_polygons: OnceLock<Vec<Vec<(i32, i32)>>>,
+}
+
+static NOTCH_REGIONS: Mutex<Vec<SurfaceGeometry>> = Mutex::new(Vec::new());
 static REGION_UPDATE_LOCK: Mutex<()> = Mutex::new(());
 static HOVER_WATCHER_ACTIVE: AtomicBool = AtomicBool::new(false);
 static PEEK_VKEY: AtomicU16 = AtomicU16::new(VK_SHIFT.0);
@@ -170,7 +176,9 @@ pub fn set_regions(regions: Vec<NotchRegion>, scale_factor: f64) -> Result<(), S
     if let Ok(mut config) = NOTCH_CONFIG.lock() {
         if let Some(config) = config.as_mut() { config.scale_factor = scale_factor; }
     }
-    *NOTCH_REGIONS.lock().map_err(|_| "Notch geometry lock unavailable")? = regions;
+    *NOTCH_REGIONS.lock().map_err(|_| "Notch geometry lock unavailable")? = regions.into_iter()
+        .map(|region| SurfaceGeometry { region, scale: scale_factor, hit_polygons: OnceLock::new() })
+        .collect();
     update_region();
     Ok(())
 }
@@ -205,16 +213,17 @@ fn cursor_over_surface(pt: POINT) -> bool {
     let Some(config) = config else { return false; };
     let x = pt.x - config.monitor_x;
     let y = pt.y - config.monitor_y;
-    let lx = x as f64 / config.scale_factor;
-    let ly = y as f64 / config.scale_factor;
-    NOTCH_REGIONS.lock().map(|regions| regions.iter().any(|region| {
+    NOTCH_REGIONS.lock().map(|regions| regions.iter().any(|surface| {
+        let region = &surface.region;
+        let lx = x as f64 / surface.scale;
+        let ly = y as f64 / surface.scale;
         // Fast AABB reject avoids heap Vec allocation and corner trig when cursor is away from the notch.
         if lx < region.x - region.ear_size - 2.0 || lx > region.x + region.width + region.ear_size + 2.0
             || ly < region.y - 2.0 || ly > region.y + region.height + 2.0
         {
             return false;
         }
-        region.polygons(config.scale_factor).iter().any(|polygon| polygon_contains(polygon, x, y))
+        surface.hit_polygons.get_or_init(|| region.polygons(surface.scale)).iter().any(|polygon| polygon_contains(polygon, x, y))
     })).unwrap_or(false)
 }
 
@@ -272,6 +281,7 @@ fn run_peek_watcher(app: AppHandle) {
 pub fn set_fullscreen_suppressed(suppressed: bool) {
     let prev = IS_FULLSCREEN_SUPPRESSED.swap(suppressed, Ordering::Relaxed);
     if prev != suppressed {
+        super::audio_levels::wake_capture_worker();
         update_region();
         if let Some(hwnd) = get_notch_hwnd() {
             unsafe { let _ = ShowWindow(hwnd, if suppressed { SW_HIDE } else { SW_SHOWNOACTIVATE }); }
@@ -313,7 +323,7 @@ pub fn update_region() {
         if !hidden {
             if let Ok(regions) = NOTCH_REGIONS.lock() {
                 for surface in regions.iter() {
-                    for polygon in surface.clip_polygons(config.scale_factor) {
+                    for polygon in surface.region.clip_polygons(surface.scale) {
                         let points: Vec<POINT> = polygon.into_iter().map(|(x, y)| POINT { x, y }).collect();
                         let part = CreatePolygonRgn(&points, ALTERNATE);
                         let _ = CombineRgn(Some(region), Some(region), Some(part), RGN_OR);

@@ -76,7 +76,7 @@ const MediaScrubber: React.FC<{
   durationSec: number;
   onSeek: (seconds: number) => void;
 }> = ({ active, durationSec, onSeek }) => {
-  const progress = useMediaProgress();
+  const progress = useMediaProgress(active);
   const duration = progress.durationSec > 0 ? progress.durationSec : durationSec;
   const currentSec = duration > 0
     ? Math.min(duration, Math.max(0, progress.currentSec || 0))
@@ -88,7 +88,7 @@ const MediaScrubber: React.FC<{
   }, [duration]);
 
   // Paint seeks/pauses before the browser displays the next frame.
-  useLayoutEffect(paintProgress, [paintProgress, progress.progressPercent, progress.isPlaying, active]);
+  useLayoutEffect(() => { if (active) paintProgress(); }, [paintProgress, progress.progressPercent, progress.isPlaying, active]);
   useEffect(() => {
     if (!active || !progress.isPlaying || duration <= 0) return;
     let frame = 0;
@@ -245,7 +245,6 @@ export const DynamicNotch: React.FC = () => {
     liveMedia,
     dynamicTheme,
     isPlaying: activeIsPlaying,
-    currentSec: activeCurrentSec,
     durationSec: activeDuration,
     hasLiveMedia,
     togglePlay: handleTogglePlay,
@@ -731,7 +730,7 @@ export const DynamicNotch: React.FC = () => {
         if (e.key === "ArrowRight") {
           e.preventDefault();
           if (e.shiftKey) {
-            seekTrack(Math.min(activeDuration, activeCurrentSec + 5));
+            seekTrack(Math.min(activeDuration, Math.floor(getMediaPlaybackPosition()) + 5));
           } else {
             handleNextTrack();
           }
@@ -741,7 +740,7 @@ export const DynamicNotch: React.FC = () => {
         if (e.key === "ArrowLeft") {
           e.preventDefault();
           if (e.shiftKey) {
-            seekTrack(Math.max(0, activeCurrentSec - 5));
+            seekTrack(Math.max(0, Math.floor(getMediaPlaybackPosition()) - 5));
           } else {
             handlePrevTrack();
           }
@@ -768,13 +767,13 @@ export const DynamicNotch: React.FC = () => {
 
         if (e.key === "j" || e.key === "J") {
           e.preventDefault();
-          seekTrack(Math.max(0, activeCurrentSec - 5));
+          seekTrack(Math.max(0, Math.floor(getMediaPlaybackPosition()) - 5));
           return;
         }
 
         if (e.key === "l" || e.key === "L") {
           e.preventDefault();
-          seekTrack(Math.min(activeDuration, activeCurrentSec + 5));
+          seekTrack(Math.min(activeDuration, Math.floor(getMediaPlaybackPosition()) + 5));
           return;
         }
       }
@@ -798,7 +797,7 @@ export const DynamicNotch: React.FC = () => {
       window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("keyup", handleKeyUp);
     };
-  }, [hasMediaSession, handleTogglePlay, handleNextTrack, handlePrevTrack, triggerVolumeStep, toggleMute, seekTrack, activeDuration, activeCurrentSec, peekKey]);
+  }, [hasMediaSession, handleTogglePlay, handleNextTrack, handlePrevTrack, triggerVolumeStep, toggleMute, seekTrack, activeDuration, peekKey]);
 
   // ── Theme helpers ─────────────────────────────────────────────────────────
   const fallbackTheme = getTrackColor(activeTitle, activeArtist);
@@ -984,7 +983,7 @@ export const DynamicNotch: React.FC = () => {
     : compactTool ? "dynamic-notch--compact dynamic-notch--compact-tool"
     : showMediaCompact ? "dynamic-notch--activity" : "dynamic-notch--compact";
   const wrapperRef = useRef<HTMLDivElement>(null);
-  useAudioLevels(wrapperRef, hasLiveMedia && activeIsPlaying);
+  useAudioLevels(wrapperRef, showMediaSurface && hasLiveMedia && activeIsPlaying);
   useNotchRegion(wrapperRef, `${surfaceKey}-${displayStyle}-${islandTheme}-${volumeFeedbackVisible}-${stylePhase}-${showDetachedBluetooth}`);
 
   return (

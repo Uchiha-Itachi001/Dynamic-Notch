@@ -1,8 +1,8 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, lazy, Suspense } from "react";
 import "./styles/tokens.css";
 import "./styles/island.css";
-import { DynamicNotch } from "./components/DynamicNotch";
-import { SettingsWindow } from "./components/SettingsWindow";
+const DynamicNotch = lazy(() => import("./components/DynamicNotch").then(m => ({ default: m.DynamicNotch })));
+const SettingsWindow = lazy(() => import("./components/SettingsWindow").then(m => ({ default: m.SettingsWindow })));
 
 export default function App() {
   const [isSettings, setIsSettings] = useState<boolean>(() => {
@@ -18,12 +18,12 @@ export default function App() {
   }, []);
 
   if (isSettings) {
-    return <SettingsWindow />;
+    return <Suspense fallback={null}><SettingsWindow /></Suspense>;
   }
 
   return (
     <div id="notch-app-root">
-      <DynamicNotch />
+      <Suspense fallback={null}><DynamicNotch /></Suspense>
     </div>
   );
 }

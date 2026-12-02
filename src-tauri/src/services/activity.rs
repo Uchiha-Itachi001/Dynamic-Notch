@@ -52,10 +52,11 @@ fn newest_partial_download() -> Option<DownloadSample> {
 
     for entry in fs::read_dir(directory).ok()?.flatten() {
         let path = entry.path();
-        if !path.is_file() || !is_partial_download(&path) {
+        if !is_partial_download(&path) {
             continue;
         }
-        let metadata = entry.metadata().ok()?;
+        let Ok(metadata) = entry.metadata() else { continue };
+        if !metadata.is_file() { continue; }
         let sample = DownloadSample {
             filename: display_name(&path),
             path,
@@ -87,12 +88,13 @@ pub fn start(app: AppHandle) {
             }
         }
 
-        let mut dir_watch: Option<DirWatch> = downloads_dir().and_then(|dir| {
+        let open_watch = || downloads_dir().and_then(|dir| {
             let wide: Vec<u16> = dir.as_os_str().encode_wide().chain(Some(0)).collect();
             let flags = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE;
             unsafe { FindFirstChangeNotificationW(PCWSTR(wide.as_ptr()), false, flags).ok() }.map(DirWatch)
         });
 
+        let mut dir_watch = open_watch();
         let mut prior_sizes: HashMap<PathBuf, (u64, Instant)> = HashMap::new();
         let mut last_download_path: Option<PathBuf> = None;
 
@@ -131,12 +133,18 @@ pub fn start(app: AppHandle) {
                     });
                 }
                 if let Some(ref watch) = dir_watch {
-                    let signaled = unsafe { WaitForSingleObject(watch.0, 5000) == WAIT_OBJECT_0 };
-                    if signaled && unsafe { FindNextChangeNotification(watch.0).is_err() } {
-                        dir_watch = None;
+                    let status = unsafe { WaitForSingleObject(watch.0, 60_000) };
+                    if status == WAIT_OBJECT_0 {
+                        if unsafe { FindNextChangeNotification(watch.0).is_err() } {
+                            dir_watch = open_watch();
+                        }
+                    } else {
+                        // Periodically rebind in case Downloads was moved or recreated.
+                        dir_watch = open_watch();
                     }
                 } else {
                     std::thread::sleep(Duration::from_millis(3000));
+                    dir_watch = open_watch();
                 }
             }
         }

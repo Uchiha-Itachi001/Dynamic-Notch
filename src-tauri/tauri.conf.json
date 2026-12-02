@@ -27,6 +27,7 @@
       },
       {
         "label": "settings",
+        "create": false,
         "title": "Notch Settings",
         "url": "index.html#settings",
         "width": 840,

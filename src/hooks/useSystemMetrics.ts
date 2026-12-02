@@ -23,6 +23,7 @@ const DEFAULT_METRICS: SystemMetrics = {
 
 let currentMetrics: SystemMetrics = DEFAULT_METRICS;
 const listeners = new Map<(metrics: SystemMetrics) => void, number>();
+let fetching = false;
 let pollTimer: number | null = null;
 let activePollIntervalMs: number | null = null;
 
@@ -56,6 +57,8 @@ function fetchAndUpdate() {
     return;
   }
 
+  if (fetching) return;
+  fetching = true;
   tauriBridge
     .getSystemMetrics()
     .then((metrics) => {
@@ -65,7 +68,8 @@ function fetchAndUpdate() {
         listeners.forEach((_, fn) => fn(metrics));
       }
     })
-    .catch(console.error);
+    .catch(console.error)
+    .finally(() => { fetching = false; });
 }
 
 function syncPolling() {

@@ -1,5 +1,5 @@
 import { RefObject, useEffect } from "react";
-import { isTauri } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { tauriBridge } from "../services/tauriBridge";
 
 // Update inherited CSS variables without rendering the whole island at 30 Hz.
@@ -16,8 +16,12 @@ export function useAudioLevels(root: RefObject<HTMLDivElement | null>, playing: 
       element.style.setProperty(`--audio-bar-${index}`, String(0.2 + level * 0.8));
     });
     const reset = () => { levels.fill(0); paint(); };
+    if (!isTauri()) return;
+    if (!playing) {
+      void invoke("set_equalizer_active", { active: false }).catch(console.error);
+      return;
+    }
     reset();
-    if (!playing || !isTauri()) return;
 
     void tauriBridge.onAudioOutputBands((sample) => {
       if (disposed) return;
@@ -29,12 +33,16 @@ export function useAudioLevels(root: RefObject<HTMLDivElement | null>, playing: 
       staleTimer = window.setTimeout(reset, 220);
     }).then((stop) => {
       if (disposed) stop();
-      else unlisten = stop;
+      else {
+        unlisten = stop;
+        void invoke("set_equalizer_active", { active: true }).catch(console.error);
+      }
     }).catch(() => { if (!disposed) reset(); });
 
     return () => {
       disposed = true;
       unlisten?.();
+      void invoke("set_equalizer_active", { active: false }).catch(console.error);
       window.clearTimeout(staleTimer);
       reset();
     };

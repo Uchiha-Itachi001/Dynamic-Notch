@@ -154,7 +154,7 @@ function notifyProgressListeners() {
 }
 
 function updatePlaybackTicker() {
-  if (currentState.isPlaying && currentState.hasLiveMedia && currentState.durationSec > 0) {
+  if (progressListeners.size > 0 && currentState.isPlaying && currentState.hasLiveMedia && currentState.durationSec > 0) {
     if (progressTimer === null) {
       progressTimer = window.setInterval(() => {
         if (!currentState.isPlaying || !currentState.hasLiveMedia || currentState.durationSec <= 0) {
@@ -169,16 +169,14 @@ function updatePlaybackTicker() {
         const exactSec = getMediaPlaybackPosition();
         const pct = duration > 0 ? Math.min(100, Math.max(0, (exactSec / duration) * 100)) : 0;
 
-        const previousCurrentSec = currentState.currentSec;
+        if (Math.floor(exactSec) === currentState.currentSec) return;
         currentState = {
           ...currentState,
           currentSec: Math.floor(exactSec),
           progressPercent: pct,
         };
         notifyProgressListeners();
-        if (currentState.currentSec !== previousCurrentSec) {
-          notifyListeners();
-        }
+
       }, PROGRESS_TICK_MS);
     }
   } else {
@@ -523,7 +521,7 @@ export function useMediaSession(enabled: boolean = true) {
   };
 }
 
-export function useMediaProgress(): MediaProgressState {
+export function useMediaProgress(active: boolean): MediaProgressState {
   const [progress, setProgress] = useState<MediaProgressState>({
     isPlaying: currentState.isPlaying,
     currentSec: currentState.currentSec,
@@ -533,18 +531,22 @@ export function useMediaProgress(): MediaProgressState {
   });
 
   useEffect(() => {
+    if (!active) return;
     progressListeners.add(setProgress);
+    updatePlaybackTicker();
+    const position = getMediaPlaybackPosition();
     setProgress({
       isPlaying: currentState.isPlaying,
-      currentSec: currentState.currentSec,
+      currentSec: position,
       durationSec: currentState.durationSec,
-      progressPercent: currentState.progressPercent,
+      progressPercent: currentState.durationSec > 0 ? position / currentState.durationSec * 100 : 0,
       hasLiveMedia: currentState.hasLiveMedia,
     });
     return () => {
       progressListeners.delete(setProgress);
+      updatePlaybackTicker();
     };
-  }, []);
+  }, [active]);
 
   return progress;
 }

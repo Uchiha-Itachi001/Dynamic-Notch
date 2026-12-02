@@ -32,21 +32,24 @@ struct FftTables {
 
 static FFT_TABLES: OnceLock<FftTables> = OnceLock::new();
 static AUDIO_ACTIVE: AtomicBool = AtomicBool::new(false);
-static AUDIO_GATE: OnceLock<(Mutex<bool>, Condvar)> = OnceLock::new();
+static AUDIO_GATE: OnceLock<(Mutex<()>, Condvar)> = OnceLock::new();
 
-fn gate() -> &'static (Mutex<bool>, Condvar) {
-    AUDIO_GATE.get_or_init(|| (Mutex::new(false), Condvar::new()))
+fn gate() -> &'static (Mutex<()>, Condvar) {
+    AUDIO_GATE.get_or_init(|| (Mutex::new(()), Condvar::new()))
 }
 
-pub fn set_active(active: bool) {
+#[tauri::command]
+pub fn set_equalizer_active(active: bool) {
     let prev = AUDIO_ACTIVE.swap(active, Ordering::Relaxed);
     if prev != active {
-        let (lock, cvar) = gate();
-        if let Ok(mut guard) = lock.lock() {
-            *guard = active;
-            cvar.notify_all();
-        }
+        wake_capture_worker();
     }
+}
+
+pub fn wake_capture_worker() {
+    let (lock, cvar) = gate();
+    let _guard = lock.lock().unwrap_or_else(|p| p.into_inner());
+    cvar.notify_one();
 }
 
 fn should_capture() -> bool {
@@ -129,6 +132,7 @@ unsafe fn watch(app: &AppHandle, enumerator: &IMMDeviceEnumerator, device: IMMDe
 
     let mut samples = VecDeque::with_capacity(WINDOW);
     let mut previous = [0.; 6];
+    let device_id = endpoint_id(&device)?;
     let mut check_device = Instant::now() + Duration::from_secs(1);
     loop {
         if !should_capture() {
@@ -138,7 +142,7 @@ unsafe fn watch(app: &AppHandle, enumerator: &IMMDeviceEnumerator, device: IMMDe
         if Instant::now() >= check_device {
             // Compare immutable endpoint IDs; enumeration may return a new COM object.
             let current = enumerator.GetDefaultAudioEndpoint(eRender, eConsole)?;
-            if endpoint_id(&current)? != endpoint_id(&device)? {
+            if endpoint_id(&current)? != device_id {
                 return Ok(());
             }
             check_device = Instant::now() + Duration::from_secs(1);
@@ -199,23 +203,8 @@ pub fn start(app: AppHandle) {
         loop {
             {
                 let (lock, cvar) = gate();
-                if let Ok(mut guard) = lock.lock() {
-                    while !should_capture() {
-                        if !AUDIO_ACTIVE.load(Ordering::Relaxed) {
-                            *guard = false;
-                            guard = match cvar.wait(guard) {
-                                Ok(g) => g,
-                                Err(p) => p.into_inner(),
-                            };
-                        } else {
-                            let (g, _) = match cvar.wait_timeout(guard, Duration::from_millis(250)) {
-                                Ok(res) => res,
-                                Err(p) => p.into_inner(),
-                            };
-                            guard = g;
-                        }
-                    }
-                }
+                let guard = lock.lock().unwrap_or_else(|p| p.into_inner());
+                drop(cvar.wait_while(guard, |_| !should_capture()).unwrap_or_else(|p| p.into_inner()));
             }
             let result = (|| -> windows::core::Result<()> {
                 let enumerator: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_INPROC_SERVER)?;

@@ -88,7 +88,14 @@ export function SettingsWindow() {
   });
 
   // Live telemetry for previewing hardware status
-  const systemMetrics = useSystemMetrics(activeTab === "hardware");
+  const [visible, setVisible] = useState(() => !document.hidden);
+  useEffect(() => {
+    const update = () => setVisible(!document.hidden);
+    document.addEventListener("visibilitychange", update);
+    update();
+    return () => document.removeEventListener("visibilitychange", update);
+  }, []);
+  const systemMetrics = useSystemMetrics(visible && activeTab === "hardware");
 
   // Load auto-start state from backend on mount
   useEffect(() => {

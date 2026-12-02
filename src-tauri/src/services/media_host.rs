@@ -1181,7 +1181,6 @@ pub fn notify_media_changed() {
     if let Some(app) = app_opt {
         use tauri::Emitter;
         let session = get_current_media_session();
-        super::audio_levels::set_active(session.as_ref().is_some_and(|s| s.is_playing));
         let _ = app.emit("media-session-updated", session);
     }
 }
@@ -1210,7 +1209,6 @@ pub fn start_watcher(app: tauri::AppHandle) {
 
             use tauri::Emitter;
             if let Some(session) = get_current_media_session() {
-                super::audio_levels::set_active(session.is_playing);
                 let session_key = format!("{}::{}::{}", session.title, session.artist, session.duration_sec);
                 let changed = session_key != last_session_key
                     || session.is_playing != last_is_playing;
@@ -1221,7 +1219,6 @@ pub fn start_watcher(app: tauri::AppHandle) {
                     let _ = app.emit("media-session-updated", Some(&session));
                 }
             } else {
-                super::audio_levels::set_active(false);
                 if !last_session_key.is_empty() || last_is_playing {
                     last_session_key.clear();
                     last_is_playing = false;

@@ -2,6 +2,7 @@ import { notchStorage } from "./notchStorage.ts";
 import { TrackColorTheme } from "../types";
 
 const MAX_MEM_CACHE = 80;
+const MAX_ART_CHARACTERS = 12_000_000;
 const MAX_PERSISTED_ENTRIES = 50;
 const STORAGE_KEY = "notch_album_art_cache_v1";
 const STORAGE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -85,6 +86,14 @@ function cacheArtwork(key: string, artwork: string): void {
   artCache.delete(key);
   artCache.set(key, artwork);
   trimCache(artCache, MAX_MEM_CACHE);
+  // Base64 covers can be several megabytes each. Preserve the most recent covers.
+  let characters = 0;
+  for (const value of artCache.values()) characters += value.length;
+  for (const [oldKey, value] of artCache) {
+    if (characters <= MAX_ART_CHARACTERS) break;
+    artCache.delete(oldKey);
+    characters -= value.length;
+  }
 
   if (artwork.startsWith("https://")) {
     persistToStorage(key, artwork);

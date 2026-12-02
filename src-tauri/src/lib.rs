@@ -58,6 +58,7 @@ pub fn run() {
             commands::window::exit_app,
             commands::window::open_settings_window,
             commands::window::broadcast_setting_change,
+            services::audio_levels::set_equalizer_active,
             services::pip_attention::get_pip_attention,
         ])
         .on_window_event(|window, event| {
