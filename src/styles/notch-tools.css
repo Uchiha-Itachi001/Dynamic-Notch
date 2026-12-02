@@ -537,6 +537,20 @@
   font-size: 12px;
   font-weight: 700;
 }
+.notch-tool-label-area {
+  position: absolute;
+  inset: 0 0 0 calc(var(--tool-badge-w) + 8px);
+  overflow: hidden;
+  transition: left var(--surface-duration, 460ms) var(--surface-spring);
+}
+.notch-tool-label-area:has(.notch-tool-shared-expanded-left) { left: 0; }
+.notch-tool-label-area .notch-tool-shared-title,
+.notch-tool-label-area .notch-tool-shared-compact-text { max-width: 100%; }
+.notch-tool-layout--expanded .notch-tool-label-area .notch-tool-shared-title { left: 0; }
+.notch-tool-label-area .notch-tool-shared-title {
+  transition-duration: 300ms, 300ms, 240ms, 120ms;
+  transition-timing-function: ease-out, ease-out, ease, ease;
+}
 .notch-tool-shared-title--hidden {
   opacity: 0;
   pointer-events: none;
@@ -669,3 +683,5 @@
   .notch-tool-shared-icon-alt .notch-focus-celebration,
   .notch-tool-shared-icon-alt .notch-focus-celebration i { animation: none !important; }
 }
+
+.notch-tool-badge--files { background:linear-gradient(145deg,#449eff,#1766dc); color:white; }

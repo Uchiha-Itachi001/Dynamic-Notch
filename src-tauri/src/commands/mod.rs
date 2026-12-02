@@ -3,3 +3,4 @@ pub mod media;
 pub mod metrics;
 pub mod system;
 pub mod window;
+pub mod shortcuts;

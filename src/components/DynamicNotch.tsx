@@ -13,7 +13,7 @@ import { NotchContent, type PageSlide } from "./NotchContent";
 import { useNotchRegion } from "../hooks/useNotchRegion";
 import { useAudioLevels } from "../hooks/useAudioLevels";
 import { IdleCompanion } from "./IdleCompanion";
-import { CalendarCard, CaptureCard, FocusCard, ToolBadge, TOOL_PAGES, type CompactTool, type ToolPage } from "./NotchTools";
+import { SharedToolShell, ToolNav, CalendarCard, CaptureCard, FocusCard, ToolBadge, TOOL_PAGES, type CompactTool, type ToolPage } from "./NotchTools";
 import { useFocusTimer } from "../hooks/useFocusTimer";
 import { useQuickCapture } from "../hooks/useQuickCapture";
 import {
@@ -155,6 +155,8 @@ const CompactClock: React.FC = React.memo(() => {
   );
 });
 
+const FileHub = React.lazy(() => import("./Shortcuts"));
+
 export const DynamicNotch: React.FC = () => {
   const [companionDelay, setCompanionDelay] = useState(readCompanionDelay);
   const [companionReady, setCompanionReady] = useState(false);
@@ -283,6 +285,15 @@ export const DynamicNotch: React.FC = () => {
   const [pageSlide, setPageSlide] = useState<PageSlide | null>(null);
   const previousHomeCard = useRef<HomeCard | null>(null);
   const focusTimer = useFocusTimer();
+  const [hubFiles, setHubFiles] = useState<File[] | null>(null);
+  const openHub = (files: File[] = []) => {
+    clearSurfaceTimers();
+    setIsHoverExpanded(false);
+    setExpandedType("files");
+    setCompactPage("files");
+    setHubFiles(files);
+  };
+  useEffect(() => { if (expandedType !== "files") setHubFiles(null); }, [expandedType]);
   const capture = useQuickCapture();
   const [isTextDragOver, setIsTextDragOver] = useState(false);
   const [splitViewMode, setSplitViewMode] = useState<"media_main" | "bt_main">("media_main");
@@ -556,8 +567,8 @@ export const DynamicNotch: React.FC = () => {
   const lastWheelTimeRef = useRef<number>(0);
   const finishingPreview = focusTimer.showCompletion && compactPage === "home" && expandedType === null && !volumeFeedbackVisible;
   const activeCompactPage: CompactSwipePage = finishingPreview ? "focus" : compactPage;
-  const activeToolPage: ToolPage = expandedType === "focus" || expandedType === "capture" ? expandedType
-    : expandedType === null && (activeCompactPage === "focus" || activeCompactPage === "capture") ? activeCompactPage : "home";
+  const activeToolPage: ToolPage = expandedType === "focus" || expandedType === "capture" || expandedType === "files" ? expandedType
+    : expandedType === null && (activeCompactPage === "focus" || activeCompactPage === "capture" || activeCompactPage === "files") ? activeCompactPage : "home";
 
   // Clear compact idle override when the active media session ends.
   useEffect(() => {
@@ -609,7 +620,7 @@ export const DynamicNotch: React.FC = () => {
     clearSurfaceTimers();
     if (expandedType === null) return;
     setIsHoverExpanded(false);
-    if (expandedType !== "focus" && expandedType !== "capture" && expandedType !== "calendar") {
+    if (expandedType !== "focus" && expandedType !== "files" && expandedType !== "capture" && expandedType !== "calendar") {
       previousHomeCard.current = expandedType;
     }
     setExpandedType(page === "home" ? resolveHomeCard() : page);
@@ -630,10 +641,10 @@ export const DynamicNotch: React.FC = () => {
     if (next === expandedType) return;
     clearSurfaceTimers();
     setPageSlide({ from: slideFrom });
-    setCompactPage(next === "calendar" || next === "focus" || next === "capture" ? next : "home");
+    setCompactPage(next === "calendar" || next === "focus" || next === "capture" || next === "files" ? next : "home");
     focusTimer.dismissCompletion();
     setIsHoverExpanded(false);
-    if (expandedType !== "focus" && expandedType !== "capture" && expandedType !== "calendar") {
+    if (expandedType !== "focus" && expandedType !== "files" && expandedType !== "capture" && expandedType !== "calendar") {
       previousHomeCard.current = expandedType;
     }
     setExpandedType(next === "home" ? resolveHomeCard() : next);
@@ -893,7 +904,7 @@ export const DynamicNotch: React.FC = () => {
 
   // ── Determine base idle state ─────────────────────────────────────────────
   const compactTool: CompactTool | null = expandedType === null && !showingOSD
-    && (activeCompactPage === "calendar" || activeCompactPage === "focus" || activeCompactPage === "capture")
+    && (activeCompactPage === "calendar" || activeCompactPage === "focus" || activeCompactPage === "capture" || activeCompactPage === "files")
     ? activeCompactPage
     : null;
   const openCompactTool = (tool: CompactTool) => {
@@ -953,16 +964,17 @@ export const DynamicNotch: React.FC = () => {
   }, [companionDelay, companionEligible, companionHovered, isNotchHovered, companionReady]);
   const showMediaSurface = expandedType === "media" || showMediaCompact || (showMultiSplit && splitViewMode === "media_main");
   const mediaExpanded = expandedType === "media";
-  const sharedTool: CompactTool | null = expandedType === "calendar" || expandedType === "focus" || expandedType === "capture"
+  const sharedTool: CompactTool | null = expandedType === "calendar" || expandedType === "focus" || expandedType === "capture" || expandedType === "files"
     ? expandedType
     : compactTool;
-  const toolExpanded = expandedType === "calendar" || expandedType === "focus" || expandedType === "capture";
+  const toolExpanded = expandedType === "calendar" || expandedType === "focus" || expandedType === "capture" || expandedType === "files";
 
   const surfaceKey = expandedType ?? (showingOSD ? `osd-${activeOSD}` : compactTool ? `compact-${compactTool}` : showMultiSplit ? `split-${splitViewMode}` : showDualSplit ? "split-idle" : showMediaCompact ? "activity" : "compact");
   const surfaceClass = expandedType === "media" ? "dynamic-notch--expanded"
     : expandedType === "calendar" ? "dynamic-notch--ios-active dynamic-notch--calendar"
     : expandedType === "settings" ? "dynamic-notch--ios-active"
     : expandedType === "bluetooth" ? "dynamic-notch--bluetooth-expanded"
+    : expandedType === "files" ? "dynamic-notch--ios-active dynamic-notch--tool dynamic-notch--files"
     : expandedType === "capture" ? "dynamic-notch--ios-active dynamic-notch--tool dynamic-notch--capture"
     : expandedType === "focus" ? "dynamic-notch--ios-active dynamic-notch--tool"
     : showingOSD ? `dynamic-notch--osd dynamic-notch--${activeOSD === "call_incoming" ? "call" : activeOSD === "mic_muted" ? "mic" : activeOSD}`
@@ -986,7 +998,7 @@ export const DynamicNotch: React.FC = () => {
         onDragEnter={(event) => {
           if (stylePhase !== "idle" || isPeekActive || event.target instanceof HTMLTextAreaElement) return;
           if (!(event.target instanceof Element) || !event.target.closest("[data-notch-surface]")) return;
-          if (!hasDroppableText(event.dataTransfer)) return;
+          if (!event.dataTransfer.types.includes("Files") && !hasDroppableText(event.dataTransfer)) return;
           event.preventDefault();
           event.dataTransfer.dropEffect = "copy";
           setIsTextDragOver(true);
@@ -994,7 +1006,7 @@ export const DynamicNotch: React.FC = () => {
         onDragOver={(event) => {
           if (stylePhase !== "idle" || isPeekActive || event.target instanceof HTMLTextAreaElement) return;
           if (!(event.target instanceof Element) || !event.target.closest("[data-notch-surface]")) return;
-          if (!hasDroppableText(event.dataTransfer)) return;
+          if (!event.dataTransfer.types.includes("Files") && !hasDroppableText(event.dataTransfer)) return;
           event.preventDefault();
           event.dataTransfer.dropEffect = "copy";
           if (!isTextDragOver) setIsTextDragOver(true);
@@ -1008,6 +1020,11 @@ export const DynamicNotch: React.FC = () => {
           setIsTextDragOver(false);
           if (stylePhase !== "idle" || isPeekActive || event.target instanceof HTMLTextAreaElement) return;
           if (!(event.target instanceof Element) || !event.target.closest("[data-notch-surface]")) return;
+          if (event.dataTransfer.files.length) {
+            event.preventDefault(); event.stopPropagation();
+            openHub(Array.from(event.dataTransfer.files));
+            return;
+          }
           const dropped = extractDroppedText(event.dataTransfer);
           if (!dropped.trim()) return;
           event.preventDefault();
@@ -1046,7 +1063,7 @@ export const DynamicNotch: React.FC = () => {
           data-notch-surface
           role={compactTool ? "button" : undefined}
           tabIndex={compactTool ? 0 : undefined}
-          aria-label={compactTool === "focus" ? "Open focus timer" : compactTool === "capture" ? "Open quick capture" : compactTool === "calendar" ? "Open calendar" : undefined}
+          aria-label={compactTool === "focus" ? "Open focus timer" : compactTool === "capture" ? "Open quick capture" : compactTool === "files" ? "Open File Hub" : compactTool === "calendar" ? "Open calendar" : undefined}
           className={`dynamic-notch notch-surface ${surfaceClass}`}
           onKeyDown={(event) => {
             if (!compactTool || event.target !== event.currentTarget || isPeekActive
@@ -1083,6 +1100,11 @@ export const DynamicNotch: React.FC = () => {
             sharedLayout={sharedTool !== null}
             slide={pageSlide}
           >
+        {sharedTool === "files" && <SharedToolShell page="files" expanded={toolExpanded} compactText="File Hub"
+          volume={!toolExpanded && volumeFeedbackVisible ? inlineVolumePct : null}
+          headerNav={<ToolNav page="files" onNavigate={navigatePage} />}>
+          {toolExpanded && <React.Suspense fallback={null}><FileHub initialFiles={hubFiles} /></React.Suspense>}
+        </SharedToolShell>}
         {sharedTool === "focus" && (
           <FocusCard
             timer={focusTimer}

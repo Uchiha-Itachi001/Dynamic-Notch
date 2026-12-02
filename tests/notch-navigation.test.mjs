@@ -13,31 +13,31 @@ import { formatCompactDate, resolveOptimisticPlaying } from "../src/services/not
 test("expanded swipe includes dashboard and calendar when media session is active", () => {
   const forward = [];
   let card = "media";
-  for (let i = 0; i < 5; i += 1) {
+  for (let i = 0; i < 6; i += 1) {
     card = stepExpandedSwipePage(card, 1, true);
     forward.push(card);
   }
-  assert.deepEqual(forward, ["settings", "calendar", "focus", "capture", "media"]);
+  assert.deepEqual(forward, ["settings", "calendar", "focus", "capture", "files", "media"]);
 
   const backward = [];
-  for (let i = 0; i < 5; i += 1) {
+  for (let i = 0; i < 6; i += 1) {
     card = stepExpandedSwipePage(card, -1, true);
     backward.push(card);
   }
-  assert.deepEqual(backward, ["capture", "focus", "calendar", "settings", "media"]);
+  assert.deepEqual(backward, ["files", "capture", "focus", "calendar", "settings", "media"]);
 
   assert.equal(stepExpandedSwipePage("calendar", 1, true), "focus");
   assert.equal(stepExpandedSwipePage("calendar", -1, true), "settings");
   assert.equal(stepExpandedSwipePage("bluetooth", 1, true), "settings");
-  assert.equal(stepExpandedSwipePage("bluetooth", -1, true), "capture");
+  assert.equal(stepExpandedSwipePage("bluetooth", -1, true), "files");
 });
 
 test("expanded swipe includes calendar without media session", () => {
   assert.equal(stepExpandedSwipePage("settings", 1, false), "calendar");
   assert.equal(stepExpandedSwipePage("calendar", 1, false), "focus");
   assert.equal(stepExpandedSwipePage("focus", 1, false), "capture");
-  assert.equal(stepExpandedSwipePage("capture", 1, false), "home");
-  assert.equal(stepExpandedSwipePage("settings", -1, false), "capture");
+  assert.equal(stepExpandedSwipePage("capture", 1, false), "files");
+  assert.equal(stepExpandedSwipePage("settings", -1, false), "files");
   assert.equal(stepExpandedSwipePage("capture", -1, false), "focus");
   assert.equal(stepExpandedSwipePage("focus", -1, false), "calendar");
   assert.equal(stepExpandedSwipePage("calendar", -1, false), "home");
@@ -46,26 +46,26 @@ test("expanded swipe includes calendar without media session", () => {
 test("compact swipe includes default inactive and calendar views", () => {
   const forwardMedia = [];
   let page = "home";
-  for (let i = 0; i < 5; i += 1) {
+  for (let i = 0; i < 6; i += 1) {
     page = stepCompactSwipePage(page, 1, true);
     forwardMedia.push(page);
   }
-  assert.deepEqual(forwardMedia, ["idle", "calendar", "focus", "capture", "home"]);
+  assert.deepEqual(forwardMedia, ["idle", "calendar", "focus", "capture", "files", "home"]);
 
   const backwardMedia = [];
-  for (let i = 0; i < 5; i += 1) {
+  for (let i = 0; i < 6; i += 1) {
     page = stepCompactSwipePage(page, -1, true);
     backwardMedia.push(page);
   }
-  assert.deepEqual(backwardMedia, ["capture", "focus", "calendar", "idle", "home"]);
+  assert.deepEqual(backwardMedia, ["files", "capture", "focus", "calendar", "idle", "home"]);
 
   const forwardDefault = [];
   page = "home";
-  for (let i = 0; i < 4; i += 1) {
+  for (let i = 0; i < 5; i += 1) {
     page = stepCompactSwipePage(page, 1, false);
     forwardDefault.push(page);
   }
-  assert.deepEqual(forwardDefault, ["calendar", "focus", "capture", "home"]);
+  assert.deepEqual(forwardDefault, ["calendar", "focus", "capture", "files", "home"]);
   assert.equal(stepCompactSwipePage("idle", 1, false), "calendar");
 });
 

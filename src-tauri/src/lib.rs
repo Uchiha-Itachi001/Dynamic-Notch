@@ -28,6 +28,9 @@ pub fn run() {
 
     let app = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
+            commands::shortcuts::listen_shortcut_drop,
+            commands::shortcuts::stop_shortcut_drop,
+            commands::shortcuts::shortcut_file,
             commands::media::media_toggle_play_pause,
             commands::media::media_next_track,
             commands::media::media_prev_track,

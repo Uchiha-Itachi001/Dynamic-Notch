@@ -135,6 +135,10 @@
 .notch-continuous.dynamic-notch-wrapper--island.dynamic-notch-wrapper--oneui .notch-surface.dynamic-notch--compact-tool {
   --surface-width: 164px;
 }
+.notch-continuous .notch-surface.dynamic-notch--files {
+  --surface-width: 484px;
+  --surface-height: 220px;
+}
 .notch-continuous .notch-surface.dynamic-notch--capture {
   --surface-width: 484px;
   --surface-height: 196px;

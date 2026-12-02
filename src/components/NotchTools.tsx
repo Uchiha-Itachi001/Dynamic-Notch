@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { CalendarDays, Check, Clipboard, LayoutDashboard, NotebookPen, Timer, Trash2, Volume2 } from "lucide-react";
+import { Folder, House, CalendarDays, Check, Clipboard, LayoutDashboard, NotebookPen, Timer, Trash2, Volume2 } from "lucide-react";
 import { FOCUS_PRESETS, MAX_FOCUS_MINUTES, MIN_FOCUS_MINUTES, normalizeFocusMinutes, type FocusTimerState } from "../hooks/useFocusTimer";
 import { CAPTURE_MAX_LENGTH, type QuickCaptureState } from "../hooks/useQuickCapture";
 import { formatCompactDate, formatTime } from "../services/notchFormatters";
 import { CalendarPanel } from "./CalendarPanel";
 import "../styles/notch-tools.css";
 
-export const TOOL_PAGES = ["home", "focus", "capture"] as const;
+export const TOOL_PAGES = ["home", "focus", "capture", "files"] as const;
 export type ToolPage = typeof TOOL_PAGES[number];
 export type Tool = Exclude<ToolPage, "home">;
 export type CompactTool = "calendar" | Tool;
@@ -17,6 +17,7 @@ const PAGE_LABELS: Record<ToolPage | "calendar", string> = {
   calendar: "Calendar",
   focus: "Focus timer",
   capture: "Quick capture",
+  files: "File Hub",
 };
 
 function FocusStopwatchGlyph() {
@@ -34,7 +35,7 @@ export function ToolBadge({ page, size = "sm" }: { page: ToolBadgePage; size?: "
   const iconSize = 12;
   return (
     <span className={`notch-tool-badge notch-tool-badge--${page} notch-tool-badge--${size}`} aria-hidden="true">
-      {page === "focus" ? (
+      {page === "files" ? <Folder size={iconSize} /> : page === "focus" ? (
         <FocusStopwatchGlyph />
       ) : page === "calendar" ? (
         <CalendarDays size={iconSize} strokeWidth={2.4} color="#ffffff" />
@@ -47,14 +48,15 @@ export function ToolBadge({ page, size = "sm" }: { page: ToolBadgePage; size?: "
   );
 }
 
-function ToolNav({ page, onNavigate }: { page: Tool; onNavigate: (page: ToolPage) => void }) {
-  const nextTool = page === "focus" ? "capture" : "focus";
-  return (
-    <nav className="notch-tool-nav" aria-label="Notch pages">
-      <button type="button" className="notch-tool-nav-button" onClick={() => onNavigate("home")}>Home</button>
-      <button type="button" className="notch-tool-nav-button" onClick={() => onNavigate(nextTool)}>{PAGE_LABELS[nextTool]}</button>
-    </nav>
-  );
+export function ToolNav({ page, onNavigate }: { page: Tool; onNavigate: (page: ToolPage) => void }) {
+  const icons = { home: House, focus: Timer, capture: NotebookPen, files: Folder };
+  return <nav className="notch-tool-nav" aria-label="Notch pages">
+    {TOOL_PAGES.filter(destination => destination !== page).map(destination => {
+      const Icon = icons[destination];
+      return <button key={destination} type="button" className="notch-tool-nav-button" title={PAGE_LABELS[destination]}
+        aria-label={PAGE_LABELS[destination]} onClick={() => onNavigate(destination)}><Icon size={13} /></button>;
+    })}
+  </nav>;
 }
 
 function FocusRing({ progress }: { progress: number }) {
@@ -67,7 +69,7 @@ function FocusRing({ progress }: { progress: number }) {
   );
 }
 
-function SharedToolShell({
+export function SharedToolShell({
   page,
   expanded,
   volume,
@@ -115,6 +117,7 @@ function SharedToolShell({
             {compactVolume ? <Volume2 size={13} /> : <span className="notch-focus-celebration"><i /><i /></span>}
           </div>
         )}
+        <div className={page === "calendar" ? undefined : "notch-tool-label-area"}>
         {expanded && expandedLeft ? (
           <div className="notch-tool-shared-expanded-left">{expandedLeft}</div>
         ) : glideTitle ? (
@@ -140,7 +143,8 @@ function SharedToolShell({
         {compactVolume && (
           <span className="notch-tool-shared-compact-text">{`Volume ${volume}%`}</span>
         )}
-        {headerNav && (
+        </div>
+        {expanded && headerNav && (
           <div className="notch-tool-shared-nav" inert={!expanded} aria-hidden={!expanded}>
             {headerNav}
           </div>
