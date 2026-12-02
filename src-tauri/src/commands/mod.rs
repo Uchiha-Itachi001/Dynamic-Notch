@@ -4,3 +4,5 @@ pub mod metrics;
 pub mod system;
 pub mod window;
 pub mod shortcuts;
+
+pub mod storage;

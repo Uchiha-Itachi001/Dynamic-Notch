@@ -1,3 +1,4 @@
+import { notchStorage } from "../services/notchStorage.ts";
 import { useEffect, useState } from "react";
 
 const STORAGE_KEY = "notch_focus_timer_v1";
@@ -24,7 +25,7 @@ type Session =
 
 function readSession(): Session {
   try {
-    const value = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null");
+    const value = JSON.parse(notchStorage.getItem(STORAGE_KEY) ?? "null");
     const minutes = normalizeFocusMinutes(value?.minutes);
     if (minutes !== null) {
       if (value.phase === "running" && Number.isFinite(value.endAt)) {
@@ -55,7 +56,7 @@ export function useFocusTimer() {
   const [showCompletion, setShowCompletion] = useState(false);
 
   useEffect(() => {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(session)); } catch {}
+    try { notchStorage.setItem(STORAGE_KEY, JSON.stringify(session)); } catch {}
   }, [session]);
 
   useEffect(() => {

@@ -1,3 +1,5 @@
+import { invoke } from "@tauri-apps/api/core";
+import { notchStorage } from "../services/notchStorage.ts";
 import { useState, useEffect } from "react";
 import { version } from "../../package.json";
 import {
@@ -38,7 +40,7 @@ export function SettingsWindow() {
   // State: Expand on hover
   const [expandOnHover, setExpandOnHover] = useState<boolean>(() => {
     try {
-      const saved = localStorage.getItem("notch_expand_on_hover");
+      const saved = notchStorage.getItem("notch_expand_on_hover");
       return saved !== null ? JSON.parse(saved) : true;
     } catch {
       return true;
@@ -48,7 +50,7 @@ export function SettingsWindow() {
   // State: Peek Key
   const [peekKey, setPeekKey] = useState<"Shift" | "Control">(() => {
     try {
-      const saved = localStorage.getItem("notch_peek_key");
+      const saved = notchStorage.getItem("notch_peek_key");
       return saved === "Control" ? "Control" : "Shift";
     } catch {
       return "Shift";
@@ -58,7 +60,7 @@ export function SettingsWindow() {
   // State: Media background mode
   const [mediaBgMode, setMediaBgMode] = useState<"cover" | "tint" | "plain">(() => {
     try {
-      const saved = localStorage.getItem("notch_media_background");
+      const saved = notchStorage.getItem("notch_media_background");
       return saved === "tint" || saved === "plain" || saved === "cover" ? saved : "cover";
     } catch {
       return "cover";
@@ -68,7 +70,7 @@ export function SettingsWindow() {
   // State: Display style (The Notch vs Dynamic Island)
   const [displayStyle, setDisplayStyle] = useState<"notch" | "island">(() => {
     try {
-      const saved = localStorage.getItem("notch_display_style");
+      const saved = notchStorage.getItem("notch_display_style");
       return saved === "notch" ? "notch" : "island";
     } catch {
       return "island";
@@ -78,7 +80,7 @@ export function SettingsWindow() {
   // State: Island Theme (iOS vs One UI)
   const [islandTheme, setIslandTheme] = useState<"ios" | "oneui">(() => {
     try {
-      const saved = localStorage.getItem("notch_island_theme");
+      const saved = notchStorage.getItem("notch_island_theme");
       return saved === "oneui" ? "oneui" : "ios";
     } catch {
       return "ios";
@@ -108,32 +110,32 @@ export function SettingsWindow() {
   const handleToggleExpandOnHover = async () => {
     const nextVal = !expandOnHover;
     setExpandOnHover(nextVal);
-    localStorage.setItem("notch_expand_on_hover", JSON.stringify(nextVal));
+    notchStorage.setItem("notch_expand_on_hover", JSON.stringify(nextVal));
     await tauriBridge.broadcastSettingChange("expandOnHover", nextVal);
   };
 
   const handleChangePeekKey = async (key: "Shift" | "Control") => {
     setPeekKey(key);
-    localStorage.setItem("notch_peek_key", key);
+    notchStorage.setItem("notch_peek_key", key);
     await tauriBridge.setNotchHoverActive(false, key);
     await tauriBridge.broadcastSettingChange("peekKey", key);
   };
 
   const handleChangeMediaBgMode = async (mode: "cover" | "tint" | "plain") => {
     setMediaBgMode(mode);
-    localStorage.setItem("notch_media_background", mode);
+    notchStorage.setItem("notch_media_background", mode);
     await tauriBridge.broadcastSettingChange("mediaBgMode", mode);
   };
 
   const handleChangeDisplayStyle = async (style: "notch" | "island") => {
     setDisplayStyle(style);
-    localStorage.setItem("notch_display_style", style);
+    notchStorage.setItem("notch_display_style", style);
     await tauriBridge.broadcastSettingChange("displayStyle", style);
   };
 
   const handleChangeIslandTheme = async (theme: "ios" | "oneui") => {
     setIslandTheme(theme);
-    localStorage.setItem("notch_island_theme", theme);
+    notchStorage.setItem("notch_island_theme", theme);
     await tauriBridge.broadcastSettingChange("islandTheme", theme);
   };
 
@@ -245,7 +247,7 @@ export function SettingsWindow() {
                       }))}
                       onChange={(delay) => {
                         setCompanionDelay(delay);
-                        localStorage.setItem(COMPANION_DELAY_KEY, String(delay));
+                        notchStorage.setItem(COMPANION_DELAY_KEY, String(delay));
                         void tauriBridge.broadcastSettingChange("companionDelay", delay);
                       }} />
                   </div>
@@ -652,6 +654,15 @@ export function SettingsWindow() {
                   </div>
                 </div>
               </div>
+
+              <div className="settings-card"><div className="settings-row">
+                <div className="settings-row-info"><span className="settings-row-title">Saved notch data</span>
+                  <span className="settings-row-desc">Captures, file shortcuts, timer, artwork cache, and preferences.</span></div>
+                <button className="settings-btn settings-btn--danger" onClick={async () => {
+                  if (!window.confirm("Clear saved notch data and restart Notch? Your original files stay on your PC.")) return;
+                  try { await invoke("clear_notch_data"); } catch (error) { window.alert(String(error)); }
+                }}>Clear data</button>
+              </div></div>
 
               <div className="settings-card">
                 <div className="settings-row">

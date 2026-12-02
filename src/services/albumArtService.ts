@@ -1,3 +1,4 @@
+import { notchStorage } from "./notchStorage.ts";
 import { TrackColorTheme } from "../types";
 
 const MAX_MEM_CACHE = 80;
@@ -59,7 +60,7 @@ function persistToStorage(key: string, url: string): void {
   if (!isAllowedArtworkUrl(url)) return;
 
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = notchStorage.getItem(STORAGE_KEY);
     const data: Record<string, { url: string; time: number }> = raw ? JSON.parse(raw) : {};
     data[key] = { url, time: Date.now() };
 
@@ -68,7 +69,7 @@ function persistToStorage(key: string, url: string): void {
       .sort((a, b) => b[1].time - a[1].time)
       .slice(0, MAX_PERSISTED_ENTRIES);
 
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(entries)));
+    notchStorage.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(entries)));
   } catch {
     // Storage is an optional optimization. The in-memory cache remains usable.
   }
@@ -91,7 +92,7 @@ function cacheArtwork(key: string, artwork: string): void {
 }
 
 try {
-  const stored = localStorage.getItem(STORAGE_KEY);
+  const stored = notchStorage.getItem(STORAGE_KEY);
   if (stored) {
     const parsed = JSON.parse(stored) as Record<string, { url?: unknown; time?: unknown }>;
     const now = Date.now();
@@ -103,7 +104,8 @@ try {
         && now - item.time < STORAGE_TTL_MS
         && isAllowedArtworkUrl(item.url)
       ) {
-        cacheArtwork(key, item.url);
+        artCache.set(key, item.url);
+        trimCache(artCache, MAX_MEM_CACHE);
       }
     }
   }

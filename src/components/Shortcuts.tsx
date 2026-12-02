@@ -1,3 +1,4 @@
+import { notchStorage } from "../services/notchStorage.ts";
 import { createElement, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -7,7 +8,7 @@ import "./shortcuts.css";
 const key = "notch.fileShortcuts.v1";
 function readPaths(): string[] {
   try {
-    const saved: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
+    const saved: unknown = JSON.parse(notchStorage.getItem(key) ?? "[]");
     return Array.isArray(saved) ? saved.filter((p): p is string => typeof p === "string") : [];
   } catch { return []; }
 }
@@ -51,7 +52,8 @@ export default function Shortcuts({ initialFiles }: { initialFiles: File[] | nul
   const [message, setMessage] = useState("");
   function locate(path: string) { target.current = path; setRepair(path); setMessage(""); }
   function save(next: string[]) {
-    localStorage.setItem(key, JSON.stringify(next));
+    if (next.length) notchStorage.setItem(key, JSON.stringify(next));
+    else notchStorage.removeItem(key);
     current.current = next;
     setPaths(next);
   }

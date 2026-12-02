@@ -1,3 +1,4 @@
+import { notchStorage } from "../services/notchStorage.ts";
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { Volume2, VolumeX } from "lucide-react";
@@ -164,7 +165,7 @@ export const DynamicNotch: React.FC = () => {
   const showBattery = true;
   const [mediaBgMode, setMediaBgMode] = useState<"cover" | "tint" | "plain">(() => {
     try {
-      const saved = localStorage.getItem("notch_media_background");
+      const saved = notchStorage.getItem("notch_media_background");
       if (saved === "black") return "plain";
       return saved === "tint" || saved === "plain" || saved === "cover" ? saved : "cover";
     } catch {
@@ -174,7 +175,7 @@ export const DynamicNotch: React.FC = () => {
 
   const [displayStyle, setDisplayStyle] = useState<"notch" | "island">(() => {
     try {
-      const saved = localStorage.getItem("notch_display_style");
+      const saved = notchStorage.getItem("notch_display_style");
       return saved === "notch" ? "notch" : "island";
     } catch {
       return "island";
@@ -183,7 +184,7 @@ export const DynamicNotch: React.FC = () => {
 
   const [islandTheme, setIslandTheme] = useState<"ios" | "oneui">(() => {
     try {
-      const saved = localStorage.getItem("notch_island_theme");
+      const saved = notchStorage.getItem("notch_island_theme");
       return saved === "oneui" ? "oneui" : "ios";
     } catch {
       return "ios";
@@ -301,7 +302,7 @@ export const DynamicNotch: React.FC = () => {
 
   const [expandOnHover, setExpandOnHover] = useState<boolean>(() => {
     try {
-      const saved = localStorage.getItem("notch_expand_on_hover");
+      const saved = notchStorage.getItem("notch_expand_on_hover");
       return saved !== null ? JSON.parse(saved) : true;
     } catch {
       return true;
@@ -309,7 +310,7 @@ export const DynamicNotch: React.FC = () => {
   });
   const [peekKey, setPeekKey] = useState<"Shift" | "Control">(() => {
     try {
-      const saved = localStorage.getItem("notch_peek_key");
+      const saved = notchStorage.getItem("notch_peek_key");
       return saved === "Control" ? "Control" : "Shift";
     } catch {
       return "Shift";
@@ -324,14 +325,14 @@ export const DynamicNotch: React.FC = () => {
 
   useEffect(() => {
     try {
-      localStorage.setItem("notch_expand_on_hover", JSON.stringify(expandOnHover));
+      notchStorage.setItem("notch_expand_on_hover", JSON.stringify(expandOnHover));
     } catch {}
   }, [expandOnHover]);
 
   useEffect(() => {
     try {
-      localStorage.setItem("notch_media_background", mediaBgMode);
-      localStorage.setItem("notch_peek_key", peekKey);
+      notchStorage.setItem("notch_media_background", mediaBgMode);
+      notchStorage.setItem("notch_peek_key", peekKey);
     } catch {}
   }, [mediaBgMode, peekKey]);
 

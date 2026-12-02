@@ -1,3 +1,4 @@
+import { notchStorage } from "../services/notchStorage.ts";
 import { useState } from "react";
 
 export const CAPTURE_MAX_LENGTH = 1_200;
@@ -11,14 +12,14 @@ interface Capture {
 
 function readNotes(): Capture[] {
   try {
-    const raw: unknown = JSON.parse(localStorage.getItem(NOTES_KEY) ?? "[]");
+    const raw: unknown = JSON.parse(notchStorage.getItem(NOTES_KEY) ?? "[]");
     return Array.isArray(raw) ? raw.filter((item): item is Capture =>
       typeof item?.id === "string" && typeof item?.text === "string" && item.text.length <= CAPTURE_MAX_LENGTH) : [];
   } catch { return []; }
 }
 
 function readDraft() {
-  try { return (localStorage.getItem(DRAFT_KEY) ?? "").slice(0, CAPTURE_MAX_LENGTH); }
+  try { return (notchStorage.getItem(DRAFT_KEY) ?? "").slice(0, CAPTURE_MAX_LENGTH); }
   catch { return ""; }
 }
 
@@ -29,7 +30,8 @@ export function useQuickCapture() {
 
   const storeNotes = (next: Capture[]) => {
     try {
-      localStorage.setItem(NOTES_KEY, JSON.stringify(next));
+      if (next.length) notchStorage.setItem(NOTES_KEY, JSON.stringify(next));
+      else notchStorage.removeItem(NOTES_KEY);
       setNotes(next);
       return true;
     } catch {
@@ -53,13 +55,13 @@ export function useQuickCapture() {
     edit: (text: string) => {
       setDraft(text);
       setMessage("");
-      try { localStorage.setItem(DRAFT_KEY, text); }
+      try { if (text) notchStorage.setItem(DRAFT_KEY, text); else notchStorage.removeItem(DRAFT_KEY); }
       catch { setMessage("This draft is only available while Notch is open."); }
     },
     save: () => {
       if (!addTextNote(draft, "Saved on this PC.")) return;
       setDraft("");
-      try { localStorage.removeItem(DRAFT_KEY); } catch {}
+      try { notchStorage.removeItem(DRAFT_KEY); } catch {}
     },
     saveText: (rawText: string) => addTextNote(rawText, "Saved dropped text."),
     copy: async (text: string) => {

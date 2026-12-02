@@ -15,9 +15,11 @@ async function setup({ style = "island", media = false, mediaBg = "plain", media
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.addInitScript(({ style, media, mediaBg, mediaTitle, bluetooth, hover }) => {
-    localStorage.setItem("notch_display_style", style);
-    localStorage.setItem("notch_expand_on_hover", JSON.stringify(hover));
-    localStorage.setItem("notch_media_background", mediaBg);
+    if (!localStorage.getItem("mock-native-data")) {
+      localStorage.setItem("notch_display_style", style);
+      localStorage.setItem("notch_expand_on_hover", JSON.stringify(hover));
+      localStorage.setItem("notch_media_background", mediaBg);
+    }
     const callbacks = new Map();
     const events = new Map();
     let id = 0;
@@ -38,6 +40,20 @@ async function setup({ style = "island", media = false, mediaBg = "plain", media
       transformCallback(callback) { callbacks.set(++id, callback); return id; },
       unregisterCallback(callbackId) { callbacks.delete(callbackId); },
       async invoke(command, args = {}) {
+        if (command === "load_notch_data") {
+          const saved = { ...args.legacy, ...JSON.parse(localStorage.getItem("mock-native-data") || "{}") };
+          localStorage.setItem("mock-native-data", JSON.stringify(saved));
+          return saved;
+        }
+        if (command === "update_notch_data") {
+          const saved = JSON.parse(localStorage.getItem("mock-native-data") || "{}");
+          for (const [key, value] of Object.entries(args.changes)) {
+            if (value === null) delete saved[key];
+            else saved[key] = value;
+          }
+          localStorage.setItem("mock-native-data", JSON.stringify(saved));
+          return;
+        }
         if (command === "plugin:event|listen") {
           events.set(args.event, [...(events.get(args.event) ?? []), args.handler]);
           return args.handler;
@@ -380,11 +396,11 @@ try {
   for (const peekKey of ["Control", "Shift"]) sent("set_notch_hover_active", { hovered: false, peekKey });
   sent("exit_app", {});
   sent("open_windows_settings", {});
-  const stored = await settingsPage.evaluate(() => Object.fromEntries(Object.entries(localStorage)));
+  const stored = await settingsPage.evaluate(() => JSON.parse(localStorage.getItem("mock-native-data") || "{}"));
   assert.equal(stored.notch_display_style, "island");
   assert.equal(stored.notch_companion_delay, "0");
-  assert.equal(stored.notch_expand_on_hover, "true");
-  assert.equal(stored.notch_peek_key, "Shift");
+  assert.equal(stored.notch_expand_on_hover, undefined);
+  assert.equal(stored.notch_peek_key, undefined);
   assert.equal(stored.notch_media_background, "plain");
   assert.deepEqual(preferences.errors, []);
   await preferences.context.close();
