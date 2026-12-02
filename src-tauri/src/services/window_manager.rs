@@ -349,19 +349,36 @@ pub fn open_settings_window(app: &AppHandle) -> Result<(), String> {
     } else {
         let app_handle = app.clone();
         let _ = app.run_on_main_thread(move || {
-            if let Ok(win) = tauri::WebviewWindowBuilder::new(
-                &app_handle,
-                "settings",
-                tauri::WebviewUrl::App("index.html#settings".into()),
-            )
-            .title("Notch Settings")
-            .inner_size(840.0, 580.0)
-            .resizable(false)
-            .center()
-            .decorations(true)
-            .visible(true)
-            .build() {
-                let _ = win.set_focus();
+            let builder = if let Some(config) = app_handle
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|w| w.label == "settings")
+                .cloned()
+            {
+                tauri::WebviewWindowBuilder::from_config(&app_handle, &config)
+            } else {
+                Ok(tauri::WebviewWindowBuilder::new(
+                    &app_handle,
+                    "settings",
+                    tauri::WebviewUrl::App("index.html#settings".into()),
+                )
+                .title("Notch Settings")
+                .inner_size(840.0, 580.0)
+                .resizable(false)
+                .center()
+                .decorations(true))
+            };
+            if let Ok(builder) = builder {
+                if let Ok(win) = builder
+                    .transparent(false)
+                    .background_color(tauri::window::Color(12, 13, 17, 255))
+                    .visible(true)
+                    .build()
+                {
+                    let _ = win.set_focus();
+                }
             }
         });
         Ok(())

@@ -12,6 +12,7 @@ interface NotchOsdProps {
   pauseResumeTimer: () => void;
   cancelTimer: () => void;
   dismissDownload: () => void;
+  onNotificationClick?: () => void;
 }
 
 export const NotchOsd: React.FC<NotchOsdProps> = ({
@@ -25,11 +26,16 @@ export const NotchOsd: React.FC<NotchOsdProps> = ({
   pauseResumeTimer,
   cancelTimer,
   dismissDownload,
+  onNotificationClick,
 }) => {
   if (!showing) return null;
 
-  const shell = (_className: string, children: React.ReactNode) => (
-    <div className="notch-osd-content" onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}>
+  const shell = (_className: string, children: React.ReactNode, interactive = true) => (
+    <div
+      className="notch-osd-content"
+      onClick={interactive ? (e) => e.stopPropagation() : undefined}
+      onPointerDown={interactive ? (e) => e.stopPropagation() : undefined}
+    >
       {children}
     </div>
   );
@@ -88,7 +94,7 @@ export const NotchOsd: React.FC<NotchOsdProps> = ({
     return shell("dynamic-notch--download", (
       <div className="osd-download-layout">
         <div className="osd-dl-icon"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#38bdf8" strokeWidth="2.2" strokeLinecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg></div>
-        <div className="osd-dl-info"><span className="osd-dl-filename">{download.filename}</span><div className="osd-dl-track">{percent !== null ? <div className="osd-dl-fill" style={{ width: `${percent}%` }} /> : <div className="osd-dl-fill osd-dl-fill--indeterminate" />}</div><span className="osd-dl-meta">{formatBytes(download.downloadedBytes)}{download.totalBytes ? ` / ${formatBytes(download.totalBytes)}` : ""}{" · "}{download.paused ? "Waiting for data" : formatRate(download.speedBps)}</span></div>
+        <div className="osd-dl-info"><span className="osd-dl-filename">{download.filename}</span><div className="osd-dl-track">{percent !== null ? <div className="osd-dl-fill" style={{ width: `${percent}%` }} /> : <div className="osd-dl-fill osd-dl-fill--indeterminate" />}</div><span className="osd-dl-meta">{formatBytes(download.downloadedBytes)}{download.totalBytes ? ` / ${formatBytes(download.totalBytes)}` : ""}{" | "}{download.paused ? "Waiting for data" : formatRate(download.speedBps)}</span></div>
         <div className="osd-dl-pct">{percent !== null ? `${percent}%` : "LIVE"}</div>
         <div className="osd-dl-actions"><button className="osd-rec-btn" onClick={dismissDownload} title="Dismiss"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg></button></div>
       </div>
@@ -96,7 +102,19 @@ export const NotchOsd: React.FC<NotchOsdProps> = ({
   }
 
   if (osd.type === "notification" && osd.notification) {
-    return shell("dynamic-notch--notification", <div className="osd-notif-layout"><div className="osd-notif-app-icon">{osd.notification.appIcon || "💬"}</div><div className="osd-notif-content"><span className="osd-notif-title">{osd.notification.title}</span><span className="osd-notif-body">{osd.notification.body}</span></div><div className="osd-notif-dot" /></div>);
+    return shell(
+      "dynamic-notch--notification",
+      <div
+        className="osd-notif-layout"
+        onClick={onNotificationClick ? (e) => { e.stopPropagation(); onNotificationClick(); } : undefined}
+        style={onNotificationClick ? { cursor: "pointer" } : undefined}
+      >
+        <div className="osd-notif-app-icon">{osd.notification.appIcon || "i"}</div>
+        <div className="osd-notif-content"><span className="osd-notif-title">{osd.notification.title}</span><span className="osd-notif-body">{osd.notification.body}</span></div>
+        <div className="osd-notif-dot" />
+      </div>,
+      false,
+    );
   }
 
   if (osd.type === "brightness") {

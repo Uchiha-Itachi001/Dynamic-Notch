@@ -27,6 +27,13 @@ body, html {
   color: var(--settings-text-primary);
 }
 
+html:has(.settings-window-container),
+body:has(.settings-window-container),
+#root:has(.settings-window-container) {
+  background: var(--settings-bg) !important;
+  background-color: var(--settings-bg) !important;
+}
+
 .settings-window-container {
   display: flex;
   width: 100vw;

@@ -1,7 +1,13 @@
 import { notchStorage } from "../services/notchStorage.ts";
 import { useState } from "react";
+import {
+  CAPTURE_MAX_LENGTH,
+  MAX_CAPTURES,
+  clipCaptureText,
+  sanitizeCaptureText,
+} from "../services/captureSanitizer.ts";
 
-export const CAPTURE_MAX_LENGTH = 1_200;
+export { CAPTURE_MAX_LENGTH };
 const NOTES_KEY = "notch_quick_captures_v1";
 const DRAFT_KEY = "notch_capture_draft_v1";
 
@@ -13,13 +19,18 @@ interface Capture {
 function readNotes(): Capture[] {
   try {
     const raw: unknown = JSON.parse(notchStorage.getItem(NOTES_KEY) ?? "[]");
-    return Array.isArray(raw) ? raw.filter((item): item is Capture =>
-      typeof item?.id === "string" && typeof item?.text === "string" && item.text.length <= CAPTURE_MAX_LENGTH) : [];
+    if (!Array.isArray(raw)) return [];
+    return raw
+      .filter((item): item is Capture =>
+        typeof item?.id === "string" && typeof item?.text === "string")
+      .map((item) => ({ id: item.id, text: sanitizeCaptureText(item.text).slice(0, CAPTURE_MAX_LENGTH) }))
+      .filter((item) => item.text.length > 0)
+      .slice(0, MAX_CAPTURES);
   } catch { return []; }
 }
 
 function readDraft() {
-  try { return (notchStorage.getItem(DRAFT_KEY) ?? "").slice(0, CAPTURE_MAX_LENGTH); }
+  try { return sanitizeCaptureText(notchStorage.getItem(DRAFT_KEY) ?? "").slice(0, CAPTURE_MAX_LENGTH); }
   catch { return ""; }
 }
 
@@ -30,9 +41,10 @@ export function useQuickCapture() {
 
   const storeNotes = (next: Capture[]) => {
     try {
-      if (next.length) notchStorage.setItem(NOTES_KEY, JSON.stringify(next));
+      const bounded = next.slice(0, MAX_CAPTURES);
+      if (bounded.length) notchStorage.setItem(NOTES_KEY, JSON.stringify(bounded));
       else notchStorage.removeItem(NOTES_KEY);
-      setNotes(next);
+      setNotes(bounded);
       return true;
     } catch {
       setMessage("Could not save changes. Local storage may be full.");
@@ -41,10 +53,8 @@ export function useQuickCapture() {
   };
 
   const addTextNote = (rawText: string, savedMessage: string) => {
-    const trimmed = rawText.trim();
-    if (!trimmed) return false;
-    const clipped = trimmed.length > CAPTURE_MAX_LENGTH;
-    const text = clipped ? trimmed.slice(0, CAPTURE_MAX_LENGTH) : trimmed;
+    const { text, clipped } = clipCaptureText(rawText);
+    if (!text) return false;
     if (!storeNotes([{ id: crypto.randomUUID(), text }, ...notes])) return false;
     setMessage(clipped ? `Saved first ${CAPTURE_MAX_LENGTH} chars.` : savedMessage);
     return true;

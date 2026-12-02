@@ -52,6 +52,7 @@ windows = { version = "0.61", features = [
   "Devices_Enumeration",
   "Media_Control",
   "Storage_Streams",
+  "Storage_FileProperties",
 ] }
 
 [profile.release]

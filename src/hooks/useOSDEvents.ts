@@ -219,9 +219,9 @@ export function useOSDEvents() {
     setOSD((prev) => ({ ...prev, download: null, type: prev.type === "download" ? null : prev.type }));
   }, []);
 
-  const showNotification = useCallback((data: NotificationData) => {
+  const showNotification = useCallback((data: NotificationData, durationMs = 5000) => {
     setOSD((prev) => ({ ...prev, type: "notification", notification: data }));
-    scheduleAutoDismiss(5000);
+    scheduleAutoDismiss(durationMs);
   }, [scheduleAutoDismiss]);
 
   const dismissOSD = useCallback(() => {

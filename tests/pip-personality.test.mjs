@@ -161,9 +161,9 @@ test("behavior engine triggers unplugged eye reaction only on true -> false char
   assert.equal(unplugged.action, "unplugged");
 });
 
-test("resolvePipTheme switches Pip to EMO eyes only when One UI island is active", () => {
+test("resolvePipTheme switches Pip to EMO eyes whenever Squircle (One UI) shape is active", () => {
   assert.equal(resolvePipTheme("island", "oneui"), "emo");
   assert.equal(resolvePipTheme("island", "ios"), "ios");
   assert.equal(resolvePipTheme("notch", "ios"), "ios");
-  assert.equal(resolvePipTheme("notch", "oneui"), "ios");
+  assert.equal(resolvePipTheme("notch", "oneui"), "emo");
 });

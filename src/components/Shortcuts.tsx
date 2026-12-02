@@ -1,18 +1,69 @@
 import { notchStorage } from "../services/notchStorage.ts";
-import { createElement, useEffect, useRef, useState } from "react";
+import { createElement, useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { ArrowDownWideNarrow, ArrowUpNarrowWide, File, FileImage, FileText, Film, Music, Archive, Code, Presentation, Sheet, X } from "lucide-react";
+import {
+  ArrowDownWideNarrow,
+  ArrowUpNarrowWide,
+  Archive,
+  ChevronLeft,
+  ChevronRight,
+  Code,
+  File,
+  FileImage,
+  FileText,
+  Film,
+  LayoutGrid,
+  List,
+  Music,
+  Presentation,
+  Sheet,
+  X,
+} from "lucide-react";
+import {
+  clampAspectRatio,
+  createTapDispatcher,
+  createThumbnailQueue,
+  distributeMasonryColumns,
+  estimateMasonryCardHeight,
+  formatFileSize,
+  formatPreviewDate,
+  getCachedAspectRatio,
+  invalidateCachedAspectRatio,
+  setCachedAspectRatio,
+  stepPreviewIndex,
+  thumbnailCache,
+  type FilePreviewPayload,
+  type TapDispatcher,
+} from "../services/shortcutPreview.ts";
 import "./shortcuts.css";
 
 const key = "notch.fileShortcuts.v1";
+const layoutKey = "notch.fileShortcutsLayout.v1";
+const LIST_THUMB_SIZE = 96;
+const MASONRY_THUMB_SIZE = 224;
+const MASONRY_COLUMNS = 4;
+const DOUBLE_TAP_MS = 350;
+
+type ShortcutLayout = "masonry" | "list";
+
+const thumbnailQueue = createThumbnailQueue(
+  (path, size) => invoke<string | null>("shortcut_thumbnail", { path, size }),
+  3,
+);
+
 function readPaths(): string[] {
   try {
     const saved: unknown = JSON.parse(notchStorage.getItem(key) ?? "[]");
     return Array.isArray(saved) ? saved.filter((p): p is string => typeof p === "string") : [];
   } catch { return []; }
 }
+function readLayout(): ShortcutLayout {
+  return notchStorage.getItem(layoutKey) === "list" ? "list" : "masonry";
+}
 const fileName = (p: string) => p.split(/[\\/]/).pop() || p;
+const dirName = (p: string) => p.slice(0, p.length - fileName(p).length);
+const fileExt = (p: string) => fileName(p).match(/\.([^.]+)$/)?.[1].toLowerCase() ?? "";
 const formats = [
   { name: "Images", icon: FileImage, extensions: /^(png|jpe?g|gif|webp|svg|avif|bmp|hei[cf]|tiff?|ico|raw)$/ },
   { name: "PDFs", icon: FileText, extensions: /^pdf$/ },
@@ -25,18 +76,194 @@ const formats = [
   { name: "Code", icon: Code, extensions: /^(js|jsx|tsx?|py|rs|java|cpp|c|h|css|html|json|xml|ya?ml|dart|go|sql)$/ },
 ];
 function format(path: string) {
-  const extension = fileName(path).match(/\.([^.]+)$/)?.[1].toLowerCase() ?? "";
+  const extension = fileExt(path);
   return formats.find(f => f.extensions.test(extension)) ?? { name: "Other", icon: File };
 }
+
+type PreviewState = {
+  path: string;
+  loading: boolean;
+  data: FilePreviewPayload | null;
+  fallbackSrc: string | null;
+  error: string | null;
+};
+
+type ObserveThumb = (node: Element, onVisible: (visible: boolean) => void) => () => void;
+
+function useShortcutThumb(path: string, size: number, observeThumb: ObserveThumb) {
+  const element = useRef<HTMLDivElement>(null);
+  const [image, setImage] = useState<string | null>(() => thumbnailCache.get(path)?.src ?? null);
+
+  useEffect(() => {
+    const cached = thumbnailCache.get(path);
+    if (cached !== undefined && (cached.src === null || cached.size >= size)) {
+      setImage(cached.src);
+      return;
+    }
+    setImage(cached?.src ?? null);
+    const node = element.current;
+    if (!node) return;
+    let active = true;
+    let started = false;
+    let cancelled = false;
+
+    const unobserve = observeThumb(node, (visible) => {
+      if (!visible) {
+        if (started && thumbnailQueue.cancel(path, size)) {
+          cancelled = true;
+          started = false;
+        }
+        return;
+      }
+      const hit = thumbnailCache.get(path);
+      if (hit !== undefined && (hit.src === null || hit.size >= size)) {
+        if (active) setImage(hit.src);
+        return;
+      }
+      if (started) return;
+      started = true;
+      cancelled = false;
+      thumbnailQueue.load(path, size).then((src) => {
+        if (cancelled) return;
+        thumbnailCache.set(path, src, size);
+        if (active) setImage(src);
+      });
+    });
+
+    return () => {
+      active = false;
+      if (started && thumbnailQueue.cancel(path, size)) cancelled = true;
+      unobserve();
+    };
+  }, [path, size, observeThumb]);
+
+  return { element, image };
+}
+
+function FileThumbnail({
+  path,
+  observeThumb,
+  onPreview,
+}: {
+  path: string;
+  observeThumb: ObserveThumb;
+  onPreview: (path: string) => void;
+}) {
+  const { element, image } = useShortcutThumb(path, LIST_THUMB_SIZE, observeThumb);
+  const fmt = format(path);
+  return (
+    <div ref={element} className="file-thumb">
+      <button
+        type="button"
+        title="Preview file"
+        aria-label={"Preview " + fileName(path)}
+        onClick={() => onPreview(path)}
+      >
+        {image ? (
+          <img alt="" decoding="async" src={image} />
+        ) : (
+          <i data-kind={fmt.name}>{createElement(fmt.icon)}</i>
+        )}
+      </button>
+    </div>
+  );
+}
+
+function MasonryCard({
+  path,
+  observeThumb,
+  onTap,
+  onRemove,
+}: {
+  path: string;
+  observeThumb: ObserveThumb;
+  onTap: (path: string, detail: number) => void;
+  onRemove: (path: string) => void;
+}) {
+  const { element, image } = useShortcutThumb(path, MASONRY_THUMB_SIZE, observeThumb);
+  const [aspect, setAspect] = useState<number | undefined>(() => getCachedAspectRatio(path));
+  const fmt = format(path);
+  const ext = fileExt(path);
+
+  function handleCardTap(event: MouseEvent<HTMLButtonElement>) {
+    onTap(path, event.detail);
+  }
+
+  return (
+    <article ref={element} className="masonry-card" data-kind={fmt.name}>
+      <button
+        type="button"
+        className="masonry-card-media"
+        title="Click to preview, double-click to open"
+        aria-label={"Preview " + fileName(path)}
+        onClick={handleCardTap}
+      >
+        {image ? (
+          <img
+            alt=""
+            decoding="async"
+            src={image}
+            style={aspect ? { aspectRatio: String(aspect) } : undefined}
+            onLoad={(e) => {
+              const img = e.currentTarget;
+              if (!img.naturalWidth || !img.naturalHeight) return;
+              setCachedAspectRatio(path, img.naturalWidth, img.naturalHeight);
+              setAspect(clampAspectRatio(img.naturalWidth, img.naturalHeight));
+            }}
+          />
+        ) : (
+          <div className="masonry-card-placeholder" data-kind={fmt.name}>
+            <i data-kind={fmt.name}>{createElement(fmt.icon)}</i>
+            {ext && <span>{ext.toUpperCase()}</span>}
+          </div>
+        )}
+      </button>
+      <div className="masonry-card-bar">
+        <button
+          type="button"
+          className="masonry-card-open"
+          title="Click to preview, double-click to open"
+          onClick={handleCardTap}
+        >
+          <i className="masonry-card-badge" data-kind={fmt.name} aria-hidden="true">
+            {createElement(fmt.icon)}
+          </i>
+          <span>{fileName(path)}</span>
+        </button>
+        <button
+          type="button"
+          className="masonry-card-remove"
+          title="Remove shortcut"
+          aria-label={"Remove shortcut for " + fileName(path)}
+          onClick={(e) => {
+            e.stopPropagation();
+            onRemove(path);
+          }}
+        >
+          <X size={11} />
+        </button>
+      </div>
+    </article>
+  );
+}
+
 function postFiles(files: File[]) {
   const host = (window as Window & { chrome?: { webview?: { postMessageWithAdditionalObjects(message: string, files: File[]): void } } }).chrome?.webview;
   if (!host) throw new Error("Windows file access is unavailable.");
   host.postMessageWithAdditionalObjects("shortcut-drop", files);
 }
+
 export default function Shortcuts({ initialFiles }: { initialFiles: File[] | null }) {
+  const [preview, setPreview] = useState<PreviewState | null>(null);
+  const previewReqId = useRef(0);
   const [selected, setFilter] = useState("All");
+  const [layout, setLayout] = useState<ShortcutLayout>(readLayout);
   const [newestFirst, setNewestFirst] = useState(true);
   const picker = useRef<HTMLInputElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const tapDispatcherRef = useRef<TapDispatcher | null>(null);
+  const observerRef = useRef<IntersectionObserver | null>(null);
+  const observerCallbacks = useRef(new Map<Element, (visible: boolean) => void>());
   const sent = useRef<File[] | null>(null);
   const [paths, setPaths] = useState(readPaths);
   const present = new Set(paths.map(p => format(p).name));
@@ -57,6 +284,87 @@ export default function Shortcuts({ initialFiles }: { initialFiles: File[] | nul
     current.current = next;
     setPaths(next);
   }
+  function changeLayout(next: ShortcutLayout) {
+    tapDispatcherRef.current?.cancel();
+    setLayout(next);
+    notchStorage.setItem(layoutKey, next);
+  }
+
+  useEffect(() => {
+    const rootEl = scrollRef.current;
+    if (!rootEl) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          observerCallbacks.current.get(entry.target)?.(entry.isIntersecting);
+        }
+      },
+      { root: rootEl, rootMargin: "80px 0px" },
+    );
+    observerRef.current = observer;
+    observerCallbacks.current.forEach((_, node) => observer.observe(node));
+    return () => {
+      observer.disconnect();
+      observerRef.current = null;
+    };
+  }, []);
+
+  const observeThumb = useCallback<ObserveThumb>((node, onVisible) => {
+    observerCallbacks.current.set(node, onVisible);
+    observerRef.current?.observe(node);
+    return () => {
+      observerCallbacks.current.delete(node);
+      observerRef.current?.unobserve(node);
+    };
+  }, []);
+
+  const closePreview = useCallback(() => {
+    previewReqId.current += 1;
+    setPreview(null);
+  }, []);
+
+  const openPreview = useCallback((path: string) => {
+    const reqId = previewReqId.current + 1;
+    previewReqId.current = reqId;
+    const fallbackSrc = thumbnailCache.get(path)?.src ?? null;
+    setPreview({ path, loading: true, data: null, fallbackSrc, error: null });
+    invoke<FilePreviewPayload>("shortcut_preview", { path })
+      .then((data) => {
+        if (previewReqId.current !== reqId) return;
+        setPreview({ path, loading: false, data, fallbackSrc, error: null });
+      })
+      .catch((error) => {
+        if (previewReqId.current !== reqId) return;
+        thumbnailCache.invalidate(path);
+        invalidateCachedAspectRatio(path);
+        setPreview({ path, loading: false, data: null, fallbackSrc: null, error: String(error) });
+      });
+  }, []);
+
+  useEffect(() => {
+    if (preview && !paths.includes(preview.path)) closePreview();
+  }, [paths, preview, closePreview]);
+
+  useEffect(() => {
+    if (!preview) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        closePreview();
+        return;
+      }
+      if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && visiblePaths.length > 1) {
+        e.preventDefault();
+        e.stopPropagation();
+        const idx = visiblePaths.indexOf(preview.path);
+        const nextIdx = stepPreviewIndex(idx, e.key === "ArrowLeft" ? -1 : 1, visiblePaths.length);
+        if (nextIdx >= 0) openPreview(visiblePaths[nextIdx]);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [preview, visiblePaths, closePreview, openPreview]);
 
   useEffect(() => {
     let active = true;
@@ -70,6 +378,12 @@ export default function Shortcuts({ initialFiles }: { initialFiles: File[] | nul
         try {
           await invoke("shortcut_file", { path, open: false });
           if (!active || (old && old !== target.current)) return;
+          if (old) {
+            thumbnailCache.invalidate(old);
+            invalidateCachedAspectRatio(old);
+          }
+          thumbnailCache.invalidate(path);
+          invalidateCachedAspectRatio(path);
           const next = current.current.filter(p => p !== old);
           if (!next.some(p => p.toLowerCase() === path.toLowerCase())) next.push(path);
           save(next);
@@ -88,12 +402,69 @@ export default function Shortcuts({ initialFiles }: { initialFiles: File[] | nul
     try { postFiles(initialFiles); } catch (e) { setMessage(String(e)); }
   }, [ready, initialFiles]);
 
-  async function open(path: string) {
+  const open = useCallback(async (path: string) => {
     try { await invoke("shortcut_file", { path, open: true }); setMessage(""); }
-    catch (error) { locate(path); setMessage(String(error)); }
+    catch (error) {
+      const errorText = String(error);
+      if (!errorText.includes("default app")) {
+        thumbnailCache.invalidate(path);
+        invalidateCachedAspectRatio(path);
+        locate(path);
+      }
+      setMessage(errorText);
+    }
+  }, []);
+
+  useEffect(() => {
+    const dispatcher = createTapDispatcher(
+      openPreview,
+      (path) => { void open(path); },
+      DOUBLE_TAP_MS,
+    );
+    tapDispatcherRef.current = dispatcher;
+    return () => {
+      dispatcher.cancel();
+      if (tapDispatcherRef.current === dispatcher) tapDispatcherRef.current = null;
+    };
+  }, [openPreview, open]);
+
+  const handleCardTap = useCallback((path: string, detail: number) => {
+    tapDispatcherRef.current?.tap(path, detail);
+  }, []);
+
+  function removeShortcut(path: string) {
+    try {
+      tapDispatcherRef.current?.cancel(path);
+      thumbnailCache.invalidate(path);
+      invalidateCachedAspectRatio(path);
+      save(current.current.filter(p => p !== path));
+      if (target.current === path) locate("");
+    } catch (error) { setMessage(String(error)); }
   }
 
-  return <section className="shortcut-page" data-volume-gesture-ignore onClick={e => e.stopPropagation()}
+  function stepPreview(delta: -1 | 1) {
+    if (!preview || visiblePaths.length < 2) return;
+    const nextIdx = stepPreviewIndex(visiblePaths.indexOf(preview.path), delta, visiblePaths.length);
+    if (nextIdx >= 0) openPreview(visiblePaths[nextIdx]);
+  }
+
+  const masonryColumns = layout === "masonry"
+    ? distributeMasonryColumns(visiblePaths, MASONRY_COLUMNS, (path) =>
+      estimateMasonryCardHeight(format(path).name, getCachedAspectRatio(path)))
+    : [];
+
+  const previewFmt = preview ? format(preview.path) : null;
+  const previewImageSrc = preview ? (preview.data?.src ?? (preview.loading ? preview.fallbackSrc : null)) : null;
+  const previewMetaParts = preview?.data
+    ? [
+        preview.data.extension ? preview.data.extension.toUpperCase() : previewFmt?.name ?? "File",
+        formatFileSize(preview.data.sizeBytes),
+        formatPreviewDate(preview.data.modifiedMs),
+      ].filter(Boolean)
+    : [];
+
+  return <section className="shortcut-page" data-volume-gesture-ignore
+    onClick={e => e.stopPropagation()}
     onDragOver={e => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); e.stopPropagation(); setHover(true); } }}
     onDragLeave={() => setHover(false)}
     onDrop={e => {
@@ -101,26 +472,95 @@ export default function Shortcuts({ initialFiles }: { initialFiles: File[] | nul
       e.preventDefault(); e.stopPropagation(); setHover(false);
       try { postFiles(Array.from(e.dataTransfer.files)); } catch (error) { setMessage(String(error)); }
     }}>
-    <div className="shortcut-toolbar"><nav aria-label="File types">{filters.map(f => <button key={f} aria-pressed={filter === f} onClick={() => setFilter(f)}>{f}</button>)}</nav>
-      <button type="button" aria-label="Newest shortcuts first" aria-pressed={newestFirst}
-        title={newestFirst ? "Newest first · Switch to oldest first" : "Oldest first · Switch to newest first"}
-        onClick={() => setNewestFirst(value => !value)}>
-        {newestFirst ? <ArrowDownWideNarrow size={14}/> : <ArrowUpNarrowWide size={14}/>}
-      </button>
+    <div className="shortcut-toolbar">
+      <nav aria-label="File types">{filters.map(f => <button key={f} aria-pressed={filter === f} onClick={() => setFilter(f)}>{f}</button>)}</nav>
+      <div className="shortcut-toolbar-actions">
+        <div className="shortcut-layout-toggle" role="group" aria-label="View layout">
+          <button type="button" aria-label="Masonry preview" aria-pressed={layout === "masonry"} title="Masonry preview"
+            onClick={() => changeLayout("masonry")}><LayoutGrid size={13} /></button>
+          <button type="button" aria-label="Two-column list" aria-pressed={layout === "list"} title="Two-column list"
+            onClick={() => changeLayout("list")}><List size={13} /></button>
+        </div>
+        <button type="button" aria-label="Newest shortcuts first" aria-pressed={newestFirst}
+          title={newestFirst ? "Newest first - Switch to oldest first" : "Oldest first - Switch to newest first"}
+          onClick={() => setNewestFirst(value => !value)}>
+          {newestFirst ? <ArrowDownWideNarrow size={14}/> : <ArrowUpNarrowWide size={14}/>}
+        </button>
+      </div>
     </div>
     {message && <p role="status">{message}</p>}
     {repair && <aside>Drop a replacement for {fileName(repair)} <button onClick={() => locate("")}>Cancel</button></aside>}
-    <ul data-hover={hover}>{visiblePaths.map(path => <li key={path}>
-      <button className="shortcut-open" onClick={() => void open(path)} title={path}>
-        <i data-kind={format(path).name}>{createElement(format(path).icon)}</i><span><b>{fileName(path)}</b><small>{path.slice(0, path.length-fileName(path).length)}</small></span>
-      </button>
-      <button title="Remove shortcut" aria-label={"Remove shortcut for " + fileName(path)} onClick={() => {
-        try { save(current.current.filter(p => p !== path)); if (target.current === path) locate(""); }
-        catch (error) { setMessage(String(error)); }
-      }}><X size={15} /></button>
-    </li>)}</ul>
-    {visiblePaths.length === 0 && <small className="hub-empty">{filter === "All" ? "Drop files here or onto the compact notch." : "No shortcuts in this category."}</small>}
+    <div ref={scrollRef} className="shortcut-scroll" data-hover={hover}>
+      {visiblePaths.length > 0 && layout === "masonry" && (
+        <div className="shortcut-masonry">
+          {masonryColumns.map((col, colIdx) => (
+            <div key={colIdx} className="masonry-col">
+              {col.map(path => (
+                <MasonryCard
+                  key={path}
+                  path={path}
+                  observeThumb={observeThumb}
+                  onTap={handleCardTap}
+                  onRemove={removeShortcut}
+                />
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
+      {visiblePaths.length > 0 && layout === "list" && (
+        <ul className="shortcut-list">
+          {visiblePaths.map(path => (
+            <li key={path}>
+              <FileThumbnail path={path} observeThumb={observeThumb} onPreview={openPreview} />
+              <button className="shortcut-open" onClick={() => void open(path)} title={path}>
+                <span><b>{fileName(path)}</b><small>{dirName(path)}</small></span>
+              </button>
+              <button title="Remove shortcut" aria-label={"Remove shortcut for " + fileName(path)}
+                onClick={() => removeShortcut(path)}><X size={15} /></button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {visiblePaths.length === 0 && <small className="hub-empty">{filter === "All" ? "Drop files here or onto the compact notch." : "No shortcuts in this category."}</small>}
+    </div>
     <footer><span>{paths.length} {paths.length === 1 ? "shortcut" : "shortcuts"}</span><button disabled={!ready} onClick={() => picker.current?.click()}>{repair ? "Locate file" : "Add shortcut"}</button></footer>
+    {preview && previewFmt && <div className="file-preview" role="region" aria-label="File preview">
+      <div className="file-preview-stage" onDoubleClick={() => { void open(preview.path); closePreview(); }}>
+        {previewImageSrc ? (
+          <img src={previewImageSrc} decoding="async" alt={fileName(preview.path)} />
+        ) : preview.data?.kind === "text" ? (
+          <div className="file-preview-text" onPointerDown={e => e.stopPropagation()}>
+            <pre>{preview.data.text || "(Empty file)"}</pre>
+            {preview.data.truncated && <small>Preview truncated</small>}
+          </div>
+        ) : (
+          <div className="file-preview-empty">
+            <i data-kind={previewFmt.name}>{createElement(previewFmt.icon)}</i>
+            <small>{preview.error ?? (preview.loading ? "Loading preview..." : "No visual preview")}</small>
+          </div>
+        )}
+      </div>
+      <div className="file-preview-meta">
+        <b title={preview.path}>{fileName(preview.path)}</b>
+        {previewMetaParts.length > 0 && <small className="file-preview-stats">{previewMetaParts.join(" | ")}</small>}
+        <small className="file-preview-dir" title={dirName(preview.path)}>{dirName(preview.path)}</small>
+        <div className="file-preview-actions">
+          {preview.error ? (
+            <button type="button" className="file-preview-primary" onClick={() => { locate(preview.path); closePreview(); }}>Locate file</button>
+          ) : (
+            <button type="button" className="file-preview-primary" onClick={() => { void open(preview.path); closePreview(); }}>Open file</button>
+          )}
+          <div className="file-preview-nav">
+            {visiblePaths.length > 1 && <>
+              <button type="button" aria-label="Previous file" title="Previous file" onClick={() => stepPreview(-1)}><ChevronLeft size={13} /></button>
+              <button type="button" aria-label="Next file" title="Next file" onClick={() => stepPreview(1)}><ChevronRight size={13} /></button>
+            </>}
+            <button type="button" autoFocus onClick={closePreview}>Back</button>
+          </div>
+        </div>
+      </div>
+    </div>}
     <input hidden multiple={!repair} ref={picker} type="file" onChange={e => {
       const files = Array.from(e.target.files ?? []); e.target.value = "";
       try { if (files.length) postFiles(files); } catch (error) { setMessage(String(error)); }

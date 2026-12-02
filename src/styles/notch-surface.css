@@ -136,8 +136,8 @@
   --surface-width: 164px;
 }
 .notch-continuous .notch-surface.dynamic-notch--files {
-  --surface-width: 484px;
-  --surface-height: 220px;
+  --surface-width: 560px;
+  --surface-height: 268px;
 }
 .notch-continuous .notch-surface.dynamic-notch--capture {
   --surface-width: 484px;

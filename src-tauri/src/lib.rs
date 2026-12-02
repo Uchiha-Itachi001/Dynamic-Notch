@@ -31,6 +31,8 @@ pub fn run() {
             commands::shortcuts::listen_shortcut_drop,
             commands::shortcuts::stop_shortcut_drop,
             commands::shortcuts::shortcut_file,
+            commands::shortcuts::shortcut_thumbnail,
+            commands::shortcuts::shortcut_preview,
             commands::storage::load_notch_data,
             commands::storage::clear_notch_data,
             commands::storage::update_notch_data,

@@ -5,10 +5,10 @@ export const COMPANION_DELAYS = [0, 15, 30, 60, 120, 300] as const;
 export type PipTheme = "ios" | "emo";
 
 export function resolvePipTheme(
-  displayStyle: "notch" | "island",
+  _displayStyle: "notch" | "island",
   islandTheme: "ios" | "oneui",
 ): PipTheme {
-  return displayStyle === "island" && islandTheme === "oneui" ? "emo" : "ios";
+  return islandTheme === "oneui" ? "emo" : "ios";
 }
 
 export function parseCompanionDelay(value: unknown) {

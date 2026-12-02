@@ -26,7 +26,9 @@ import {
   type CompactSwipePage,
 } from "../hooks/useNotchPageSwipe";
 import { parseCompanionDelay, readCompanionDelay, resolvePipTheme } from "../services/companionSettings";
-import "../styles/notch-surface.css";
+import { extractSafeDroppedText, hasSafeDroppableText } from "../services/captureSanitizer";
+// import "../styles/island.css";
+// import "../styles/notch-surface.css";
 
 const ART_PLACEHOLDER = "/albumcover-placeholder.png";
 type HomeCard = "media" | "settings" | "calendar" | "bluetooth";
@@ -39,30 +41,6 @@ function handleArtworkError(event: React.SyntheticEvent<HTMLImageElement>, fallb
   } else if (image.getAttribute("src") !== ART_PLACEHOLDER) {
     image.src = ART_PLACEHOLDER;
   }
-}
-
-function hasDroppableText(dataTransfer: DataTransfer | null): boolean {
-  if (!dataTransfer) return false;
-  const types = Array.from(dataTransfer.types);
-  if (types.includes("Files") && !types.includes("text/plain") && !types.includes("text/uri-list")) {
-    return false;
-  }
-  return types.some((t) => t === "text/plain" || t === "text/uri-list" || t === "Text");
-}
-
-function extractDroppedText(dataTransfer: DataTransfer | null): string {
-  if (!dataTransfer) return "";
-  const plain = dataTransfer.getData("text/plain") || dataTransfer.getData("Text");
-  if (plain.trim()) return plain;
-  const uriList = dataTransfer.getData("text/uri-list");
-  if (uriList) {
-    const cleaned = uriList
-      .split(/\r?\n/)
-      .filter((line) => line.trim() && !line.startsWith("#"))
-      .join("\n");
-    if (cleaned.trim()) return cleaned;
-  }
-  return "";
 }
 
 /* ─── Priority ordering for OSD states ──────────────────────────────────────
@@ -269,6 +247,7 @@ export const DynamicNotch: React.FC = () => {
     showDownload,
     dismissDownload,
     showNotification,
+    dismissOSD,
     formatTimer,
   } = useOSDEvents();
 
@@ -503,9 +482,10 @@ export const DynamicNotch: React.FC = () => {
       hoverTargetRef.current = target;
     }
     if (collapseTimeoutRef.current) { window.clearTimeout(collapseTimeoutRef.current); collapseTimeoutRef.current = null; }
-    if (expandOnHover && expandedType === null && osd.type === null && !isPeekActive) {
+    if (expandOnHover && expandedType === null && (osd.type === null || osd.type === "notification") && !isPeekActive) {
       if (hoverTimeoutRef.current) window.clearTimeout(hoverTimeoutRef.current);
       hoverTimeoutRef.current = window.setTimeout(() => {
+        if (osd.type === "notification") dismissOSD();
         setPageSlide(null);
         tauriBridge.setNotchExpanded(true);
         const resolvedTarget = hoverTargetRef.current ?? (hasMediaSession ? "media" : "settings");
@@ -626,7 +606,8 @@ export const DynamicNotch: React.FC = () => {
     setExpandedType(page === "home" ? resolveHomeCard() : page);
   };
 
-  const pageSwipe = useNotchPageSwipe(!isPeekActive && stylePhase === "idle" && (expandedType !== null || osd.type === null), (direction) => {
+  const pageSwipe = useNotchPageSwipe(!isPeekActive && stylePhase === "idle" && (expandedType !== null || osd.type === null || osd.type === "notification"), (direction) => {
+    if (osd.type === "notification") dismissOSD();
     const slideFrom: PageSlide["from"] = direction > 0 ? "right" : "left";
     if (expandedType === null) {
       const next = stepCompactSwipePage(activeCompactPage, direction, hasMediaSession);
@@ -998,7 +979,7 @@ export const DynamicNotch: React.FC = () => {
         onDragEnter={(event) => {
           if (stylePhase !== "idle" || isPeekActive || event.target instanceof HTMLTextAreaElement) return;
           if (!(event.target instanceof Element) || !event.target.closest("[data-notch-surface]")) return;
-          if (!event.dataTransfer.types.includes("Files") && !hasDroppableText(event.dataTransfer)) return;
+          if (!event.dataTransfer.types.includes("Files") && !hasSafeDroppableText(event.dataTransfer)) return;
           event.preventDefault();
           event.dataTransfer.dropEffect = "copy";
           setIsTextDragOver(true);
@@ -1006,7 +987,7 @@ export const DynamicNotch: React.FC = () => {
         onDragOver={(event) => {
           if (stylePhase !== "idle" || isPeekActive || event.target instanceof HTMLTextAreaElement) return;
           if (!(event.target instanceof Element) || !event.target.closest("[data-notch-surface]")) return;
-          if (!event.dataTransfer.types.includes("Files") && !hasDroppableText(event.dataTransfer)) return;
+          if (!event.dataTransfer.types.includes("Files") && !hasSafeDroppableText(event.dataTransfer)) return;
           event.preventDefault();
           event.dataTransfer.dropEffect = "copy";
           if (!isTextDragOver) setIsTextDragOver(true);
@@ -1025,8 +1006,8 @@ export const DynamicNotch: React.FC = () => {
             openHub(Array.from(event.dataTransfer.files));
             return;
           }
-          const dropped = extractDroppedText(event.dataTransfer);
-          if (!dropped.trim()) return;
+          const dropped = extractSafeDroppedText(event.dataTransfer);
+          if (!dropped) return;
           event.preventDefault();
           event.stopPropagation();
           if (!capture.saveText(dropped)) return;
@@ -1043,7 +1024,7 @@ export const DynamicNotch: React.FC = () => {
                 appIcon: "+",
                 title: "Saved to Quick Capture",
                 body: preview,
-              });
+              }, 2200);
             }
           }
         }}
@@ -1072,6 +1053,21 @@ export const DynamicNotch: React.FC = () => {
             openCompactTool(compactTool);
           }}
           onClick={(event) => {
+            if (showingOSD && activeOSD === "notification") {
+              event.stopPropagation();
+              const isQuickCapture = osd.notification?.app === "Quick Capture";
+              dismissOSD();
+              if (isQuickCapture) {
+                openCompactTool("capture");
+              } else if (showMultiSplit) {
+                handleMainPillClick(event);
+              } else if (showMediaCompact) {
+                handleExpandMedia(event);
+              } else {
+                handleExpandSettings(event);
+              }
+              return;
+            }
             if (expandedType !== null || showingOSD || isPeekActive) return;
             if (compactTool) {
               openCompactTool(compactTool);
@@ -1138,6 +1134,11 @@ export const DynamicNotch: React.FC = () => {
           pauseResumeTimer={pauseResumeTimer}
           cancelTimer={cancelTimer}
           dismissDownload={dismissDownload}
+          onNotificationClick={() => {
+            const isQuickCapture = osd.notification?.app === "Quick Capture";
+            dismissOSD();
+            if (isQuickCapture) openCompactTool("capture");
+          }}
         />
 
         {/* ════════════════════════════════════════════════════════════════════
