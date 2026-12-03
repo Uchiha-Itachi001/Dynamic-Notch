@@ -92,3 +92,19 @@
 .file-preview-nav { display:flex; gap:4px; align-items:center; }
 .file-preview-nav button:last-child { flex:1; }
 .file-preview-nav svg { display:block; }
+.shortcut-page .shortcut-pin {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  color: #a4a4ae;
+  background: transparent;
+}
+.shortcut-page .shortcut-pin svg { display: block; width: 10px; height: 10px; }
+.shortcut-page .shortcut-pin:hover { background: rgb(255 255 255 / 10%); }
+.shortcut-page .shortcut-pin[aria-pressed="true"] { color: #f5ce88; background: rgb(245 206 136 / 12%); }
+.shortcut-page .shortcut-pin[aria-pressed="true"] svg { fill: currentColor; }

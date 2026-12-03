@@ -44,7 +44,7 @@ function isAllowedArtworkUrl(value: string): boolean {
 }
 
 function isAllowedArtwork(value: string): boolean {
-  if (isAllowedArtworkUrl(value)) return true;
+  if (!/^data:/i.test(value)) return isAllowedArtworkUrl(value);
   return value.length <= MAX_DATA_ART_LENGTH
     && /^data:image\/(?:jpeg|jpg|png|webp);base64,[a-z0-9+/=\s]+$/i.test(value);
 }
@@ -77,12 +77,12 @@ function persistToStorage(key: string, url: string): void {
 }
 
 function cacheArtwork(key: string, artwork: string): void {
-  if (!isAllowedArtwork(artwork)) return;
   if (artCache.get(key) === artwork) {
     artCache.delete(key);
     artCache.set(key, artwork);
     return;
   }
+  if (!isAllowedArtwork(artwork)) return;
   artCache.delete(key);
   artCache.set(key, artwork);
   trimCache(artCache, MAX_MEM_CACHE);

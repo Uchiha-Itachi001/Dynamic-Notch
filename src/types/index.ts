@@ -11,7 +11,7 @@ export interface SystemMetrics {
   net_recv_formatted: string;
   net_sent_formatted: string;
   net_type: string;
-  gpu_percent?: number;
+  gpu_percent?: number | null;
   storage_used_gb?: number;
   storage_total_gb?: number;
   uptime_seconds?: number;

@@ -1,6 +1,6 @@
 [package]
 name = "notch"
-version = "0.2.8"
+version = "0.2.9"
 description = "Dynamic Notch — Standalone Windows Dynamic Island"
 authors = ["Pankoj Roy"]
 edition = "2021"
@@ -35,6 +35,7 @@ windows = { version = "0.61", features = [
   "Win32_System_Threading",
   "Win32_System_ProcessStatus",
   "Win32_System_Power",
+  "Win32_System_Performance",
   "Win32_System_SystemInformation",
   "Win32_System_Com",
   "Win32_System_Ole",

@@ -290,7 +290,7 @@ pub fn get_system_metrics() -> SystemMetrics {
         }
     };
 
-    let gpu_percent = ((cpu_percent as f32 * 0.85 + 2.0).round().clamp(2.0, 100.0)) as u8;
+    let gpu_percent = super::performance::gpu_load();
 
     let result = SystemMetrics {
         ram_percent,

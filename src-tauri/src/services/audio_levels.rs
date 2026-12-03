@@ -147,12 +147,20 @@ unsafe fn watch(app: &AppHandle, enumerator: &IMMDeviceEnumerator, device: IMMDe
             }
             check_device = Instant::now() + Duration::from_secs(1);
         }
-        let mut received = false;
-        while capture.GetNextPacketSize()? > 0 {
+        let mut packet_size = capture.GetNextPacketSize()?;
+        let audible = packet_size > 0 && !volume.GetMute()?.as_bool() && volume.GetMasterVolumeLevelScalar()? > 0.;
+        while packet_size > 0 {
             let (mut data, mut frames, mut flags) = (ptr::null_mut(), 0, 0);
             capture.GetBuffer(&mut data, &mut frames, &mut flags, None, None)?;
-            if frames == 0 { break; }
-            received = true;
+            if frames == 0 {
+                capture.ReleaseBuffer(0)?;
+                break;
+            }
+            if !audible {
+                capture.ReleaseBuffer(frames)?;
+                packet_size = capture.GetNextPacketSize()?;
+                continue;
+            }
             let silent = data.is_null() || flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0;
             // Use the first two channels without cancelling opposite stereo phases.
             for frame in frames.saturating_sub(WINDOW as u32)..frames {
@@ -173,14 +181,19 @@ unsafe fn watch(app: &AppHandle, enumerator: &IMMDeviceEnumerator, device: IMMDe
                 samples.push_back([channel(0), channel(usize::from(channels > 1))]);
             }
             capture.ReleaseBuffer(frames)?;
+            packet_size = capture.GetNextPacketSize()?;
         }
-        let bands = if !received || volume.GetMute()?.as_bool() || volume.GetMasterVolumeLevelScalar()? <= 0. {
+        let bands = if !audible {
             samples.clear();
             [0.; 6]
         } else {
             let left = spectrum(&samples, rate, 0);
-            let right = spectrum(&samples, rate, 1);
-            std::array::from_fn(|i| left[i].max(right[i]))
+            if channels > 1 {
+                let right = spectrum(&samples, rate, 1);
+                std::array::from_fn(|i| left[i].max(right[i]))
+            } else {
+                left
+            }
         };
         if bands != previous || bands != [0.; 6] {
             let _ = app.emit_to("main", "audio-output-bands", bands);

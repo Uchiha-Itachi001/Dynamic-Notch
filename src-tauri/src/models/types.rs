@@ -15,7 +15,7 @@ pub struct SystemMetrics {
     pub net_sent_formatted: String,
     pub net_type: String,
     #[serde(default)]
-    pub gpu_percent: u8,
+    pub gpu_percent: Option<u8>,
     #[serde(default)]
     pub storage_used_gb: u32,
     #[serde(default)]

@@ -1,5 +1,5 @@
 import { notchStorage } from "../services/notchStorage.ts";
-import { createElement, useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
+import { createElement, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -16,6 +16,7 @@ import {
   LayoutGrid,
   List,
   Music,
+  Pin,
   Presentation,
   Sheet,
   X,
@@ -52,9 +53,10 @@ const thumbnailQueue = createThumbnailQueue(
   3,
 );
 
-function readPaths(): string[] {
+const pinsKey = 'notch_file_hub_pins';
+function readPaths(storageKey = key): string[] {
   try {
-    const saved: unknown = JSON.parse(notchStorage.getItem(key) ?? "[]");
+    const saved: unknown = JSON.parse(notchStorage.getItem(storageKey) ?? "[]");
     return Array.isArray(saved) ? saved.filter((p): p is string => typeof p === "string") : [];
   } catch { return []; }
 }
@@ -169,15 +171,23 @@ function FileThumbnail({
   );
 }
 
+function PinButton({ path, pinned, toggle }: { path: string; pinned: boolean; toggle: (path: string) => void }) {
+  const action = pinned ? "Unpin" : "Pin";
+  return <button type="button" className="shortcut-pin" title={action} aria-label={action + " " + fileName(path)}
+    aria-pressed={pinned} onClick={() => toggle(path)}><Pin size={13} /></button>;
+}
+
 function MasonryCard({
   path,
   observeThumb,
   onTap,
-  onRemove,
+  pinned, toggle, onRemove,
 }: {
   path: string;
   observeThumb: ObserveThumb;
   onTap: (path: string, detail: number) => void;
+  pinned: boolean;
+  toggle: (path: string) => void;
   onRemove: (path: string) => void;
 }) {
   const { element, image } = useShortcutThumb(path, MASONRY_THUMB_SIZE, observeThumb);
@@ -230,6 +240,7 @@ function MasonryCard({
           </i>
           <span>{fileName(path)}</span>
         </button>
+        <PinButton path={path} pinned={pinned} toggle={toggle} />
         <button
           type="button"
           className="masonry-card-remove"
@@ -266,11 +277,22 @@ export default function Shortcuts({ initialFiles }: { initialFiles: File[] | nul
   const observerCallbacks = useRef(new Map<Element, (visible: boolean) => void>());
   const sent = useRef<File[] | null>(null);
   const [paths, setPaths] = useState(readPaths);
-  const present = new Set(paths.map(p => format(p).name));
-  const filters = ["All", ...[...formats.map(f => f.name), "Other"].filter(f => present.has(f))];
-  const filter = present.has(selected) ? selected : "All";
-  const visiblePaths = paths.filter(path => filter === "All" || format(path).name === filter);
-  if (newestFirst) visiblePaths.reverse();
+  const [pins, setPins] = useState(() => readPaths(pinsKey));
+  function savePins(next: string[]) {
+    notchStorage.setItem(pinsKey, JSON.stringify(next));
+    setPins(next);
+  }
+  function togglePin(path: string) {
+    savePins(pins.includes(path) ? pins.filter(p => p !== path) : [...pins, path]);
+  }
+  const present = useMemo(() => new Set(paths.map(p => format(p).name)), [paths]);
+  const filters = ["All", ...(pins.length ? ["Pinned"] : []), ...[...formats.map(f => f.name), "Other"].filter(f => present.has(f))];
+  const filter = filters.includes(selected) ? selected : "All";
+  const visiblePaths = useMemo(() => {
+    const matches = paths.filter(path => filter === "All" || (filter === "Pinned" && pins.includes(path)) || format(path).name === filter);
+    if (newestFirst) matches.reverse();
+    return matches.sort((a, b) => Number(pins.includes(b)) - Number(pins.includes(a)));
+  }, [paths, pins, filter, newestFirst]);
   const current = useRef(paths);
   const [repair, setRepair] = useState("");
   const target = useRef("");
@@ -386,6 +408,7 @@ export default function Shortcuts({ initialFiles }: { initialFiles: File[] | nul
           invalidateCachedAspectRatio(path);
           const next = current.current.filter(p => p !== old);
           if (!next.some(p => p.toLowerCase() === path.toLowerCase())) next.push(path);
+          if (old) savePins([...new Set(readPaths(pinsKey).map(p => p === old ? next.find(n => n.toLowerCase() === path.toLowerCase())! : p))]);
           save(next);
           if (old) locate("");
         } catch (error) { errors.push(String(error)); }
@@ -437,6 +460,7 @@ export default function Shortcuts({ initialFiles }: { initialFiles: File[] | nul
       tapDispatcherRef.current?.cancel(path);
       thumbnailCache.invalidate(path);
       invalidateCachedAspectRatio(path);
+      if (pins.includes(path)) savePins(pins.filter(p => p !== path));
       save(current.current.filter(p => p !== path));
       if (target.current === path) locate("");
     } catch (error) { setMessage(String(error)); }
@@ -501,6 +525,7 @@ export default function Shortcuts({ initialFiles }: { initialFiles: File[] | nul
                   path={path}
                   observeThumb={observeThumb}
                   onTap={handleCardTap}
+                  pinned={pins.includes(path)} toggle={togglePin}
                   onRemove={removeShortcut}
                 />
               ))}
@@ -516,6 +541,7 @@ export default function Shortcuts({ initialFiles }: { initialFiles: File[] | nul
               <button className="shortcut-open" onClick={() => void open(path)} title={path}>
                 <span><b>{fileName(path)}</b><small>{dirName(path)}</small></span>
               </button>
+              <PinButton path={path} pinned={pins.includes(path)} toggle={togglePin} />
               <button title="Remove shortcut" aria-label={"Remove shortcut for " + fileName(path)}
                 onClick={() => removeShortcut(path)}><X size={15} /></button>
             </li>
