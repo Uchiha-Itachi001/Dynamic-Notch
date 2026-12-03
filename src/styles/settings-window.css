@@ -69,14 +69,8 @@ body:has(.settings-window-container),
   width: 36px;
   height: 36px;
   border-radius: 10px;
-  background: linear-gradient(135deg, #6366f1, #3b82f6, #ec4899);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #ffffff;
-  font-weight: 800;
-  font-size: 19px;
-  box-shadow: 0 4px 12px rgba(99, 102, 241, 0.35);
+  display: block;
+  object-fit: cover;
   flex-shrink: 0;
 }
 
