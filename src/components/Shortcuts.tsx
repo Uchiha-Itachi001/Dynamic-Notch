@@ -157,7 +157,7 @@ function FileThumbnail({
     <div ref={element} className="file-thumb">
       <button
         type="button"
-        title="Preview file"
+        data-tooltip="Preview file"
         aria-label={"Preview " + fileName(path)}
         onClick={() => onPreview(path)}
       >
@@ -173,7 +173,7 @@ function FileThumbnail({
 
 function PinButton({ path, pinned, toggle }: { path: string; pinned: boolean; toggle: (path: string) => void }) {
   const action = pinned ? "Unpin" : "Pin";
-  return <button type="button" className="shortcut-pin" title={action} aria-label={action + " " + fileName(path)}
+  return <button type="button" className="shortcut-pin" data-tooltip={action} aria-label={action + " " + fileName(path)}
     aria-pressed={pinned} onClick={() => toggle(path)}><Pin size={13} /></button>;
 }
 
@@ -204,7 +204,7 @@ function MasonryCard({
       <button
         type="button"
         className="masonry-card-media"
-        title="Click to preview, double-click to open"
+        data-tooltip="Click to preview, double-click to open"
         aria-label={"Preview " + fileName(path)}
         onClick={handleCardTap}
       >
@@ -232,7 +232,7 @@ function MasonryCard({
         <button
           type="button"
           className="masonry-card-open"
-          title="Click to preview, double-click to open"
+          data-tooltip="Click to preview, double-click to open"
           onClick={handleCardTap}
         >
           <i className="masonry-card-badge" data-kind={fmt.name} aria-hidden="true">
@@ -244,7 +244,7 @@ function MasonryCard({
         <button
           type="button"
           className="masonry-card-remove"
-          title="Remove shortcut"
+          data-tooltip="Remove shortcut"
           aria-label={"Remove shortcut for " + fileName(path)}
           onClick={(e) => {
             e.stopPropagation();
@@ -505,13 +505,13 @@ export default function Shortcuts({ initialFiles }: { initialFiles: File[] | nul
       <nav aria-label="File types">{filters.map(f => <button key={f} aria-pressed={filter === f} onClick={() => setFilter(f)}>{f}</button>)}</nav>
       <div className="shortcut-toolbar-actions">
         <div className="shortcut-layout-toggle" role="group" aria-label="View layout">
-          <button type="button" aria-label="Masonry preview" aria-pressed={layout === "masonry"} title="Masonry preview"
+          <button type="button" aria-label="Masonry preview" aria-pressed={layout === "masonry"} data-tooltip="Masonry preview"
             onClick={() => changeLayout("masonry")}><LayoutGrid size={13} /></button>
-          <button type="button" aria-label="Two-column list" aria-pressed={layout === "list"} title="Two-column list"
+          <button type="button" aria-label="Two-column list" aria-pressed={layout === "list"} data-tooltip="Two-column list"
             onClick={() => changeLayout("list")}><List size={13} /></button>
         </div>
         <button type="button" aria-label="Newest shortcuts first" aria-pressed={newestFirst}
-          title={newestFirst ? "Newest first - Switch to oldest first" : "Oldest first - Switch to newest first"}
+          data-tooltip={newestFirst ? "Newest first - Switch to oldest first" : "Oldest first - Switch to newest first"}
           onClick={() => setNewestFirst(value => !value)}>
           {newestFirst ? <ArrowDownWideNarrow size={14}/> : <ArrowUpNarrowWide size={14}/>}
         </button>
@@ -543,11 +543,11 @@ export default function Shortcuts({ initialFiles }: { initialFiles: File[] | nul
           {visiblePaths.map(path => (
             <li key={path}>
               <FileThumbnail path={path} observeThumb={observeThumb} onPreview={openPreview} />
-              <button className="shortcut-open" onClick={() => void open(path)} title={path}>
+              <button className="shortcut-open" onClick={() => void open(path)} data-tooltip={path}>
                 <span><b>{fileName(path)}</b><small>{dirName(path)}</small></span>
               </button>
               <PinButton path={path} pinned={pins.includes(path)} toggle={togglePin} />
-              <button title="Remove shortcut" aria-label={"Remove shortcut for " + fileName(path)}
+              <button data-tooltip="Remove shortcut" aria-label={"Remove shortcut for " + fileName(path)}
                 onClick={() => removeShortcut(path)}><X size={15} /></button>
             </li>
           ))}
@@ -573,9 +573,9 @@ export default function Shortcuts({ initialFiles }: { initialFiles: File[] | nul
         )}
       </div>
       <div className="file-preview-meta">
-        <b title={preview.path}>{fileName(preview.path)}</b>
+        <b data-tooltip={preview.path}>{fileName(preview.path)}</b>
         {previewMetaParts.length > 0 && <small className="file-preview-stats">{previewMetaParts.join(" | ")}</small>}
-        <small className="file-preview-dir" title={dirName(preview.path)}>{dirName(preview.path)}</small>
+        <small className="file-preview-dir" data-tooltip={dirName(preview.path)}>{dirName(preview.path)}</small>
         <div className="file-preview-actions">
           {preview.error ? (
             <button type="button" className="file-preview-primary" onClick={() => { locate(preview.path); closePreview(); }}>Locate file</button>
@@ -584,8 +584,8 @@ export default function Shortcuts({ initialFiles }: { initialFiles: File[] | nul
           )}
           <div className="file-preview-nav">
             {visiblePaths.length > 1 && <>
-              <button type="button" aria-label="Previous file" title="Previous file" onClick={() => stepPreview(-1)}><ChevronLeft size={13} /></button>
-              <button type="button" aria-label="Next file" title="Next file" onClick={() => stepPreview(1)}><ChevronRight size={13} /></button>
+              <button type="button" aria-label="Previous file" data-tooltip="Previous file" onClick={() => stepPreview(-1)}><ChevronLeft size={13} /></button>
+              <button type="button" aria-label="Next file" data-tooltip="Next file" onClick={() => stepPreview(1)}><ChevronRight size={13} /></button>
             </>}
             <button type="button" autoFocus onClick={closePreview}>Back</button>
           </div>

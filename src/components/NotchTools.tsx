@@ -53,7 +53,7 @@ export function ToolNav({ page, onNavigate }: { page: Tool; onNavigate: (page: T
   return <nav className="notch-tool-nav" aria-label="Notch pages">
     {TOOL_PAGES.filter(destination => destination !== page).map(destination => {
       const Icon = icons[destination];
-      return <button key={destination} type="button" className="notch-tool-nav-button" title={PAGE_LABELS[destination]}
+      return <button key={destination} type="button" className="notch-tool-nav-button" data-tooltip={PAGE_LABELS[destination]}
         aria-label={PAGE_LABELS[destination]} onClick={() => onNavigate(destination)}><Icon size={13} /></button>;
     })}
   </nav>;
@@ -350,7 +350,7 @@ export function CaptureCard({
 
   const savedActions = showSaved ? (
     <button type="button" className="notch-tool-nav-button notch-tool-nav-button--accent"
-      onClick={() => setShowSaved(false)} aria-label="New capture" title="New capture">
+      onClick={() => setShowSaved(false)} aria-label="New capture" data-tooltip="New capture">
       <NotebookPen size={14} />
     </button>
   ) : undefined;
@@ -392,10 +392,10 @@ export function CaptureCard({
                 <div className="notch-capture-detail-actions">
                   <span className="notch-capture-detail-meta">{activeNote.text.length} chars</span>
                   <div className="notch-capture-detail-btns">
-                    <button type="button" onClick={() => void handleCopy(activeNote.id, activeNote.text)} aria-label="Copy capture" title="Copy">
+                    <button type="button" onClick={() => void handleCopy(activeNote.id, activeNote.text)} aria-label="Copy capture" data-tooltip="Copy">
                       {copiedId === activeNote.id ? <><Check size={12} /> Copied</> : <><Clipboard size={12} /> Copy</>}
                     </button>
-                    <button type="button" onClick={() => capture.remove(activeNote.id)} aria-label="Delete capture" title="Delete">
+                    <button type="button" onClick={() => capture.remove(activeNote.id)} aria-label="Delete capture" data-tooltip="Delete">
                       <Trash2 size={12} />
                     </button>
                   </div>
@@ -422,7 +422,7 @@ export function CaptureCard({
             </button>
             <span role="status" className="notch-capture-status">{capture.message}</span>
             <button type="button" className="notch-tool-button notch-tool-button--primary" onClick={capture.save}
-              disabled={!capture.draft.trim()} title="Save capture (Ctrl+Enter)">Save</button>
+              disabled={!capture.draft.trim()} data-tooltip="Save capture (Ctrl+Enter)">Save</button>
           </div>
         </>
       )}

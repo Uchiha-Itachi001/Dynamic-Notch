@@ -1,0 +1,261 @@
+.notch-dashboard {
+  --dashboard-ink: #fff9fc;
+  --dashboard-muted: #c6b6c8;
+  --dashboard-line: #342936;
+  --dashboard-connection: #a2f4de;
+  --dashboard-green: #8af3a9;
+  --dashboard-alert: #ff9ea9;
+  gap: 8px;
+  color: var(--dashboard-ink);
+}
+
+.notch-dashboard-header,
+.notch-dashboard-heading,
+.notch-dashboard-actions {
+  display: flex;
+  align-items: center;
+}
+
+.notch-dashboard-header {
+  flex: 0 0 24px;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.notch-dashboard-header h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.notch-dashboard-heading { gap: 7px; }
+.notch-dashboard-actions { gap: 4px; }
+
+.notch-dashboard-actions button {
+  border-color: transparent;
+  background: transparent;
+  color: var(--dashboard-muted);
+  backdrop-filter: none;
+}
+
+.notch-dashboard-actions :is(.apple-action-icon, .apple-exit-icon) { width: 23px; height: 23px; }
+.notch-dashboard-actions button:hover { background: #35283d; color: var(--dashboard-ink); box-shadow: none; }
+.notch-dashboard-actions .notch-dashboard-hover {
+  width: auto;
+  padding-inline: 7px;
+  font: inherit;
+  font-size: 10px;
+  font-weight: 650;
+}
+.notch-dashboard-actions .notch-dashboard-hover[aria-pressed="true"]:not(:hover) {
+  border-color: #396d5e;
+  background: #17312b;
+  color: var(--dashboard-green);
+}
+.notch-dashboard-actions :is(.notch-dashboard-hover, .apple-exit-icon):hover { transform: none; }
+.notch-dashboard-actions .notch-dashboard-hover:hover {
+  border-color: #4f9267;
+  background: #173425;
+  color: var(--dashboard-green);
+}
+.notch-dashboard-actions .apple-exit-icon:hover {
+  border-color: #ff453a66;
+  background: #32171e;
+  color: var(--dashboard-alert);
+}
+.notch-dashboard-actions :is(.notch-dashboard-hover, .apple-exit-icon):active { transform: scale(0.9); }
+.notch-dashboard-actions button:focus-visible { outline: 2px solid #c1b4ff; outline-offset: 1px; }
+
+.notch-dashboard-main {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(92px, 0.85fr) minmax(0, 1.15fr);
+  align-items: center;
+  gap: 13px;
+  padding-inline: 6px;
+}
+
+.notch-dashboard-dial {
+  display: grid;
+  place-items: center;
+  width: min(100%, 116px);
+  aspect-ratio: 1;
+  justify-self: center;
+  background: radial-gradient(circle, #211729 0%, transparent 69%);
+}
+
+.notch-dashboard-dial > * { grid-area: 1 / 1; }
+.notch-dashboard-rings { display: block; width: 100%; height: auto; }
+
+.notch-dashboard [data-metric="cpu"] { --metric-color: #ff7aa7; }
+.notch-dashboard [data-metric="gpu"] { --metric-color: #d3f279; }
+.notch-dashboard [data-metric="ram"] { --metric-color: #a9a9ff; }
+
+.notch-dashboard-rings g { transition: opacity 180ms ease-out; }
+.notch-dashboard-rings g[data-muted="true"] { opacity: 0.4; }
+.notch-dashboard-rings path { fill: none; stroke-width: 5.5; stroke-linecap: round; }
+.notch-dashboard-ring-track { stroke: color-mix(in srgb, var(--metric-color) 20%, #130f19); }
+.notch-dashboard-ring-value { stroke: var(--metric-color); transition: stroke-dashoffset 380ms cubic-bezier(0.22, 1, 0.36, 1); }
+.notch-dashboard-rings .notch-dashboard-ring-hit { stroke: transparent; stroke-width: 9px; pointer-events: stroke; }
+
+.notch-dashboard-connection {
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #101b1a;
+  color: var(--dashboard-connection);
+}
+
+.notch-dashboard-connection[data-connection="wifi"] {
+  border: 1.5px solid #6bb4897d;
+  background: #132d2492;
+  color: var(--dashboard-green);
+}
+
+.notch-dashboard-connection[data-connection="offline"] { background: #251419; color: var(--dashboard-alert); }
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .notch-dashboard-connection[data-connection="wifi"]:hover path:not(:first-of-type) {
+    animation: notch-dashboard-signal 280ms ease-out both;
+  }
+
+  /* Lucide draws the Wi-Fi dot first, followed by the arcs from outermost to innermost. */
+  .notch-dashboard-connection[data-connection="wifi"]:hover path:nth-of-type(2) { animation-delay: 140ms; }
+  .notch-dashboard-connection[data-connection="wifi"]:hover path:nth-of-type(3) { animation-delay: 70ms; }
+  .notch-dashboard-connection[data-connection="ethernet"]:hover svg {
+    animation: notch-dashboard-link 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+
+@keyframes notch-dashboard-signal {
+  from { opacity: 0.2; }
+  to { opacity: 1; }
+}
+
+@keyframes notch-dashboard-link {
+  from { opacity: 0.35; transform: scale(0.82); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+.notch-dashboard-readings {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.notch-dashboard-clock { display: grid; gap: 4px; min-width: 0; }
+
+.notch-dashboard-clock time {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  white-space: nowrap;
+  font-size: 42px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+  letter-spacing: -0.04em;
+  line-height: 0.98;
+}
+
+.notch-dashboard-clock-details {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  min-height: 17px;
+}
+
+.notch-dashboard-date {
+  overflow: hidden;
+  color: var(--dashboard-muted);
+  font-size: 11px;
+  font-weight: 550;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notch-dashboard-battery {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 3px;
+  color: var(--dashboard-ink);
+  font-size: 10px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.notch-dashboard-clock time small {
+  color: var(--dashboard-muted);
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: normal;
+}
+
+.notch-dashboard-hardware {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+  margin: 0;
+  padding-block-start: 4px;
+  border-block-start: 1px solid var(--dashboard-line);
+}
+
+.notch-dashboard-stat {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 4px 3px;
+  text-align: center;
+  border-radius: 5px;
+  transition: background-color 180ms ease-out;
+}
+
+.notch-dashboard-stat[data-active="true"] { background-color: color-mix(in srgb, var(--metric-color) 13%, transparent); }
+.notch-dashboard-stat dt { color: var(--dashboard-muted); font-size: 10px; font-weight: 600; line-height: 1.1; }
+.notch-dashboard-stat dd { margin: 0; color: var(--metric-color); font-size: 16px; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.05; white-space: nowrap; }
+.notch-dashboard-stat dd strong { font-weight: inherit; }
+
+.notch-dashboard-network {
+  flex: 0 0 30px;
+  display: grid;
+  align-items: center;
+  padding-block-start: 4px;
+  border-block-start: 1px solid var(--dashboard-line);
+}
+
+.notch-dashboard-speeds {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 0;
+}
+
+.notch-dashboard-speeds > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 5px;
+  padding-inline: 9px;
+}
+
+.notch-dashboard-speeds > div + div { border-inline-start: 1px solid var(--dashboard-line); }
+.notch-dashboard-speeds dt { display: flex; align-items: center; gap: 4px; color: var(--dashboard-muted); font-size: 9px; font-weight: 600; white-space: nowrap; }
+.notch-dashboard-speeds dt svg { flex: none; color: #a9a9ff; }
+.notch-dashboard-speeds [data-direction="down"] svg { color: var(--dashboard-connection); }
+.notch-dashboard-speeds dd { margin: 0; font-size: 11px; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+@media (max-width: 380px) {
+  .notch-dashboard-main { gap: 8px; padding-inline: 2px; }
+  .notch-dashboard-clock time { font-size: 36px; }
+  .notch-dashboard-speeds > div { padding-inline: 5px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .notch-dashboard :is(.notch-dashboard-ring-value, .notch-dashboard-rings g, .notch-dashboard-stat) { transition: none; }
+}

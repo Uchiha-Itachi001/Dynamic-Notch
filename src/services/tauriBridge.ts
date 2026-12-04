@@ -115,7 +115,7 @@ export const tauriBridge = {
         net_recv_formatted: "0 B/s",
         net_sent_formatted: "0 B/s",
         net_type: "wifi",
-        gpu_percent: 6,
+        gpu_percent: null,
         storage_used_gb: 220,
         storage_total_gb: 512,
       };

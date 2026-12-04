@@ -86,7 +86,6 @@
 }
 .notch-capture-top-actions { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
 .notch-capture-count { font-size: 10.5px; font-weight: 600; color: #8e8e98; font-variant-numeric: tabular-nums; }
-.apple-header-nav .notch-tool-nav-button { min-height: 20px; padding-inline: 6px; font-size: 9px; }
 .notch-tool-nav-button:hover {
   border-color: #30d15866;
   background: #30d15824;

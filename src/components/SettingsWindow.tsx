@@ -211,14 +211,15 @@ export function SettingsWindow() {
         </nav>
 
         <div className="settings-sidebar-footer">
-          <div
+          <button
+            type="button"
             className="settings-quick-pill"
             onClick={() => tauriBridge.openWindowsSettings()}
-            title="Open Windows 11 Settings App"
+            data-tooltip="Open Windows 11 Settings App"
           >
             <span>Windows Settings</span>
             <ExternalLink size={12} strokeWidth={2} />
-          </div>
+          </button>
         </div>
       </aside>
 

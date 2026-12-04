@@ -8,13 +8,15 @@ import { useBluetooth } from "../hooks/useBluetooth";
 import { useOSDEvents } from "../hooks/useOSDEvents";
 import { useSystemEvents } from "../hooks/useSystemEvents";
 import { tauriBridge } from "../services/tauriBridge";
-import { calcNetPercent, formatBytes, formatRate, formatTime, getBatteryColor, getTrackColor } from "../services/notchFormatters";
+import { formatBytes, formatRate, formatTime, getBatteryColor, getTrackColor } from "../services/notchFormatters";
+import { DashboardPanel } from "./DashboardPanel";
+import { useMinuteClock } from "../hooks/useMinuteClock";
 import { NotchOsd } from "./NotchOsd";
 import { NotchContent, type PageSlide } from "./NotchContent";
 import { useNotchRegion } from "../hooks/useNotchRegion";
 import { useAudioLevels } from "../hooks/useAudioLevels";
 import { IdleCompanion } from "./IdleCompanion";
-import { SharedToolShell, ToolNav, CalendarCard, CaptureCard, FocusCard, ToolBadge, TOOL_PAGES, type CompactTool, type ToolPage } from "./NotchTools";
+import { SharedToolShell, ToolNav, CalendarCard, CaptureCard, FocusCard, TOOL_PAGES, type CompactTool, type ToolPage } from "./NotchTools";
 import { useFocusTimer } from "../hooks/useFocusTimer";
 import { useQuickCapture } from "../hooks/useQuickCapture";
 import {
@@ -148,32 +150,15 @@ const MediaScrubber: React.FC<{
 
 // Isolated minute-aligned clock so DynamicNotch avoids 1-second root re-renders.
 const CompactClock: React.FC = React.memo(() => {
-  const [currentTime, setCurrentTime] = useState(() =>
-    new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit", hour12: true }),
-  );
-
-  useEffect(() => {
-    let timer = 0;
-    const scheduleNext = () => {
-      const now = new Date();
-      const delay = Math.max(1000, (60 - now.getSeconds()) * 1000 - now.getMilliseconds() + 50);
-      timer = window.setTimeout(() => {
-        setCurrentTime(new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit", hour12: true }));
-        scheduleNext();
-      }, delay);
-    };
-    scheduleNext();
-    return () => window.clearTimeout(timer);
-  }, []);
-
+  const currentTime = useMinuteClock().toLocaleTimeString([], { hour: "numeric", minute: "2-digit", hour12: true });
   const match = currentTime.match(/^(.*?)\s*([A-Za-z]{2,})$/);
   const timeDigits = match ? match[1] : currentTime;
   const timePeriod = match ? match[2] : "";
   return (
     <div className="notch-compact-clock-widget">
       <div className="notch-compact-digits-wrapper">
-        <span className="notch-compact-digits">{timeDigits}</span>
-        {timePeriod && <span className="notch-compact-period">{timePeriod}</span>}
+        <span className="notch-compact-digits" data-notch-status="time">{timeDigits}</span>
+        {timePeriod && <span className="notch-compact-period" data-notch-status="period">{timePeriod}</span>}
       </div>
     </div>
   );
@@ -329,7 +314,6 @@ export const DynamicNotch: React.FC = () => {
   const capture = useQuickCapture();
   const [isTextDragOver, setIsTextDragOver] = useState(false);
   const [splitViewMode, setSplitViewMode] = useState<"media_main" | "bt_main">("media_main");
-  const [hoveredMetric, setHoveredMetric] = useState<"cpu" | "ram" | "down" | "up" | null>(null);
 
   const [expandOnHover, setExpandOnHover] = useState<boolean>(() => {
     try {
@@ -497,7 +481,6 @@ export const DynamicNotch: React.FC = () => {
     setIsHoverExpanded(false);
     setIsPeekActive(false);
     setExpandedType(null);
-    setHoveredMetric(null);
     tauriBridge.setNotchExpanded(false);
     tauriBridge.setNotchPeek(false);
     tauriBridge.setNotchHoverActive(false, peekKey);
@@ -854,6 +837,7 @@ export const DynamicNotch: React.FC = () => {
     return (
       <div
         className={`notch-compact-battery-widget ${isCharging ? "notch-compact-battery-widget--charging" : ""}`}
+        data-notch-status={powerStatus?.has_battery && !volumeFeedbackVisible ? "battery" : undefined}
         aria-label={`Battery: ${safePct}%${isCharging ? " (Charging)" : ""}`}
       >
         <div className="notch-battery-gauge-wrapper">
@@ -916,19 +900,6 @@ export const DynamicNotch: React.FC = () => {
     </div>
   );
 
-  // ── System Stats helpers ──────────────────────────────────────────────────
-  const cpuPct = Math.min(100, Math.max(0, Math.round(systemMetrics?.cpu_percent ?? 12)));
-  const ramPct = Math.min(100, Math.max(0, Math.round(systemMetrics?.ram_percent ?? 45)));
-  const usedRamGb = ((systemMetrics?.used_ram_mb ?? 5529) / 1024).toFixed(1);
-
-  const dlPct = calcNetPercent(systemMetrics?.net_recv_speed_bps ?? 388000);
-  const ulPct = calcNetPercent(systemMetrics?.net_sent_speed_bps ?? 9200);
-
-  const rCpu = 34, cCpu = 2 * Math.PI * rCpu, cpuOffset = cCpu - (cpuPct / 100) * cCpu;
-  const rRam = 27, cRam = 2 * Math.PI * rRam, ramOffset = cRam - (ramPct / 100) * cRam;
-  const rDown = 20, cDown = 2 * Math.PI * rDown, downOffset = cDown - (dlPct / 100) * cDown;
-  const rUp = 13, cUp = 2 * Math.PI * rUp, upOffset = cUp - (ulPct / 100) * cUp;
-
   // ── Determine which "OSD card" to show ────────────────────────────────────
   // Priority: call > recording > mic > timer > download > notification > brightness > dnd
   const activeOSD = osd.type;
@@ -981,6 +952,17 @@ export const DynamicNotch: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [companionDelay, companionEligible, companionHovered, isNotchHovered, companionReady]);
   const showMediaSurface = expandedType === "media" || showMediaCompact || (showMultiSplit && splitViewMode === "media_main");
+  const showMediaBackdrop = showMediaSurface && mediaBgMode !== "plain" && Boolean(liveMedia?.album_art_base64);
+  const [retainMediaBackdrop, setRetainMediaBackdrop] = useState(false);
+  useEffect(() => {
+    if (showMediaBackdrop) {
+      if (!retainMediaBackdrop) setRetainMediaBackdrop(true);
+    } else if (retainMediaBackdrop) {
+      // Keep the filtered artwork only long enough to finish the opacity transition.
+      const timer = window.setTimeout(() => setRetainMediaBackdrop(false), 180);
+      return () => window.clearTimeout(timer);
+    }
+  }, [showMediaBackdrop, retainMediaBackdrop]);
   const mediaExpanded = expandedType === "media";
   const sharedTool: CompactTool | null = expandedType === "calendar" || expandedType === "focus" || expandedType === "capture" || expandedType === "files"
     ? expandedType
@@ -990,7 +972,7 @@ export const DynamicNotch: React.FC = () => {
   const surfaceKey = expandedType ?? (showingOSD ? `osd-${activeOSD}` : compactTool ? `compact-${compactTool}` : showMultiSplit ? `split-${splitViewMode}` : showDualSplit ? "split-idle" : showMediaCompact ? "activity" : "compact");
   const surfaceClass = dropReceipt ? "dynamic-notch--osd dynamic-notch--notification notch-drop-active" : expandedType === "media" ? "dynamic-notch--expanded"
     : expandedType === "calendar" ? "dynamic-notch--ios-active dynamic-notch--calendar"
-    : expandedType === "settings" ? "dynamic-notch--ios-active"
+    : expandedType === "settings" ? "dynamic-notch--ios-active dynamic-notch--dashboard"
     : expandedType === "bluetooth" ? "dynamic-notch--bluetooth-expanded"
     : expandedType === "files" ? "dynamic-notch--ios-active dynamic-notch--tool dynamic-notch--files"
     : expandedType === "capture" ? "dynamic-notch--ios-active dynamic-notch--tool dynamic-notch--capture"
@@ -1001,7 +983,8 @@ export const DynamicNotch: React.FC = () => {
     : compactTool ? "dynamic-notch--compact dynamic-notch--compact-tool"
     : showMediaCompact ? "dynamic-notch--activity" : "dynamic-notch--compact";
   const wrapperRef = useRef<HTMLDivElement>(null);
-  useAudioLevels(wrapperRef, showMediaSurface && hasLiveMedia && activeIsPlaying);
+  const equalizerRef = useRef<HTMLDivElement>(null);
+  useAudioLevels(equalizerRef, showMediaSurface && hasLiveMedia && activeIsPlaying && !osd.isVolumeMuted);
   useNotchRegion(wrapperRef, `${surfaceKey}-${displayStyle}-${islandTheme}-${volumeFeedbackVisible}-${stylePhase}-${showDetachedBluetooth}`);
 
   return (
@@ -1112,7 +1095,7 @@ export const DynamicNotch: React.FC = () => {
         >
           <div className="notch-ear notch-ear--left" /><div className="notch-ear notch-ear--right" />
           {renderLightBorder()}
-          {renderNotchBgCover(showMediaSurface, true)}
+          {renderNotchBgCover(showMediaBackdrop, retainMediaBackdrop)}
           {companionVisible && pipPowerFlash && (
             <div key={`pip-power-${pipPowerFlash.id}`} className="notch-pip-power-bg"
               data-power-change={pipPowerFlash.pluggedIn ? "plugged" : "unplugged"} aria-hidden="true"
@@ -1209,7 +1192,7 @@ export const DynamicNotch: React.FC = () => {
                   </div>
                 </div>
                 <div className="notch-card-wave-right" data-muted={!mediaExpanded && osd.isVolumeMuted}>
-                  <div className={`notch-equalizer-wave ${!activeIsPlaying ? "notch-equalizer-wave--paused" : ""}`}>
+                  <div ref={equalizerRef} className={`notch-equalizer-wave ${!activeIsPlaying ? "notch-equalizer-wave--paused" : ""}`}>
                     <span className="notch-wave-bar" /><span className="notch-wave-bar" /><span className="notch-wave-bar" />
                     <span className="notch-wave-bar" /><span className="notch-wave-bar" /><span className="notch-wave-bar" />
                   </div>
@@ -1274,258 +1257,12 @@ export const DynamicNotch: React.FC = () => {
           </>
         )}
 
-        {/* ── CASE 2: Expanded System Stats / Dashboard ── */}
-        {expandedType === "settings" && (() => {
-          const netType = systemMetrics?.net_type?.toLowerCase() ?? "wifi";
-          const isDisconnected = netType === "disconnected" || netType === "none";
-          const isEthernet = netType === "ethernet";
-
-          return (
-            <>
-              <div className="notch-expanded-settings-card" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
-                <div className="apple-full-header">
-                  <div className="apple-full-actions">
-                    <div className="apple-header-nav">
-                      <ToolBadge page="dashboard" size="md" />
-                      <button type="button" className="notch-tool-nav-button" onClick={() => navigatePage("focus")}>Tools</button>
-                    </div>
-                    <div className="apple-header-controls">
-                    <button type="button" className="apple-action-icon apple-settings-action" onClick={handleOpenSettingsWindow} data-tooltip="Settings" aria-label="Settings">
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                        <circle cx="12" cy="12" r="3" />
-                        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a2 2 0 0 1 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
-                      </svg>
-                    </button>
-                    <button type="button" className={`apple-action-pill ${expandOnHover ? "apple-action-pill--on" : ""}`}
-                      onClick={() => setExpandOnHover((p) => !p)} aria-label="Hover Expand">
-                      <span className="apple-action-dot" /><span>HOVER</span>
-                    </button>
-                    <button type="button" className="apple-exit-icon" onClick={() => tauriBridge.exitApp()} data-tooltip="Exit App" aria-label="Exit App">
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M18.36 6.64a9 9 0 1 1-12.73 0" /><line x1="12" y1="2" x2="12" y2="12" />
-                      </svg>
-                    </button>
-                    </div>
-                  </div>
-                </div>
-                {/* Body: Concentric Rings + Telemetry Cards */}
-                <div className="apple-full-body">
-                  <div className="apple-rings-large-wrap">
-                    <div className={`apple-full-status apple-full-status--center apple-full-status--${isDisconnected ? "offline" : isEthernet ? "ethernet" : "wifi"}`}>
-                      <span className="apple-net-icon" aria-label={isDisconnected ? "No Internet" : isEthernet ? "Ethernet Connected" : "Wi-Fi Connected"}>
-                        {isDisconnected ? (
-                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" className="apple-wifi-offline-svg">
-                            <line x1="2" y1="2" x2="22" y2="22" stroke="#ff453a" strokeWidth="2.4" />
-                            <path d="M2.5 8.5C4.8 6.2 7.8 4.8 11 4.2" stroke="rgba(255,69,58,0.7)" />
-                            <path d="M16.5 4.8C18.6 5.8 20.3 7.1 21.5 8.5" stroke="rgba(255,69,58,0.7)" />
-                            <path d="M6 12C7.8 10.2 10 9.2 12.2 8.9" stroke="rgba(255,69,58,0.7)" />
-                            <path d="M15.5 9.8C16.8 10.6 18 11.5 19 12" stroke="rgba(255,69,58,0.7)" />
-                            <circle cx="12" cy="19.2" r="1.3" fill="#ff453a" />
-                          </svg>
-                        ) : isEthernet ? (
-                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="apple-eth-svg">
-                            <rect x="2" y="3" width="20" height="13" rx="2" />
-                            <path d="M6 16v3M10 16v3M14 16v3M18 16v3" />
-                            <line x1="2" y1="21" x2="22" y2="21" />
-                          </svg>
-                        ) : (
-                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" className="apple-wifi-svg">
-                            <path className="apple-wifi-arc apple-wifi-arc--3" d="M2.5 8.5C8 3 16 3 21.5 8.5" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" />
-                            <path className="apple-wifi-arc apple-wifi-arc--2" d="M6 12C9.5 8.5 14.5 8.5 18 12" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" />
-                            <path className="apple-wifi-arc apple-wifi-arc--1" d="M9.5 15.5C11 14 13 14 14.5 15.5" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" />
-                            <circle className="apple-wifi-dot" cx="12" cy="19.2" r="1.3" fill="currentColor" />
-                          </svg>
-                        )}
-                      </span>
-                    </div>
-                    <svg width="78" height="78" viewBox="0 0 78 78" className="apple-rings-large-svg">
-                      <defs>
-                        <linearGradient id="appleLgRingCpu" x1="0%" y1="0%" x2="100%" y2="100%">
-                          <stop offset="0%" stopColor="#ff453a" /><stop offset="100%" stopColor="#ff9f0a" />
-                        </linearGradient>
-                        <linearGradient id="appleLgRingRam" x1="0%" y1="0%" x2="100%" y2="100%">
-                          <stop offset="0%" stopColor="#bf5af2" /><stop offset="100%" stopColor="#e879f9" />
-                        </linearGradient>
-                        <linearGradient id="appleLgRingDown" x1="0%" y1="0%" x2="100%" y2="100%">
-                          <stop offset="0%" stopColor="#30d158" /><stop offset="100%" stopColor="#34d399" />
-                        </linearGradient>
-                        <linearGradient id="appleLgRingUp" x1="0%" y1="0%" x2="100%" y2="100%">
-                          <stop offset="0%" stopColor="#0a84ff" /><stop offset="100%" stopColor="#38bdf8" />
-                        </linearGradient>
-                      </defs>
-
-                      {/* Ring 1: Processor (CPU) */}
-                      <g
-                        className="apple-ring-interactive"
-                        onPointerEnter={() => setHoveredMetric("cpu")}
-                        onPointerLeave={() => setHoveredMetric(null)}
-                        style={{
-                          cursor: "pointer",
-                          opacity: hoveredMetric === null || hoveredMetric === "cpu" ? 1 : 0.28,
-                          transition: "opacity 0.22s ease",
-                        }}
-                      >
-                        <circle cx="39" cy="39" r={rCpu} fill="none" stroke="rgba(255,69,58,0.16)" strokeWidth={hoveredMetric === "cpu" ? "4.1" : "3.4"} />
-                        <circle cx="39" cy="39" r={rCpu} fill="none" stroke="url(#appleLgRingCpu)"
-                          strokeWidth={hoveredMetric === "cpu" ? "4.1" : "3.4"} strokeLinecap="round"
-                          strokeDasharray={cCpu} strokeDashoffset={cpuOffset} transform="rotate(-90 39 39)"
-                          style={{
-                            transition: "stroke-dashoffset 0.6s cubic-bezier(0.16,1,0.3,1), stroke-width 0.2s ease, filter 0.2s ease",
-                            filter: hoveredMetric === "cpu"
-                              ? "drop-shadow(0 0 7px rgba(255,69,58,0.95))"
-                              : "drop-shadow(0 0 4px rgba(255,69,58,0.6))",
-                          }} />
-                        <circle cx="39" cy="39" r={rCpu} fill="none" stroke="transparent" strokeWidth="7" style={{ pointerEvents: "stroke" }} />
-                      </g>
-
-                      {/* Ring 2: Memory (RAM) */}
-                      <g
-                        className="apple-ring-interactive"
-                        onPointerEnter={() => setHoveredMetric("ram")}
-                        onPointerLeave={() => setHoveredMetric(null)}
-                        style={{
-                          cursor: "pointer",
-                          opacity: hoveredMetric === null || hoveredMetric === "ram" ? 1 : 0.28,
-                          transition: "opacity 0.22s ease",
-                        }}
-                      >
-                        <circle cx="39" cy="39" r={rRam} fill="none" stroke="rgba(191,90,242,0.16)" strokeWidth={hoveredMetric === "ram" ? "4.1" : "3.4"} />
-                        <circle cx="39" cy="39" r={rRam} fill="none" stroke="url(#appleLgRingRam)"
-                          strokeWidth={hoveredMetric === "ram" ? "4.1" : "3.4"} strokeLinecap="round"
-                          strokeDasharray={cRam} strokeDashoffset={ramOffset} transform="rotate(-90 39 39)"
-                          style={{
-                            transition: "stroke-dashoffset 0.6s cubic-bezier(0.16,1,0.3,1), stroke-width 0.2s ease, filter 0.2s ease",
-                            filter: hoveredMetric === "ram"
-                              ? "drop-shadow(0 0 7px rgba(191,90,242,0.95))"
-                              : "drop-shadow(0 0 4px rgba(191,90,242,0.6))",
-                          }} />
-                        <circle cx="39" cy="39" r={rRam} fill="none" stroke="transparent" strokeWidth="7" style={{ pointerEvents: "stroke" }} />
-                      </g>
-
-                      {/* Ring 3: Download */}
-                      <g
-                        className="apple-ring-interactive"
-                        onPointerEnter={() => setHoveredMetric("down")}
-                        onPointerLeave={() => setHoveredMetric(null)}
-                        style={{
-                          cursor: "pointer",
-                          opacity: hoveredMetric === null || hoveredMetric === "down" ? 1 : 0.28,
-                          transition: "opacity 0.22s ease",
-                        }}
-                      >
-                        <circle cx="39" cy="39" r={rDown} fill="none" stroke="rgba(48,209,88,0.16)" strokeWidth={hoveredMetric === "down" ? "4.1" : "3.4"} />
-                        <circle cx="39" cy="39" r={rDown} fill="none" stroke="url(#appleLgRingDown)"
-                          strokeWidth={hoveredMetric === "down" ? "4.1" : "3.4"} strokeLinecap="round"
-                          strokeDasharray={cDown} strokeDashoffset={downOffset} transform="rotate(-90 39 39)"
-                          style={{
-                            transition: "stroke-dashoffset 0.6s cubic-bezier(0.16,1,0.3,1), stroke-width 0.2s ease, filter 0.2s ease",
-                            filter: hoveredMetric === "down"
-                              ? "drop-shadow(0 0 7px rgba(48,209,88,0.95))"
-                              : "drop-shadow(0 0 4px rgba(48,209,88,0.6))",
-                          }} />
-                        <circle cx="39" cy="39" r={rDown} fill="none" stroke="transparent" strokeWidth="7" style={{ pointerEvents: "stroke" }} />
-                      </g>
-
-                      {/* Ring 4: Upload */}
-                      <g
-                        className="apple-ring-interactive"
-                        onPointerEnter={() => setHoveredMetric("up")}
-                        onPointerLeave={() => setHoveredMetric(null)}
-                        style={{
-                          cursor: "pointer",
-                          opacity: hoveredMetric === null || hoveredMetric === "up" ? 1 : 0.28,
-                          transition: "opacity 0.22s ease",
-                        }}
-                      >
-                        <circle cx="39" cy="39" r={rUp} fill="none" stroke="rgba(56,189,248,0.16)" strokeWidth={hoveredMetric === "up" ? "4.1" : "3.4"} />
-                        <circle cx="39" cy="39" r={rUp} fill="none" stroke="url(#appleLgRingUp)"
-                          strokeWidth={hoveredMetric === "up" ? "4.1" : "3.4"} strokeLinecap="round"
-                          strokeDasharray={cUp} strokeDashoffset={upOffset} transform="rotate(-90 39 39)"
-                          style={{
-                            transition: "stroke-dashoffset 0.6s cubic-bezier(0.16,1,0.3,1), stroke-width 0.2s ease, filter 0.2s ease",
-                            filter: hoveredMetric === "up"
-                              ? "drop-shadow(0 0 7px rgba(56,189,248,0.95))"
-                              : "drop-shadow(0 0 4px rgba(56,189,248,0.6))",
-                          }} />
-                        <circle cx="39" cy="39" r={rUp} fill="none" stroke="transparent" strokeWidth="7" style={{ pointerEvents: "stroke" }} />
-                      </g>
-                    </svg>
-                  </div>
-                  <div className="apple-rings-large-divider" />
-                  <div className="apple-telemetry-cards">
-                    <div
-                      className={`apple-tel-card ${hoveredMetric === "cpu" ? "apple-tel-card--active-cpu" : ""}`}
-                      onPointerEnter={() => setHoveredMetric("cpu")}
-                      onPointerLeave={() => setHoveredMetric(null)}
-                    >
-                      <div className="apple-tel-card-header">
-                        <span className="apple-vital-dot apple-vital-dot--cpu" />
-                        <span className="apple-tel-card-title">Processor</span>
-                      </div>
-                      <div className="apple-tel-card-val-row">
-                        <span className="apple-tel-card-val">{cpuPct}%</span>
-                        <span className="apple-tel-card-sub">Active Load</span>
-                      </div>
-                    </div>
-                    <div
-                      className={`apple-tel-card ${hoveredMetric === "ram" ? "apple-tel-card--active-ram" : ""}`}
-                      onPointerEnter={() => setHoveredMetric("ram")}
-                      onPointerLeave={() => setHoveredMetric(null)}
-                    >
-                      <div className="apple-tel-card-header">
-                        <span className="apple-vital-dot apple-vital-dot--ram" />
-                        <span className="apple-tel-card-title">Memory</span>
-                      </div>
-                      <div className="apple-tel-card-val-row">
-                        <span className="apple-tel-card-val">{ramPct}%</span>
-                        <span className="apple-tel-card-sub">{usedRamGb} GB</span>
-                      </div>
-                    </div>
-                    <div
-                      className={`apple-tel-card ${hoveredMetric === "down" ? "apple-tel-card--active-down" : ""}`}
-                      onPointerEnter={() => setHoveredMetric("down")}
-                      onPointerLeave={() => setHoveredMetric(null)}
-                    >
-                      <div className="apple-tel-card-header">
-                        <span className="apple-vital-dot apple-vital-dot--net" />
-                        <span className="apple-tel-card-title">Download</span>
-                      </div>
-                      <div className="apple-tel-card-val-row">
-                        <span className="apple-tel-card-val apple-tel-card-val--down">↓ {systemMetrics?.net_recv_formatted ?? "0 B/s"}</span>
-                      </div>
-                    </div>
-                    <div
-                      className={`apple-tel-card ${hoveredMetric === "up" ? "apple-tel-card--active-up" : ""}`}
-                      onPointerEnter={() => setHoveredMetric("up")}
-                      onPointerLeave={() => setHoveredMetric(null)}
-                    >
-                      <div className="apple-tel-card-header">
-                        <span className="apple-vital-dot apple-vital-dot--up" />
-                        <span className="apple-tel-card-title">Upload</span>
-                      </div>
-                      <div className="apple-tel-card-val-row">
-                        <span className="apple-tel-card-val apple-tel-card-val--up">↑ {systemMetrics?.net_sent_formatted ?? "0 B/s"}</span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {false && (
-                <div className="apple-full-footer">
-                  <button type="button" className="apple-settings-link" onClick={() => tauriBridge.openWindowsSettings()} aria-label="Windows Settings">
-                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                      <circle cx="12" cy="12" r="3" />
-                      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
-                    </svg>
-                    <span>Settings</span>
-                  </button>
-                </div>
-                )}
-
-              </div>
-            </>
-          );
-        })()}
+        {expandedType === "settings" && (
+          <DashboardPanel metrics={systemMetrics} powerStatus={powerStatus} expandOnHover={expandOnHover}
+            onToggleHover={() => setExpandOnHover((enabled) => !enabled)}
+            onSettings={handleOpenSettingsWindow}
+            onExit={() => void tauriBridge.exitApp()} />
+        )}
 
         {/* ── CASE 3: Expanded Bluetooth Card ── */}
         {expandedType === "bluetooth" && (
@@ -1551,7 +1288,7 @@ export const DynamicNotch: React.FC = () => {
                     transform="rotate(-90 18 18)"
                     style={{ transition: "stroke-dashoffset 0.6s cubic-bezier(0.16, 1, 0.3, 1)" }} />
                 </svg>
-                <span className="notch-bt-ring-text" title={bluetoothBattery == null ? "Battery level unavailable" : undefined}>
+                <span className="notch-bt-ring-text" data-tooltip={bluetoothBattery == null ? "Battery level unavailable" : undefined}>
                   {bluetoothBattery != null ? `${bluetoothBattery}%` : "–"}
                 </span>
               </div>
@@ -1602,7 +1339,7 @@ export const DynamicNotch: React.FC = () => {
             hovered={companionHovered || isNotchHovered}
             dragOver={isTextDragOver}
             charging={isCharging}
-            cpuHot={cpuPct >= 80}
+            cpuHot={systemMetrics.cpu_percent >= 80}
             theme={resolvePipTheme(displayStyle, islandTheme)}
           />
         ) : (

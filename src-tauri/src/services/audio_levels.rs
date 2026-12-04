@@ -72,14 +72,19 @@ fn fft_tables() -> &'static FftTables {
     })
 }
 
-fn spectrum(samples: &VecDeque<[f32; 2]>, rate: f32, channel: usize) -> [f32; 6] {
+fn spectrum(samples: &VecDeque<[f32; 2]>, rate: f32, stereo: bool) -> [f32; 6] {
     let tables = fft_tables();
     let mut bins = [(0_f32, 0_f32); WINDOW];
     let shift = usize::BITS - WINDOW.ilog2();
-    for (i, sample) in samples.iter().rev().take(WINDOW).enumerate() {
+    let mut has_signal = false;
+    for (i, &[left, right]) in samples.iter().rev().take(WINDOW).enumerate() {
         let index = i.reverse_bits() >> shift;
-        bins[index].0 = sample[channel] * tables.hann[i];
+        let real = left * tables.hann[i];
+        let imaginary = if stereo { right * tables.hann[i] } else { 0. };
+        bins[index] = (real, imaginary);
+        has_signal |= real != 0. || imaginary != 0.;
     }
+    if !has_signal { return [0.; 6]; }
 
     let mut offset = 0;
     let mut size = 2;
@@ -105,7 +110,17 @@ fn spectrum(samples: &VecDeque<[f32; 2]>, rate: f32, channel: usize) -> [f32; 6]
         let end = ((high * WINDOW as f32 / rate).ceil() as usize).min(WINDOW / 2);
         let peak = (first..end).map(|i| {
             let (re, im) = bins[i];
-            re * re + im * im
+            if stereo {
+                // The conjugate bin separates the two real channels of this one FFT.
+                let (mirror_re, mirror_im) = bins[(WINDOW - i) % WINDOW];
+                let left_re = (re + mirror_re) * 0.5;
+                let left_im = (im - mirror_im) * 0.5;
+                let right_re = (im + mirror_im) * 0.5;
+                let right_im = (mirror_re - re) * 0.5;
+                (left_re * left_re + left_im * left_im).max(right_re * right_re + right_im * right_im)
+            } else {
+                re * re + im * im
+            }
         }).fold(0_f32, f32::max).sqrt() * (4. / WINDOW as f32);
         if peak < 0.0008 { 0. } else { (peak * 4.).sqrt().min(1.) }
     })
@@ -187,13 +202,7 @@ unsafe fn watch(app: &AppHandle, enumerator: &IMMDeviceEnumerator, device: IMMDe
             samples.clear();
             [0.; 6]
         } else {
-            let left = spectrum(&samples, rate, 0);
-            if channels > 1 {
-                let right = spectrum(&samples, rate, 1);
-                std::array::from_fn(|i| left[i].max(right[i]))
-            } else {
-                left
-            }
+            spectrum(&samples, rate, channels > 1)
         };
         if bands != previous || bands != [0.; 6] {
             let _ = app.emit_to("main", "audio-output-bands", bands);
@@ -230,4 +239,29 @@ pub fn start(app: AppHandle) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn packed_fft_matches_the_peak_of_each_channel() {
+        for rate in [44_100., 48_000., 96_000.] {
+            let samples: VecDeque<_> = (0..WINDOW).map(|i| {
+                let time = i as f32 / rate;
+                let tone = |hz: f32| (TAU * hz * time).sin();
+                [0.13 * tone(90.) + 0.24 * tone(1160.) - 0.15 * tone(3060.),
+                    0.2 * tone(220.) - 0.31 * tone(1160.) + 0.18 * tone(6200.)]
+            }).collect();
+            let right: VecDeque<_> = samples.iter().map(|&[_, right]| [right, 0.]).collect();
+            let left_bands = spectrum(&samples, rate, false);
+            let right_bands = spectrum(&right, rate, false);
+            let stereo_bands = spectrum(&samples, rate, true);
+            for i in 0..BANDS.len() {
+                assert!((stereo_bands[i] - left_bands[i].max(right_bands[i])).abs() < 1e-5);
+            }
+        }
+        assert_eq!(spectrum(&VecDeque::from(vec![[0.; 2]; WINDOW]), 48_000., true), [0.; 6]);
+    }
 }

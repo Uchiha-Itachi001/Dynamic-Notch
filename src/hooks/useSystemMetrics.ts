@@ -15,7 +15,7 @@ const DEFAULT_METRICS: SystemMetrics = {
   net_recv_formatted: "0 B/s",
   net_sent_formatted: "0 B/s",
   net_type: "wifi",
-  gpu_percent: 6,
+  gpu_percent: null,
   storage_used_gb: 220,
   storage_total_gb: 512,
   uptime_seconds: 0,
@@ -130,7 +130,8 @@ export function usePowerStatus(): PowerStatus | null {
       } catch (error) {
         if (!disposed) console.error("Could not read power status:", error);
       } finally {
-        if (!disposed) timer = window.setTimeout(poll, 5000);
+        // Windows notifications are the fast path. Poll slowly as a safety net when listening.
+        if (!disposed) timer = window.setTimeout(poll, unlisten ? 30_000 : 5_000);
       }
     };
     const subscribe = async () => {

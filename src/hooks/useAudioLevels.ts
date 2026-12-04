@@ -2,35 +2,33 @@ import { RefObject, useEffect } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { tauriBridge } from "../services/tauriBridge";
 
-// Update inherited CSS variables without rendering the whole island at 30 Hz.
+// Keep these frequent style updates inside the meter's six-bar subtree.
 // Each bar represents a frequency band of the current Windows output mix.
-export function useAudioLevels(root: RefObject<HTMLDivElement | null>, playing: boolean) {
+export function useAudioLevels(meter: RefObject<HTMLDivElement | null>, playing: boolean) {
   useEffect(() => {
-    const element = root.current;
-    if (!element) return;
+    const element = meter.current;
+    if (!isTauri() || !playing || !element) return;
     let disposed = false;
     let unlisten: (() => void) | undefined;
     let staleTimer: number | undefined;
     const levels = [0, 0, 0, 0, 0, 0];
-    const paint = () => levels.forEach((level, index) => {
-      element.style.setProperty(`--audio-bar-${index}`, String(0.2 + level * 0.8));
-    });
-    const reset = () => { levels.fill(0); paint(); };
-    if (!isTauri()) return;
-    if (!playing) {
-      void invoke("set_equalizer_active", { active: false }).catch(console.error);
-      return;
-    }
-    reset();
+    const paintBand = (index: number, level: number) => {
+      if (levels[index] === level) return;
+      levels[index] = level;
+      const property = `--audio-bar-${index}`;
+      if (level === 0) element.style.removeProperty(property);
+      else element.style.setProperty(property, String(0.2 + level * 0.8));
+    };
+    const reset = () => levels.forEach((_, index) => paintBand(index, 0));
 
     void tauriBridge.onAudioOutputBands((sample) => {
       if (disposed) return;
       for (let i = 0; i < levels.length; i++) {
-        levels[i] = Number.isFinite(sample[i]) ? Math.min(1, Math.max(0, sample[i])) : 0;
+        const level = Number.isFinite(sample[i]) ? Math.min(1, Math.max(0, sample[i])) : 0;
+        paintBand(i, level);
       }
-      paint();
       window.clearTimeout(staleTimer);
-      staleTimer = window.setTimeout(reset, 220);
+      if (levels.some((level) => level > 0)) staleTimer = window.setTimeout(reset, 220);
     }).then((stop) => {
       if (disposed) stop();
       else {
@@ -46,5 +44,5 @@ export function useAudioLevels(root: RefObject<HTMLDivElement | null>, playing: 
       window.clearTimeout(staleTimer);
       reset();
     };
-  }, [root, playing]);
+  }, [meter, playing]);
 }

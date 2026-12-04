@@ -70,9 +70,3 @@ export function getBatteryColor(percent: number, charging: boolean) {
   if (percent <= 75) return "#f59e0b";
   return "#22c55e";
 }
-
-export function calcNetPercent(bytesPerSecond: number) {
-  if (!bytesPerSecond || bytesPerSecond <= 0) return 0;
-  const logValue = Math.log10(Math.max(1, bytesPerSecond));
-  return Math.min(100, Math.max(8, Math.round(((logValue - 2) / (7.7 - 2)) * 100)));
-}

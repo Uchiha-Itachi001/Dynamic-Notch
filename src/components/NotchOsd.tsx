@@ -49,10 +49,10 @@ export const NotchOsd: React.FC<NotchOsdProps> = ({
           <span className="osd-call-sub">Incoming Call...</span>
         </div>
         <div className="osd-call-actions">
-          <button className="osd-call-btn osd-call-btn--decline" onClick={dismissCall} title="Decline">
+          <button className="osd-call-btn osd-call-btn--decline" onClick={dismissCall} aria-label="Decline" data-tooltip="Decline">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M20.4 13.5c-1.2 0-2.4-.2-3.5-.6-.5-.2-1.1 0-1.4.4l-2.2 2.7c-2.7-1.3-5-3.5-6.3-6.3l2.7-2.2c.4-.3.6-.9.4-1.4C9.8 5 9.6 3.8 9.6 2.5c0-.8-.7-1.5-1.5-1.5H3.5C2.7 1 2 1.7 2 2.5 2 13.3 10.7 22 21.5 22c.8 0 1.5-.7 1.5-1.5V15c0-.8-.7-1.5-1.6-1.5z" transform="rotate(135 12 12)" /></svg>
           </button>
-          <button className="osd-call-btn osd-call-btn--accept" title="Accept">
+          <button className="osd-call-btn osd-call-btn--accept" aria-label="Accept" data-tooltip="Accept">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M20.4 13.5c-1.2 0-2.4-.2-3.5-.6-.5-.2-1.1 0-1.4.4l-2.2 2.7c-2.7-1.3-5-3.5-6.3-6.3l2.7-2.2c.4-.3.6-.9.4-1.4C9.8 5 9.6 3.8 9.6 2.5c0-.8-.7-1.5-1.5-1.5H3.5C2.7 1 2 1.7 2 2.5 2 13.3 10.7 22 21.5 22c.8 0 1.5-.7 1.5-1.5V15c0-.8-.7-1.5-1.6-1.5z" /></svg>
           </button>
         </div>
@@ -81,8 +81,8 @@ export const NotchOsd: React.FC<NotchOsdProps> = ({
         <div className="osd-timer-icon"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M12 8v4l3 3" /></svg></div>
         <span className="osd-timer-value">{formatTimer(osd.timer.remainingSec)}</span>
         <div className="osd-timer-actions">
-          <button className="osd-rec-btn" onClick={pauseResumeTimer} title={osd.timer.running ? "Pause" : "Resume"}>{osd.timer.running ? <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1" /><rect x="14" y="4" width="4" height="16" rx="1" /></svg> : <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3" /></svg>}</button>
-          <button className="osd-rec-btn" onClick={cancelTimer} title="Cancel"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg></button>
+          <button className="osd-rec-btn" onClick={pauseResumeTimer} aria-label={osd.timer.running ? "Pause" : "Resume"} data-tooltip={osd.timer.running ? "Pause" : "Resume"}>{osd.timer.running ? <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1" /><rect x="14" y="4" width="4" height="16" rx="1" /></svg> : <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3" /></svg>}</button>
+          <button className="osd-rec-btn" onClick={cancelTimer} aria-label="Cancel" data-tooltip="Cancel"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg></button>
         </div>
       </div>
     ));
@@ -96,7 +96,7 @@ export const NotchOsd: React.FC<NotchOsdProps> = ({
         <div className="osd-dl-icon"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#38bdf8" strokeWidth="2.2" strokeLinecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg></div>
         <div className="osd-dl-info"><span className="osd-dl-filename">{download.filename}</span><div className="osd-dl-track">{percent !== null ? <div className="osd-dl-fill" style={{ width: `${percent}%` }} /> : <div className="osd-dl-fill osd-dl-fill--indeterminate" />}</div><span className="osd-dl-meta">{formatBytes(download.downloadedBytes)}{download.totalBytes ? ` / ${formatBytes(download.totalBytes)}` : ""}{" | "}{download.paused ? "Waiting for data" : formatRate(download.speedBps)}</span></div>
         <div className="osd-dl-pct">{percent !== null ? `${percent}%` : "LIVE"}</div>
-        <div className="osd-dl-actions"><button className="osd-rec-btn" onClick={dismissDownload} title="Dismiss"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg></button></div>
+        <div className="osd-dl-actions"><button className="osd-rec-btn" onClick={dismissDownload} aria-label="Dismiss" data-tooltip="Dismiss"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg></button></div>
       </div>
     ));
   }

@@ -11,6 +11,7 @@ use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSessionPlaybackStatus,
 };
 
+use std::collections::HashMap;
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -512,7 +513,11 @@ struct LocalMediaWin {
 /// Win32 Local Media Player Fallback Scanner (VLC, MPC-HC, MPV, PotPlayer, foobar2000, AIMP, WMP, KMPlayer, MusicBee, GOM)
 /// Scans all top-level windows directly so background/unfocused playback is always detected
 fn scan_win32_media_players() -> Option<(MediaSessionInfo, LocalPlayer)> {
-    let mut media_windows: Vec<LocalMediaWin> = Vec::new();
+    #[derive(Default)]
+    struct Scan {
+        players: Vec<LocalMediaWin>,
+        executables: HashMap<u32, String>,
+    }
 
     unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
         if !IsWindow(Some(hwnd)).as_bool() || !IsWindowVisible(hwnd).as_bool() {
@@ -528,8 +533,10 @@ fn scan_win32_media_players() -> Option<(MediaSessionInfo, LocalPlayer)> {
             return BOOL(1);
         }
 
-        let (exe_name, _) = get_window_exe_path(hwnd);
-        let exe_lower = exe_name.to_lowercase();
+        let scan = &mut *(lparam.0 as *mut Scan);
+        // Several windows may belong to one process. Resolve it once per scan.
+        let exe_lower = scan.executables.entry(pid)
+            .or_insert_with(|| get_process_exe_path(pid).0.to_lowercase());
 
         let is_media_app = exe_lower == "vlc.exe"
             || exe_lower.starts_with("mpc-hc")
@@ -544,9 +551,8 @@ fn scan_win32_media_players() -> Option<(MediaSessionInfo, LocalPlayer)> {
             || exe_lower.starts_with("gom");
 
         if is_media_app {
-            let list = &mut *(lparam.0 as *mut Vec<LocalMediaWin>);
-            list.push(LocalMediaWin {
-                player: LocalPlayer { hwnd: hwnd.0 as isize, pid, exe: exe_lower },
+            scan.players.push(LocalMediaWin {
+                player: LocalPlayer { hwnd: hwnd.0 as isize, pid, exe: exe_lower.clone() },
                 title: String::from_utf16_lossy(&title_buf[..len as usize]),
             });
         }
@@ -554,15 +560,16 @@ fn scan_win32_media_players() -> Option<(MediaSessionInfo, LocalPlayer)> {
         BOOL(1)
     }
 
+    let mut scan = Scan::default();
     unsafe {
-        let _ = EnumWindows(Some(enum_proc), LPARAM(&mut media_windows as *mut _ as isize));
+        let _ = EnumWindows(Some(enum_proc), LPARAM(&mut scan as *mut _ as isize));
     }
 
     let previous = MEDIA_CACHE.lock().ok().and_then(|cache| {
         cache.cached_session.as_ref().map(|s| s.session_id.clone())
     });
     let mut fallback = None;
-    for candidate in media_windows.into_iter().filter_map(local_window_session) {
+    for candidate in scan.players.into_iter().filter_map(local_window_session) {
         if candidate.0.is_playing { return Some(candidate); }
         if fallback.is_none() || previous.as_ref() == Some(&candidate.0.session_id) {
             fallback = Some(candidate);
@@ -1490,13 +1497,17 @@ pub fn focus_media_app() {
 }
 
 fn get_window_exe_path(hwnd: HWND) -> (String, String) {
-    use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
-    use windows::Win32::System::ProcessStatus::K32GetModuleFileNameExW;
-
     let mut pid: u32 = 0;
     unsafe {
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
     }
+    get_process_exe_path(pid)
+}
+
+fn get_process_exe_path(pid: u32) -> (String, String) {
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    use windows::Win32::System::ProcessStatus::K32GetModuleFileNameExW;
+
     if pid == 0 {
         return (String::new(), String::new());
     }

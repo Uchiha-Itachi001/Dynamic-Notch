@@ -3,6 +3,7 @@
   --surface-ease: cubic-bezier(0.22, 1, 0.36, 1);
   --surface-spring: cubic-bezier(0.22, 1.38, 0.36, 1);
   --surface-duration: 500ms;
+  --notch-status-motion-ms: 400;
   gap: 16px;
   pointer-events: none;
   transition: transform var(--surface-duration) var(--surface-ease), opacity 160ms ease !important;
@@ -41,6 +42,12 @@
   --surface-height: 30px;
   --surface-radius: 15px;
   border-radius: var(--surface-radius) !important;
+}
+
+/* Keep the status and silhouette on the same curve as the notch closes. */
+.notch-continuous .notch-surface:has(.notch-content-clip[data-status-transition]) {
+  --surface-duration: calc(var(--notch-status-motion-ms) * 1ms);
+  --surface-spring: var(--surface-ease);
 }
 
 .notch-continuous .dynamic-notch.notch-surface:is(:hover, :active) {
@@ -111,6 +118,11 @@
   --surface-ear: 18px;
   --surface-pad-x: 16px;
   --surface-pad-y: 10px;
+}
+
+.notch-continuous .notch-surface.dynamic-notch--dashboard {
+  --surface-width: 404px;
+  --surface-height: 208px;
 }
 
 .notch-continuous .notch-surface.dynamic-notch--calendar {
@@ -242,6 +254,14 @@
   z-index: 2;
 }
 
+.notch-content-status-motion {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  z-index: 3;
+  pointer-events: none;
+}
+
 .notch-content-current,
 .notch-content-outgoing {
   position: absolute;
@@ -274,9 +294,8 @@
   to { opacity: 0; transform: translateX(-50%) translateY(-2px); }
 }
 
-/* Content has one reveal, instead of separate staggered bounce stages. Keep
-   ongoing waveform, charging and progress animations alive. */
-.notch-continuous .notch-content-clip *:not(.notch-wave-bar, .idle-companion-motion, .idle-companion-eye, .idle-companion-dreams, .idle-companion-z, .notch-focus-celebration, .notch-focus-celebration i) {
+/* Content has one reveal. Preserve animations driven by interaction or live state. */
+.notch-continuous .notch-content-clip *:not(.notch-wave-bar, .idle-companion-motion, .idle-companion-eye, .idle-companion-dreams, .idle-companion-z, .notch-focus-celebration, .notch-focus-celebration i, .notch-dashboard-connection *) {
   animation: none !important;
 }
 .notch-continuous .notch-content-clip .notch-content-current {
@@ -360,8 +379,6 @@
 .notch-continuous .notch-compact-layout { gap: 6px; }
 .notch-continuous .notch-split-media-layout { gap: 6px; }
 .notch-continuous .notch-card-art { width: 48px; height: 48px; border-radius: 12px; }
-.notch-continuous .apple-full-body { column-gap: 8px; grid-template-columns: minmax(0, 1fr) 104px minmax(0, 1fr); height: 108px; }
-.notch-continuous .apple-rings-large-wrap { width: 104px; height: 108px; }
 .notch-continuous .notch-osd-content { width: 100%; height: 100%; }
 .notch-continuous .calendar-panel { padding: 0 2px; }
 .notch-continuous .calendar-day { height: 16px; }

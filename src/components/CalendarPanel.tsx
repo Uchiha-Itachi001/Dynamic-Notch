@@ -49,9 +49,9 @@ export function CalendarPanel({ showHeader = true }: { showHeader?: boolean }) {
           <div className="calendar-month-toolbar">
             <strong>{monthFormatter.format(visibleMonth)}</strong>
             <div className="calendar-month-actions">
-              <button type="button" onClick={() => moveMonth(-1)} title="Previous month" aria-label="Previous month"><ChevronLeft size={13} /></button>
+              <button type="button" onClick={() => moveMonth(-1)} data-tooltip="Previous month" aria-label="Previous month"><ChevronLeft size={13} /></button>
               <button type="button" onClick={() => { setVisibleMonth(new Date(today.getFullYear(), today.getMonth(), 1)); setSelectedDay(today); }} className="calendar-today-button">Today</button>
-              <button type="button" onClick={() => moveMonth(1)} title="Next month" aria-label="Next month"><ChevronRight size={13} /></button>
+              <button type="button" onClick={() => moveMonth(1)} data-tooltip="Next month" aria-label="Next month"><ChevronRight size={13} /></button>
             </div>
           </div>
           <div className="calendar-weekdays">{weekdayLabels.map((label, index) => <span key={`${label}-${index}`}>{label}</span>)}</div>

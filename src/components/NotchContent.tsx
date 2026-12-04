@@ -1,4 +1,5 @@
 import { ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { isNotchStatusTransition, useNotchStatusMotion } from "../hooks/useNotchStatusMotion";
 
 export type PageSlide = { from: "left" | "right" };
 
@@ -19,6 +20,9 @@ export function NotchContent({ stateKey, children, sharedMedia = false, sharedLa
   stateKey: string; children: ReactNode; sharedMedia?: boolean; sharedLayout?: boolean; slide?: PageSlide | null;
 }) {
   const currentRef = useRef<HTMLDivElement>(null);
+  const outgoingRef = useRef<HTMLDivElement>(null);
+  const statusMotionRef = useRef<HTMLDivElement>(null);
+  useNotchStatusMotion(stateKey, currentRef, outgoingRef, statusMotionRef);
   const previous = useRef<ContentSnapshot>({ key: stateKey, children, slide });
   const [outgoing, setOutgoing] = useState<ContentSnapshot | null>(null);
   const changing = previous.current.key !== stateKey;
@@ -41,9 +45,10 @@ export function NotchContent({ stateKey, children, sharedMedia = false, sharedLa
   }, [outgoing, direction]);
 
   return (
-    <div className="notch-content-clip" data-slide-from={direction}>
+    <div className="notch-content-clip" data-slide-from={direction}
+      data-status-transition={departing && isNotchStatusTransition(departing.key, stateKey) ? "" : undefined}>
       {departing && departing.key !== stateKey && (
-        <div key={departing.key} className="notch-content-outgoing" aria-hidden="true" inert
+        <div key={departing.key} ref={outgoingRef} className="notch-content-outgoing" aria-hidden="true" inert
           style={{ width: departing.width, height: departing.height, top: departing.top }}>
           {departing.children}
         </div>
@@ -51,6 +56,7 @@ export function NotchContent({ stateKey, children, sharedMedia = false, sharedLa
       <div key={stateKey} ref={currentRef} className={`notch-content-current ${sharedMedia ? "notch-content-current--media" : ""} ${sharedLayout ? "notch-content-current--shared" : ""}`}>
         {children}
       </div>
+      <div key="status-motion" ref={statusMotionRef} className="notch-content-status-motion" aria-hidden="true" />
     </div>
   );
 }

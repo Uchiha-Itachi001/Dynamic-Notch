@@ -43,6 +43,7 @@ async function setup({ style = "island", media = false, mediaBg = "plain", media
     window.__bluetoothReads = 0;
     window.__powerStatus = { battery_percent: 100, has_battery: true, is_charging: true };
     window.__powerReads = 0;
+    window.__equalizerChanges = [];
     window.__pipAttention = { pointer: { x: 220, y: 170 }, caret: null, origin: { x: 0, y: 0 } };
     window.__emit = (event, payload) => (events.get(event) ?? []).forEach((handler) => callbacks.get(handler)?.({ event, payload }));
     window.__reportMediaPosition = (seconds) => window.__emit("media-session-updated", mediaSample(seconds));
@@ -108,9 +109,11 @@ async function setup({ style = "island", media = false, mediaBg = "plain", media
           window.__powerReads++;
           return window.__powerStatus;
         }
+        if (command === "set_equalizer_active") window.__equalizerChanges.push(args.active);
         if (command === "get_system_metrics") return {
           cpu_percent: 12, ram_percent: 45, used_ram_mb: 7372, total_ram_mb: 16384, battery_percent: 100, has_battery: true, is_charging: true,
           net_recv_speed_bps: 2800000, net_sent_speed_bps: 9200, net_recv_formatted: "2.8 MB/s", net_sent_formatted: "9.2 KB/s", net_type: "wifi",
+          gpu_percent: 37, ...window.__metricsOverride,
         };
         return null;
       },
@@ -200,7 +203,9 @@ async function openToolsFromHome(page) {
     ), ["Open Playing App", "Previous", "Pause", "Next", "Dashboard"]);
     await mediaControls.getByRole("button", { name: "Dashboard" }).click();
   }
-  await verifyPageSlide(page, ".notch-focus-card", () => page.getByRole("button", { name: "Tools", exact: true }).click());
+  const nextPage = () => page.locator(".notch-surface").dispatchEvent("wheel", { deltaX: 75, bubbles: true });
+  await verifyPageSlide(page, ".calendar-panel", nextPage);
+  await verifyPageSlide(page, ".notch-focus-card", nextPage);
 }
 
 async function testNotchInteractions() {
@@ -558,12 +563,11 @@ async function testNotchInteractions() {
     if (output) await page.screenshot({ path: `${output}/${style}-idle.png`, clip: { x: 400, y: 0, width: 480, height: 200 } });
     const expansion = await sampleTransition(page, () => page.locator(".notch-surface").click());
     const expanded = await bounds(page);
-    assert.equal(expanded.width, 348);
-    assert.equal(expanded.height, 156);
+    assert.equal(expanded.width, 404);
+    assert.equal(expanded.height, 208);
     const peakWidth = Math.max(...expansion.map((frame) => frame.width));
     assert(peakWidth > expanded.width + 1 && peakWidth < expanded.width + 16, "expansion should overshoot gently and settle");
     assert.equal(await page.locator(".island-backdrop").count(), 0);
-    assert.equal(await page.getByRole("button", { name: "Calendar", exact: true }).count(), 1);
     const regions = await page.evaluate(() => window.__regions.at(-1));
     assert.equal(regions.scaleFactor, 1.5);
     assert.equal(regions.regions.length, 1);
@@ -571,11 +575,11 @@ async function testNotchInteractions() {
     assert.equal(regions.regions[0].height, expanded.height);
     assert.equal(regions.regions[0].bottomRadius, 30);
     assert.equal(regions.regions[0].earSize, style === "notch" ? 18 : 0);
-    assert(await page.evaluate(() => window.__regions.some(({ regions }) => regions[0]?.width > 349)), "native interaction region must follow the bounce");
-    if (output) await page.screenshot({ path: `${output}/${style}-dashboard.png`, clip: { x: 400, y: 0, width: 480, height: 200 } });
-    await page.getByRole("button", { name: "Calendar", exact: true }).click();
+    assert(await page.evaluate(() => window.__regions.some(({ regions }) => regions[0]?.width > 405)), "native interaction region must follow the bounce");
+    if (output) await page.screenshot({ path: `${output}/${style}-dashboard.png`, clip: { x: 400, y: 0, width: 480, height: 215 } });
+    await page.locator(".notch-surface").dispatchEvent("wheel", { deltaX: 75, bubbles: true });
     await page.waitForTimeout(600);
-    assert.equal((await bounds(page)).width, 304);
+    assert.equal((await bounds(page)).width, 320);
     assert.equal(await page.locator(".calendar-day").count(), 42);
     if (output) await page.screenshot({ path: `${output}/${style}-calendar.png`, clip: { x: 400, y: 0, width: 480, height: 200 } });
     const collapse = await sampleTransition(page, () => page.keyboard.press("Escape"));
@@ -876,13 +880,264 @@ async function testPipPowerTransitions() {
   console.log("Pip red and green sweeps, X eyes, blackout, recovery, and quick replug passed in Notch and Island");
 }
 
+async function testDashboard() {
+  for (const style of ["notch", "island"]) {
+    const { page, context, errors } = await setup({ style });
+    if (style === "island") await page.setViewportSize({ width: 340, height: 480 });
+    await page.clock.install({ time: new Date("2026-12-04T11:07:00") });
+    const shell = page.locator(".notch-surface");
+    const sampleStatusMotion = (opening) => page.evaluate((opening) => new Promise((resolve) => {
+      const surface = document.querySelector(".notch-surface");
+      const frames = [];
+      const start = performance.now();
+      const measure = (scope, part) => {
+        const item = surface.querySelector(`${scope} [data-notch-status="${part}"]`);
+        if (!item) return null;
+        const { x, y, width, height } = item.getBoundingClientRect();
+        return { x, y, width, height };
+      };
+      const status = (scope) => ({ time: measure(scope, "time"), battery: measure(scope, "battery") });
+      const before = status(".notch-content-current");
+      if (opening) surface.click();
+      else window.__emit("notch-outside-pointer-down", null);
+      const sample = () => {
+        const flight = status(".notch-content-status-motion");
+        if (flight.time && flight.battery) {
+          const { left, right, top, bottom } = surface.getBoundingClientRect();
+          frames.push({ ...flight, clip: { left, right, top, bottom } });
+        }
+        if (performance.now() - start < 550) requestAnimationFrame(sample);
+        else resolve({ before, frames, after: status(".notch-content-current") });
+      };
+      requestAnimationFrame(sample);
+    }), opening);
+    const assertStatusMotion = ({ before, frames, after }, opening) => {
+      assert(frames.length >= 4, "the clock and battery must move together across multiple frames");
+      for (const part of ["time", "battery"]) {
+        const first = frames[0][part];
+        const last = frames.at(-1)[part];
+        assert(Math.abs(first.y - before[part].y) < 35, `${part} must start near its original position`);
+        assert(Math.abs(last.y - after[part].y) < 2 && Math.abs(last.x - after[part].x) < 2,
+          `${part} must settle into its final position`);
+        assert(opening ? last.y > first.y + 8 : first.y > last.y + 8, `${part} must translate with the notch`);
+        assert(frames.every(({ [part]: item, clip }) => item.x >= clip.left - 1 && item.x + item.width <= clip.right + 1
+          && item.y >= clip.top - 1 && item.y + item.height <= clip.bottom + 1), `${part} must stay inside the resizing notch`);
+      }
+      assert(opening ? frames.at(-1).time.width > frames[0].time.width * 2 : frames[0].time.width > frames.at(-1).time.width * 2,
+        "the clock must scale between its compact and dashboard sizes");
+    };
+    assertStatusMotion(await sampleStatusMotion(true), true);
+    assertStatusMotion(await sampleStatusMotion(false), false);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await shell.click();
+    assert.equal(await shell.locator(".notch-content-status-motion [data-notch-status]").count(), 0);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    const dashboard = page.getByRole("region", { name: "Dashboard", exact: true });
+    const network = dashboard.getByRole("region", { name: "Network" });
+    const dial = dashboard.locator(".notch-dashboard-dial");
+    const connection = dial.locator(".notch-dashboard-connection");
+    const gpu = dashboard.locator(".notch-dashboard-stat[data-metric='gpu']");
+    const publishPower = (battery_percent, is_charging, has_battery = true) => page.evaluate((status) => {
+      window.__powerStatus = status;
+      window.__emit("power-status-changed", status);
+    }, { battery_percent, is_charging, has_battery });
+    await gpu.getByText("37%", { exact: true }).waitFor();
+    assert.equal(await dashboard.locator('g[data-metric="gpu"] .notch-dashboard-ring-value').getAttribute("stroke-dashoffset"), "63");
+    await dial.getByRole("img", { name: "Wi-Fi" }).waitFor();
+    assert.equal(await connection.textContent(), "");
+    await connection.locator("svg.lucide-wifi").waitFor();
+    await page.waitForTimeout(600);
+    assert(await connection.evaluate((badge) => {
+      const { borderTopStyle, borderTopWidth, borderTopColor, backgroundColor } = getComputedStyle(badge);
+      return borderTopStyle === "solid" && parseFloat(borderTopWidth) >= 1
+        && borderTopColor !== "rgba(0, 0, 0, 0)" && backgroundColor !== "rgba(0, 0, 0, 0)";
+    }), "the Wi-Fi badge must have a visible border and background");
+    await network.getByText("2.8 MB/s", { exact: true }).waitFor();
+    await network.getByText("9.2 KB/s", { exact: true }).waitFor();
+    const clock = dashboard.locator("time");
+    await clock.getByText("11:07", { exact: true }).waitFor();
+    assert(await dashboard.locator(".notch-dashboard-clock").getByText(/Dec 4/).isVisible());
+    await publishPower(76, true);
+    await dashboard.getByRole("img", { name: "76% battery, charging" }).locator(".lucide-battery-charging").waitFor();
+    const wifiArcs = connection.locator("svg path:not(:first-of-type)");
+    const readArcs = () => wifiArcs.evaluateAll((paths) => paths.map((path) => {
+      const style = getComputedStyle(path);
+      return [style.animationName, style.animationDelay];
+    }));
+    await connection.hover();
+    assert.deepEqual(await readArcs(), [["notch-dashboard-signal", "0.14s"], ["notch-dashboard-signal", "0.07s"], ["notch-dashboard-signal", "0s"]]);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    assert((await readArcs()).every(([name]) => name === "none"));
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await gpu.hover();
+    assert.equal(await gpu.getAttribute("data-active"), "true");
+    assert((await readArcs()).every(([name]) => name === "none"));
+    const hardwareBounds = await gpu.boundingBox();
+    const networkBounds = await network.boundingBox();
+    assert(networkBounds.y >= hardwareBounds.y + hardwareBounds.height, "download and upload must sit below hardware");
+    const ringBounds = await dial.locator(".notch-dashboard-rings").boundingBox();
+    const iconBounds = await connection.boundingBox();
+    assert(Math.abs(ringBounds.x + ringBounds.width / 2 - iconBounds.x - iconBounds.width / 2) < 1);
+    assert(Math.abs(ringBounds.y + ringBounds.height / 2 - iconBounds.y - iconBounds.height / 2) < 1);
+    assert(await dashboard.locator(".notch-dashboard-stat").evaluateAll((stats) => {
+      const bounds = stats.map((item) => item.getBoundingClientRect());
+      return Math.abs(bounds[1].width - bounds[0].width) < 1
+        && Math.abs(bounds[2].width - bounds[1].width) < 1
+        && bounds[1].left - bounds[0].right >= 4
+        && Math.abs((bounds[1].left - bounds[0].right) - (bounds[2].left - bounds[1].right)) < 1
+        && stats.every((item) => {
+          const label = item.querySelector("dt").getBoundingClientRect();
+          const tile = item.getBoundingClientRect();
+          return Math.abs((label.left - tile.left) - (tile.right - label.right)) < 1;
+        });
+    }), "hardware highlights must have equal spacing and centered labels");
+    assert(await dashboard.evaluate((node) => {
+      const bounds = node.getBoundingClientRect();
+      return [...node.querySelectorAll(".notch-dashboard-clock time, .notch-dashboard-stat dd, .notch-dashboard-speeds dd")]
+        .every((item) => item.getBoundingClientRect().right <= bounds.right
+          && item.scrollWidth <= item.clientWidth + 1);
+    }), "clock and telemetry must fit without clipping");
+    if (output) {
+      const bounds = await shell.boundingBox();
+      const viewport = page.viewportSize();
+      await page.screenshot({ path: `${output}/dashboard-${style}.png`, clip: {
+        x: Math.max(0, bounds.x - 18), y: 0,
+        width: Math.min(viewport.width, bounds.width + 36), height: bounds.y + bounds.height + 10,
+      } });
+    }
+    await page.evaluate(() => { window.__metricsOverride = { net_type: "ethernet" }; });
+    await page.clock.fastForward(3_000);
+    await dial.getByRole("img", { name: "Ethernet" }).waitFor();
+    await connection.hover();
+    assert.equal(await connection.locator("svg.lucide-ethernet-port").evaluate((icon) => getComputedStyle(icon).animationName), "notch-dashboard-link");
+    await publishPower(19, false);
+    await dashboard.getByRole("img", { name: "19% battery", exact: true }).waitFor();
+    await publishPower(100, false, false);
+    await dashboard.locator(".notch-dashboard-battery").waitFor({ state: "detached" });
+    await page.evaluate(() => { window.__metricsOverride = { gpu_percent: null, net_type: "disconnected" }; });
+    await page.clock.fastForward(60_000);
+    await clock.getByText("11:08", { exact: true }).waitFor();
+    await gpu.getByLabel("GPU usage unavailable").waitFor();
+    await dial.getByRole("img", { name: "Offline" }).waitFor();
+    await connection.locator("svg.lucide-wifi-off").waitFor();
+    const hover = dashboard.getByRole("button", { name: "Hover Expand" });
+    const power = dashboard.getByRole("button", { name: "Exit App" });
+    const settings = dashboard.getByRole("button", { name: "Settings" });
+    const tooltip = page.getByRole("tooltip");
+    assert.equal(await dashboard.getByRole("button", { name: "Tools", exact: true }).count(), 0);
+    assert.equal((await hover.textContent()).trim(), "Hover");
+    assert(await dashboard.locator(".notch-tool-badge--dashboard").isVisible());
+    const hoverStyle = (button) => button.evaluate((node) => {
+      const css = getComputedStyle(node);
+      return [css.color, css.backgroundColor, css.borderColor, css.transform, css.boxShadow];
+    });
+    await hover.hover();
+    await tooltip.getByText("Expand on hover", { exact: true }).waitFor();
+    const toggleEffect = await hoverStyle(hover);
+    assert.deepEqual(toggleEffect.slice(0, 3), ["rgb(138, 243, 169)", "rgb(23, 52, 37)", "rgb(79, 146, 103)"]);
+    await power.hover();
+    await tooltip.getByText("Exit App", { exact: true }).waitFor();
+    const powerEffect = await hoverStyle(power);
+    assert.equal(powerEffect[0], "rgb(255, 158, 169)");
+    assert.deepEqual(powerEffect.slice(3), toggleEffect.slice(3));
+    await settings.hover();
+    await tooltip.getByText("Settings", { exact: true }).waitFor();
+    const buttonBox = await settings.boundingBox();
+    const tooltipBox = await tooltip.boundingBox();
+    assert(tooltipBox.y >= buttonBox.y + buttonBox.height - 1, "header tooltip must open below its button");
+    assert(tooltipBox.x >= 0 && tooltipBox.x + tooltipBox.width <= page.viewportSize().width);
+    assert.equal(await page.locator("[title]").count(), 0);
+    if (output) {
+      const bounds = await shell.boundingBox();
+      await page.screenshot({ path: `${output}/dashboard-tooltip-${style}.png`, clip: {
+        x: Math.max(0, bounds.x - 18), y: 0,
+        width: Math.min(page.viewportSize().width, bounds.width + 36), height: bounds.y + bounds.height + 10,
+      } });
+    }
+    await hover.click();
+    assert.equal(await hover.getAttribute("aria-pressed"), "true");
+    await tooltip.waitFor({ state: "hidden" });
+    const nextPage = () => shell.dispatchEvent("wheel", { deltaX: 75, bubbles: true });
+    await nextPage();
+    await page.waitForTimeout(500);
+    await page.getByRole("button", { name: "Previous month" }).hover();
+    const calendarTip = tooltip.getByText("Previous month", { exact: true });
+    await calendarTip.waitFor({ timeout: 3000 });
+    await nextPage();
+    const focus = page.getByRole("region", { name: "Focus timer" });
+    await focus.waitFor();
+    await calendarTip.waitFor({ state: "hidden" });
+    await focus.getByRole("button", { name: "File Hub" }).click();
+    await page.waitForTimeout(600);
+    await page.getByRole("button", { name: "Masonry preview" }).hover();
+    await tooltip.getByText("Masonry preview", { exact: true }).waitFor({ timeout: 3000 });
+    assert.equal(await page.locator("[title]").count(), 0);
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+  const { page, context, errors } = await setup({ settings: true });
+  const windowsSettings = page.getByRole("button", { name: "Windows Settings", exact: true });
+  await page.keyboard.press("Tab");
+  await windowsSettings.focus();
+  const tooltip = page.getByRole("tooltip");
+  await tooltip.getByText("Open Windows 11 Settings App", { exact: true }).waitFor();
+  assert.equal(await windowsSettings.getAttribute("aria-describedby"), await tooltip.getAttribute("id"));
+  await page.keyboard.press("Escape");
+  await tooltip.waitFor({ state: "hidden" });
+  assert.equal(await page.locator("[title]").count(), 0);
+  assert.deepEqual(errors, []);
+  await context.close();
+  console.log("Dashboard controls, clock and battery motion, swipe navigation, and custom tooltips passed in Notch, Island, and Settings");
+}
+
+async function testResourceUse() {
+  const idle = await setup({ style: "notch" });
+  const rim = idle.page.locator(".notch-light-border");
+  assert.equal(await rim.evaluate((node) => getComputedStyle(node).display), "none");
+  assert.deepEqual(await idle.page.evaluate(() => window.__equalizerChanges), []);
+  await idle.page.locator(".notch-surface").hover();
+  assert.equal(await rim.evaluate((node) => getComputedStyle(node).display), "block");
+  assert.deepEqual(idle.errors, []);
+  await idle.context.close();
+
+  const { page, context, errors } = await setup({ media: true, mediaBg: "tint" });
+  const wave = page.locator(".notch-content-current .notch-equalizer-wave");
+  const cover = page.locator(".notch-surface .notch-bg-cover--tint");
+  await cover.waitFor();
+  await page.evaluate(() => window.__emit("audio-output-bands", [0.9, 0.2, 0.65, 0.3, 0.7, 0.15]));
+  assert(await wave.evaluate((node) => Number(node.style.getPropertyValue("--audio-bar-0")) > 0.9));
+  assert.equal(await page.locator(".notch-continuous").evaluate((node) => node.style.getPropertyValue("--audio-bar-0")), "");
+  await page.waitForFunction(() => !document.querySelector(".notch-equalizer-wave")?.style.getPropertyValue("--audio-bar-0"));
+
+  await page.locator(".notch-surface").click();
+  await page.getByRole("button", { name: "Pause", exact: true }).click();
+  await page.waitForFunction(() => window.__equalizerChanges.at(-1) === false);
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  await page.waitForFunction(() => window.__equalizerChanges.at(-1) === true);
+  await page.getByRole("button", { name: "Mute", exact: true }).click();
+  await page.waitForFunction(() => window.__equalizerChanges.at(-1) === false);
+  await page.getByRole("button", { name: "Unmute", exact: true }).click();
+  await page.waitForFunction(() => window.__equalizerChanges.at(-1) === true);
+  await page.locator(".notch-surface").dispatchEvent("wheel", { deltaX: 75, bubbles: true });
+  await page.getByRole("region", { name: "Dashboard", exact: true }).waitFor();
+  await cover.waitFor({ state: "detached" });
+  await page.waitForFunction(() => window.__equalizerChanges.at(-1) === false);
+  assert.deepEqual(errors, []);
+  await context.close();
+  console.log("Resource checks passed: no idle rim, scoped meter updates, stopped audio capture, and artwork released after fade");
+}
+
 try {
   const powerOnly = process.argv.includes("--pip-power");
   const dragOnly = process.argv.includes("--drag-rim");
-  if (dragOnly) await testDragRim();
+  const dashboardOnly = process.argv.includes("--dashboard");
+  const resourcesOnly = process.argv.includes("--resources");
+  if (resourcesOnly) await testResourceUse();
+  else if (dashboardOnly) await testDashboard();
+  else if (dragOnly) await testDragRim();
   else if (powerOnly) await testPipPowerTransitions();
   else if (!process.argv.includes("--media")) await testNotchInteractions();
-  for (const reducedMotion of powerOnly || dragOnly ? [] : ["no-preference", "reduce"]) {
+  for (const reducedMotion of powerOnly || dragOnly || dashboardOnly || resourcesOnly ? [] : ["no-preference", "reduce"]) {
     const clock = await setup({ media: true, mediaTitle: "Darshana", reducedMotion });
     const p = clock.page;
     await p.locator(".notch-surface").click();
