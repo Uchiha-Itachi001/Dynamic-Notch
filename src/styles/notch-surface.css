@@ -636,8 +636,8 @@
   border-radius: 999px;
   background: linear-gradient(
     180deg,
-    color-mix(in srgb, var(--wave-gradient-top, #ffffff) 45%, #ffffff) 0%,
-    color-mix(in srgb, var(--wave-color, #e4e4e7) 55%, #ffffff) 100%
+    color-mix(in srgb, var(--wave-gradient-top, #bae6fd) 75%, #ffffff) 0%,
+    color-mix(in srgb, var(--wave-color, #38bdf8) 72%, #ffffff) 100%
   );
   box-shadow: none;
   animation: none !important;
