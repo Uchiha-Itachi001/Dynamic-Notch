@@ -41,6 +41,8 @@ async function setup({ style = "island", media = false, mediaBg = "plain", media
     window.__seekDelayMs = 0;
     window.__settledSeeks = 0;
     window.__bluetoothReads = 0;
+    window.__powerStatus = { battery_percent: 100, has_battery: true, is_charging: true };
+    window.__powerReads = 0;
     window.__pipAttention = { pointer: { x: 220, y: 170 }, caret: null, origin: { x: 0, y: 0 } };
     window.__emit = (event, payload) => (events.get(event) ?? []).forEach((handler) => callbacks.get(handler)?.({ event, payload }));
     window.__reportMediaPosition = (seconds) => window.__emit("media-session-updated", mediaSample(seconds));
@@ -102,7 +104,10 @@ async function setup({ style = "island", media = false, mediaBg = "plain", media
           return bluetooth ? [{ id: "headphones", name: "Studio Headphones", connected: true, battery_percent: 86 }] : [];
         }
         if (command === "get_media_session_info") return media ? window.__mediaSessionOverride ?? mediaSample() : null;
-        if (command === "get_power_status") return { battery_percent: 100, has_battery: true, is_charging: true };
+        if (command === "get_power_status") {
+          window.__powerReads++;
+          return window.__powerStatus;
+        }
         if (command === "get_system_metrics") return {
           cpu_percent: 12, ram_percent: 45, used_ram_mb: 7372, total_ram_mb: 16384, battery_percent: 100, has_battery: true, is_charging: true,
           net_recv_speed_bps: 2800000, net_sent_speed_bps: 9200, net_recv_formatted: "2.8 MB/s", net_sent_formatted: "9.2 KB/s", net_type: "wifi",
@@ -731,9 +736,81 @@ async function testNotchInteractions() {
 
 }
 
+async function testPipPowerTransitions() {
+  for (const style of ["notch", "island"]) {
+    const { page, context, errors } = await setup({ style });
+    await page.clock.install();
+    await page.evaluate(() => window.__emit("notch-settings-updated", { key: "companionDelay", value: 15 }));
+    await page.clock.runFor(15_200);
+    const face = page.locator(".idle-companion");
+    await page.getByRole("img", { name: "Pip", exact: true }).waitFor({ timeout: 1000 });
+    assert.equal(await page.locator(".notch-pip-power-bg").count(), 0, "initial power status must not flash");
+
+    const flash = page.locator(".notch-pip-power-bg");
+    const publishPower = (charging) => page.evaluate((is_charging) => {
+      window.__powerStatus = { ...window.__powerStatus, is_charging };
+      window.__powerReadsBeforeEvent = window.__powerReads;
+      window.__emit("power-status-changed", window.__powerStatus);
+    }, charging);
+
+    await publishPower(false);
+    await page.locator('[data-power-change="unplugged"]').waitFor({ timeout: 600 });
+    const jolt = face.locator('[data-pip-action="unplugged"]');
+    await jolt.waitFor({ timeout: 600 });
+    assert(await page.evaluate(() => window.__powerReads === window.__powerReadsBeforeEvent), "unplug must react to the event without a poll");
+    const sweep = () => flash.evaluate((node) => ({
+      animation: getComputedStyle(node, "::after").animationName,
+      color: getComputedStyle(node).getPropertyValue("--pip-power-highlight").trim(),
+    }));
+    assert.deepEqual(await sweep(), { animation: "pip-power-sweep", color: "248 113 113" });
+    const samples = jolt.evaluate((node) => new Promise((resolve) => {
+      const eyes = [...node.querySelectorAll(".idle-companion-eye")];
+      const crosses = eyes.map((eye) => eye.querySelector(".idle-companion-unplug-cross"));
+      const frames = [];
+      const started = document.timeline.currentTime;
+      const sample = () => {
+        const time = document.timeline.currentTime - started;
+        frames.push({ time, connected: node.isConnected,
+          eyes: eyes.map((eye) => Number(getComputedStyle(eye, "::before").opacity)),
+          crosses: crosses.map((cross) => Number(getComputedStyle(cross, "::before").opacity)),
+        });
+        if (time < 5450) requestAnimationFrame(sample);
+        else resolve(frames);
+      };
+      requestAnimationFrame(sample);
+    }));
+    await page.locator(".notch-surface").hover();
+    const frames = await samples;
+    const crossPhase = frames.filter(({ time }) => time >= 200 && time <= 2800);
+    const blankPhase = frames.filter(({ time }) => time >= 3150 && time <= 4750);
+    assert(crossPhase.length && crossPhase.every((frame) => frame.connected && frame.crosses.every((opacity) => opacity === 1)
+      && frame.eyes.every((opacity) => opacity === 0)), "both X eyes must hold through the first three seconds");
+    assert(blankPhase.length && blankPhase.every((frame) => frame.connected && [...frame.eyes, ...frame.crosses].every((opacity) => opacity === 0)),
+      "the face must stay dark for the next two seconds");
+    assert(frames.some((frame) => frame.time >= 4850 && frame.eyes.every((opacity) => opacity > 0 && opacity < 1))
+      && frames.at(-1).eyes.every((opacity) => opacity > .95), "both eyes must animate open after the blackout");
+
+    await publishPower(true);
+    await page.locator('[data-power-change="plugged"]').waitFor({ timeout: 600 });
+    await face.locator('[data-pip-action="happy"]').waitFor({ timeout: 600 });
+    assert.deepEqual(await sweep(), { animation: "pip-power-sweep", color: "52 211 153" });
+
+    await publishPower(false);
+    await jolt.waitFor({ timeout: 600 });
+    await publishPower(true);
+    await face.locator('[data-pip-action="happy"]').waitFor({ timeout: 600 });
+    await page.locator('[data-power-change="plugged"]').waitFor({ timeout: 600 });
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+  console.log("Pip red and green sweeps, X eyes, blackout, recovery, and quick replug passed in Notch and Island");
+}
+
 try {
-  if (!process.argv.includes("--media")) await testNotchInteractions();
-  for (const reducedMotion of ["no-preference", "reduce"]) {
+  const powerOnly = process.argv.includes("--pip-power");
+  if (powerOnly) await testPipPowerTransitions();
+  else if (!process.argv.includes("--media")) await testNotchInteractions();
+  for (const reducedMotion of powerOnly ? [] : ["no-preference", "reduce"]) {
     const clock = await setup({ media: true, mediaTitle: "Darshana", reducedMotion });
     const p = clock.page;
     await p.locator(".notch-surface").click();

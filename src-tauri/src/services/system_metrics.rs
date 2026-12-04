@@ -202,7 +202,7 @@ static METRICS_CACHE: Mutex<MetricsCache> = Mutex::new(MetricsCache {
     cached_metrics: None,
 });
 
-#[derive(serde::Serialize)]
+#[derive(Clone, serde::Serialize)]
 pub struct PowerStatus {
     battery_percent: u8,
     is_charging: bool,

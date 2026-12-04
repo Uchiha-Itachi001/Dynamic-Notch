@@ -110,26 +110,47 @@ export function useSystemMetrics(enabled: boolean = true, intervalMs: number = 2
   return metrics;
 }
 
-export function usePowerStatus(): PowerStatus {
-  const [status, setStatus] = useState<PowerStatus>(DEFAULT_METRICS);
+export function usePowerStatus(): PowerStatus | null {
+  const [status, setStatus] = useState<PowerStatus | null>(null);
 
   useEffect(() => {
     let disposed = false;
     let timer: number;
+    let unlisten: (() => void) | undefined;
+    let revision = 0;
+    const update = (next: PowerStatus) => {
+      setStatus((previous) => previous?.battery_percent === next.battery_percent
+        && previous.is_charging === next.is_charging && previous.has_battery === next.has_battery ? previous : next);
+    };
     const poll = async () => {
+      const snapshotRevision = revision;
       try {
         const next = await tauriBridge.getPowerStatus();
-        if (!disposed) setStatus((previous) => previous.battery_percent === next.battery_percent
-          && previous.is_charging === next.is_charging && previous.has_battery === next.has_battery ? previous : next);
+        if (!disposed && snapshotRevision === revision) update(next);
       } catch (error) {
         if (!disposed) console.error("Could not read power status:", error);
       } finally {
         if (!disposed) timer = window.setTimeout(poll, 5000);
       }
     };
-    void poll();
+    const subscribe = async () => {
+      try {
+        const stop = await tauriBridge.onPowerStatusChanged((next) => {
+          if (disposed) return;
+          revision++;
+          update(next);
+        });
+        if (disposed) stop();
+        else unlisten = stop;
+      } catch (error) {
+        if (!disposed) console.error("Could not subscribe to power status:", error);
+      }
+      if (!disposed) void poll();
+    };
+    void subscribe();
     return () => {
       disposed = true;
+      unlisten?.();
       window.clearTimeout(timer);
     };
   }, []);

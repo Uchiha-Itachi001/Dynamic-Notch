@@ -1,5 +1,8 @@
 import type { PipAttention } from "./attention";
 
+export const PIP_UNPLUG_TIMING = { crossMs: 3000, blankMs: 2000, reopenMs: 520 } as const;
+const UNPLUG_MOTION_MS = PIP_UNPLUG_TIMING.crossMs + PIP_UNPLUG_TIMING.blankMs + PIP_UNPLUG_TIMING.reopenMs;
+
 const GESTURES = {
   observe: { motion: [0, 0], pause: [1100, 4800] },
   blink: { motion: [150, 260], pause: [1100, 4300] },
@@ -13,7 +16,7 @@ const GESTURES = {
   squint: { motion: [760, 1420], pause: [1800, 5400] },
   nod: { motion: [420, 720], pause: [1500, 4600] },
   wide: { motion: [460, 820], pause: [1100, 3000] },
-  unplugged: { motion: [980, 1240], pause: [1800, 4800] },
+  unplugged: { motion: [UNPLUG_MOTION_MS, UNPLUG_MOTION_MS], pause: [140, 240] },
   shake: { motion: [490, 760], pause: [2800, 6800] },
 } as const;
 
@@ -150,15 +153,15 @@ export function createPipBehavior(random = Math.random) {
     if (waking) {
       action = "perk";
       pendingChain = attention.gazeJump > 0.35 ? { action: "curious", direction } : { action: "double_blink" };
-    } else if (dragJustEntered) {
-      action = "wide";
-      pendingChain = { action: "curious", direction };
     } else if (chargeJustPlugged) {
       action = "happy";
       pendingChain = { action: "nod", direction };
     } else if (chargeJustUnplugged) {
       action = "unplugged";
-      pendingChain = { action: "squint", direction };
+      pendingChain = null;
+    } else if (dragJustEntered) {
+      action = "wide";
+      pendingChain = { action: "curious", direction };
     } else if (pendingChain && pendingChain.action !== recent[0]) {
       action = pendingChain.action;
       if (pendingChain.direction) direction = pendingChain.direction;
@@ -179,7 +182,7 @@ export function createPipBehavior(random = Math.random) {
     const gesture = GESTURES[action];
     const paceScale = mood === "drowsy" ? 1 + attention.drowsiness * 0.35 : mood === "alert" ? 0.86 : 1;
     const baseMotion = waking ? range([560, 750]) : range(gesture.motion);
-    const motionMs = Math.round(baseMotion * paceScale);
+    const motionMs = action === "unplugged" ? UNPLUG_MOTION_MS : Math.round(baseMotion * paceScale);
     const pauseMs = Math.round(range(gesture.pause) * (dragNow ? 0.55 : paceScale));
 
     return {

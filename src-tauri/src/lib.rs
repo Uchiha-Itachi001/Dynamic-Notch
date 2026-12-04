@@ -119,6 +119,7 @@ pub fn run() {
                 let win32_hwnd = windows::Win32::Foundation::HWND(hwnd.0 as _);
                 services::window_manager::init_window(
                     win32_hwnd,
+                    app.handle().clone(),
                     pos_x,
                     pos_y,
                     width,

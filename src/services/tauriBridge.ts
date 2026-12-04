@@ -94,6 +94,8 @@ export const tauriBridge = {
 
   // System metrics
   getPowerStatus: (): Promise<PowerStatus> => invoke("get_power_status"),
+  onPowerStatusChanged: (callback: (status: PowerStatus) => void): Promise<UnlistenFn> =>
+    listen<PowerStatus>("power-status-changed", (event) => callback(event.payload)),
 
   getSystemMetrics: async (): Promise<SystemMetrics> => {
     try {

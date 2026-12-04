@@ -148,7 +148,7 @@ test("computePipGaze tracks target with tilt and adds subtle organic drift when 
   assert(Math.abs(sampleA.x) <= 5 && Math.abs(sampleB.x) <= 5, "drift must stay subtle");
 });
 
-test("behavior engine triggers unplugged eye reaction only on true -> false charging edge", () => {
+test("unplugging plays the complete power-off sequence even when Pip is drowsy", () => {
   const decide = createPipBehavior(makeRng(99));
 
   // Starting unplugged should not falsely trigger disconnection animation.
@@ -157,8 +157,10 @@ test("behavior engine triggers unplugged eye reaction only on true -> false char
 
   // Plugging in then unplugging must trigger unplugged reaction.
   decide(2000, false, INITIAL_ATTENTION, false, { charging: true });
-  const unplugged = decide(3000, false, INITIAL_ATTENTION, false, { charging: false });
+  const unplugged = decide(3000, false, { ...INITIAL_ATTENTION, drowsiness: 0.8 }, false, { charging: false });
   assert.equal(unplugged.action, "unplugged");
+  assert.equal(unplugged.motionMs, 5520);
+  assert(unplugged.waitMs >= unplugged.motionMs);
 });
 
 test("resolvePipTheme switches Pip to EMO eyes whenever Squircle (One UI) shape is active", () => {

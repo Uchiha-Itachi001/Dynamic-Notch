@@ -249,7 +249,10 @@ export const DynamicNotch: React.FC = () => {
   // Core expanded-card state (persistent, user-invoked)
   const [expandedType, setExpandedType] = useState<ExpandedCard | null>(null);
   const systemMetrics = useSystemMetrics(expandedType === "settings");
-  const { battery_percent: batteryPercent, is_charging: isCharging } = usePowerStatus();
+  const powerStatus = usePowerStatus();
+  const batteryPercent = powerStatus?.battery_percent ?? 100;
+  const chargingStatus = powerStatus?.is_charging;
+  const isCharging = chargingStatus ?? false;
 
   const { activeDevice: activeBtDevice, isConnected: isBtConnected } = useBluetooth();
 
@@ -948,34 +951,18 @@ export const DynamicNotch: React.FC = () => {
     && (showDualSplit || (compactTool !== null && !showingOSD && expandedType === null));
   const companionEligible = (showIdleCompact || showDualSplit) && !volumeFeedbackVisible && !isPeekActive && companionDelay > 0;
   const companionVisible = companionEligible && companionReady;
-  const [pipPowerFlash, setPipPowerFlash] = useState(false);
-  const prevPipChargingRef = useRef(isCharging);
-  const pipPowerTimerRef = useRef<number | null>(null);
+  const [pipPowerFlash, setPipPowerFlash] = useState<{ id: number; pluggedIn: boolean } | null>(null);
+  const prevPipChargingRef = useRef<boolean | undefined>(undefined);
+  const pipPowerSequence = useRef(0);
 
   useEffect(() => {
-    const pluggedIn = isCharging && !prevPipChargingRef.current;
-    prevPipChargingRef.current = isCharging;
-    if (!companionVisible || !isCharging) {
-      if (pipPowerTimerRef.current !== null) {
-        window.clearTimeout(pipPowerTimerRef.current);
-        pipPowerTimerRef.current = null;
-      }
-      setPipPowerFlash(false);
-      return;
+    const previous = prevPipChargingRef.current;
+    prevPipChargingRef.current = chargingStatus;
+    if (!companionVisible) setPipPowerFlash(null);
+    else if (previous !== undefined && chargingStatus !== undefined && previous !== chargingStatus) {
+      setPipPowerFlash({ id: ++pipPowerSequence.current, pluggedIn: chargingStatus });
     }
-    if (pluggedIn) {
-      setPipPowerFlash(true);
-      if (pipPowerTimerRef.current !== null) window.clearTimeout(pipPowerTimerRef.current);
-      pipPowerTimerRef.current = window.setTimeout(() => {
-        setPipPowerFlash(false);
-        pipPowerTimerRef.current = null;
-      }, 3200);
-    }
-  }, [isCharging, companionVisible]);
-
-  useEffect(() => () => {
-    if (pipPowerTimerRef.current !== null) window.clearTimeout(pipPowerTimerRef.current);
-  }, []);
+  }, [chargingStatus, companionVisible]);
 
   useEffect(() => { setCompanionReady(false); }, [companionDelay, companionEligible]);
   useEffect(() => {
@@ -1116,7 +1103,15 @@ export const DynamicNotch: React.FC = () => {
           <div className="notch-ear notch-ear--left" /><div className="notch-ear notch-ear--right" />
           {renderLightBorder()}
           {renderNotchBgCover(showMediaSurface, true)}
-          <div className="notch-pip-power-bg" data-active={pipPowerFlash} aria-hidden="true" />
+          {companionVisible && pipPowerFlash && (
+            <div key={`pip-power-${pipPowerFlash.id}`} className="notch-pip-power-bg"
+              data-power-change={pipPowerFlash.pluggedIn ? "plugged" : "unplugged"} aria-hidden="true"
+              onAnimationEnd={(event) => {
+                if (event.animationName === "pip-power-glow") {
+                  setPipPowerFlash((current) => current?.id === pipPowerFlash.id ? null : current);
+                }
+              }} />
+          )}
           {dropReceipt && <div className="notch-drop-receipt" role="status">
             <span aria-hidden="true">&#10003;</span><div><strong>Saved to {dropReceipt.destination}</strong><small>{dropReceipt.detail}</small></div>
           </div>}

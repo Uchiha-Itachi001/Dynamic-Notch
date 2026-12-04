@@ -9,6 +9,11 @@
 }
 
 .notch-pip-power-bg {
+  --pip-power-tint: 16 185 129;
+  --pip-power-highlight: 52 211 153;
+  --pip-power-edge: 20 184 166;
+  --pip-power-shine: 110 231 183;
+  --pip-power-tail: 6 182 212;
   position: absolute;
   inset: 0;
   overflow: hidden;
@@ -19,13 +24,22 @@
   background: linear-gradient(
     180deg,
     rgba(0, 0, 0, 0) 48%,
-    rgba(16, 185, 129, 0.12) 84%,
-    rgba(52, 211, 153, 0.28) 100%
+    rgb(var(--pip-power-tint) / 0.12) 84%,
+    rgb(var(--pip-power-highlight) / 0.28) 100%
   );
   box-shadow:
-    inset 0 0 0 1px rgba(52, 211, 153, 0.26),
-    inset 0 -1px 0 rgba(20, 184, 166, 0.45);
-  transition: opacity 320ms ease-out;
+    inset 0 0 0 1px rgb(var(--pip-power-highlight) / 0.26),
+    inset 0 -1px 0 rgb(var(--pip-power-edge) / 0.45);
+  animation: pip-power-glow var(--pip-power-duration, 3.52s) ease-out both;
+}
+
+.notch-pip-power-bg[data-power-change="unplugged"] {
+  --pip-power-duration: 1.45s;
+  --pip-power-tint: 220 38 38;
+  --pip-power-highlight: 248 113 113;
+  --pip-power-edge: 239 68 68;
+  --pip-power-shine: 254 202 202;
+  --pip-power-tail: 185 28 28;
 }
 
 .notch-pip-power-bg::after {
@@ -35,21 +49,14 @@
   background: linear-gradient(
     105deg,
     transparent 30%,
-    rgba(16, 185, 129, 0.16) 44%,
-    rgba(110, 231, 183, 0.36) 50%,
-    rgba(6, 182, 212, 0.18) 56%,
+    rgb(var(--pip-power-tint) / 0.16) 44%,
+    rgb(var(--pip-power-shine) / 0.36) 50%,
+    rgb(var(--pip-power-tail) / 0.18) 56%,
     transparent 70%
   );
   transform: translateX(-115%);
   opacity: 0;
-}
-
-.notch-pip-power-bg[data-active="true"] {
-  opacity: 1;
-}
-
-.notch-pip-power-bg[data-active="true"]::after {
-  animation: pip-power-sweep 1.25s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: pip-power-sweep 1.25s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .idle-companion {
@@ -138,7 +145,7 @@
   height: 15px;
 }
 
-.idle-companion[data-pip-theme="emo"] .idle-companion-motion:not([data-pip-action="unplugged"]) .idle-companion-eye::before {
+.idle-companion[data-pip-theme="emo"] .idle-companion-eye::before {
   border-radius: 36% / 42%;
   background: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 70 60'><path d='M70.0,30.0C70.0,36.7 69.1,45.4 67.2,50.0C65.2,54.5 63.6,55.9 58.3,57.6C52.9,59.2 42.8,60.0 35.0,60.0C27.2,60.0 17.1,59.2 11.7,57.6C6.4,55.9 4.8,54.5 2.8,50.0C0.9,45.4 0.0,36.7 0.0,30.0C-0.0,23.3 0.9,14.6 2.8,10.0C4.8,5.5 6.4,4.1 11.7,2.4C17.1,0.8 27.2,0.0 35.0,0.0C42.8,-0.0 52.9,0.8 58.3,2.4C63.6,4.1 65.2,5.5 67.2,10.0C69.1,14.6 70.0,23.3 70.0,30.0Z' fill='%23b4c0cc'/><path d='M70.0,29.2C70.0,35.7 69.1,44.2 67.2,48.6C65.3,53.1 63.8,54.4 58.6,56.0C53.4,57.7 43.5,58.4 35.9,58.4C28.3,58.4 18.4,57.7 13.2,56.0C8.0,54.4 6.5,53.1 4.6,48.6C2.7,44.2 1.8,35.7 1.8,29.2C1.8,22.7 2.7,14.2 4.6,9.8C6.5,5.3 8.0,4.0 13.2,2.4C18.4,0.7 28.3,0.0 35.9,0.0C43.5,-0.0 53.4,0.7 58.6,2.4C63.8,4.0 65.3,5.3 67.2,9.8C69.1,14.2 70.0,22.7 70.0,29.2Z' fill='%23cdd7e1'/><path d='M70.0,28.4C70.0,34.7 69.2,42.9 67.3,47.3C65.5,51.6 64.0,52.9 58.9,54.5C53.8,56.1 44.2,56.8 36.8,56.8C29.4,56.8 19.8,56.1 14.7,54.5C9.6,52.9 8.1,51.6 6.3,47.3C4.4,42.9 3.6,34.7 3.6,28.4C3.6,22.1 4.4,13.9 6.3,9.5C8.1,5.2 9.6,3.9 14.7,2.3C19.8,0.7 29.4,0.0 36.8,0.0C44.2,-0.0 53.8,0.7 58.9,2.3C64.0,3.9 65.5,5.2 67.3,9.5C69.2,13.9 70.0,22.1 70.0,28.4Z' fill='%23e7edf3'/><path d='M70.0,27.6C70.0,33.7 69.2,41.7 67.4,46.0C65.6,50.2 64.1,51.4 59.2,53.0C54.2,54.5 44.9,55.2 37.7,55.2C30.5,55.2 21.2,54.5 16.2,53.0C11.3,51.4 9.8,50.2 8.0,46.0C6.2,41.7 5.4,33.7 5.4,27.6C5.4,21.5 6.2,13.5 8.0,9.2C9.8,5.0 11.3,3.8 16.2,2.2C21.2,0.7 30.5,0.0 37.7,0.0C44.9,-0.0 54.2,0.7 59.2,2.2C64.1,3.8 65.6,5.0 67.4,9.2C69.2,13.5 70.0,21.5 70.0,27.6Z' fill='%23ffffff'/></svg>") center / 100% 100% no-repeat;
   box-shadow: 0 0 7px var(--pip-glow), 0 0 14px var(--pip-glow-soft);
@@ -149,7 +156,7 @@
 [data-pip-action="hop"] { animation-name: pip-hop; }
 [data-pip-action="nod"] { animation-name: pip-nod; }
 [data-pip-action="happy"] { animation-name: pip-happy-bounce; }
-[data-pip-action="unplugged"] { animation-name: pip-unplug-jolt; }
+[data-pip-action="unplugged"] { animation: pip-unplug-jolt 440ms ease-out both; }
 [data-pip-action="shake"],
 .idle-companion-motion[data-waking="true"] { animation-name: pip-shake; }
 [data-pip-action="perk"] .idle-companion-eye { animation-name: pip-perk; }
@@ -194,8 +201,12 @@
   box-shadow: 0 -3px 8px -2px rgba(255, 255, 255, 0.5);
 }
 
-[data-pip-action="unplugged"] .idle-companion-eye::before,
-[data-pip-action="unplugged"] .idle-companion-eye::after {
+[data-pip-action="unplugged"] .idle-companion-eye::before {
+  animation: pip-unplug-reopen var(--pip-unplug-reopen-ms) ease-out var(--pip-unplug-return-delay) both;
+}
+
+.idle-companion-unplug-cross::before,
+.idle-companion-unplug-cross::after {
   content: "";
   position: absolute;
   inset: auto;
@@ -206,14 +217,16 @@
   border-radius: 2px;
   background: #fca5a5;
   box-shadow: 0 0 6px rgba(248, 113, 113, 0.72);
+  transform: translate(-50%, -50%) rotate(var(--pip-cross-angle));
+  animation: pip-unplug-cross var(--pip-unplug-cross-ms) step-end both;
 }
 
-[data-pip-action="unplugged"] .idle-companion-eye::before {
-  animation: pip-unplug-x-a var(--pip-duration, 1050ms) ease-in-out both;
+.idle-companion-unplug-cross::before {
+  --pip-cross-angle: 45deg;
 }
 
-[data-pip-action="unplugged"] .idle-companion-eye::after {
-  animation: pip-unplug-x-b var(--pip-duration, 1050ms) ease-in-out both;
+.idle-companion-unplug-cross::after {
+  --pip-cross-angle: -45deg;
 }
 
 .idle-companion[data-sleeping="true"] .idle-companion-look {
@@ -392,16 +405,22 @@
   74%, 100% { transform: translateY(0) rotate(0); }
 }
 
-@keyframes pip-unplug-x-a {
-  0%, 100% { opacity: 0; transform: translate(-50%, -50%) rotate(45deg) scale(0.6); }
-  14%, 30%, 42%, 82% { opacity: 1; transform: translate(-50%, -50%) rotate(45deg) scale(1); }
-  22% { opacity: 0.35; transform: translate(-50%, -50%) rotate(45deg) scale(0.92); }
+@keyframes pip-unplug-cross {
+  from { opacity: 1; }
+  to { opacity: 0; }
 }
 
-@keyframes pip-unplug-x-b {
-  0%, 100% { opacity: 0; transform: translate(-50%, -50%) rotate(-45deg) scale(0.6); }
-  14%, 30%, 42%, 82% { opacity: 1; transform: translate(-50%, -50%) rotate(-45deg) scale(1); }
-  22% { opacity: 0.35; transform: translate(-50%, -50%) rotate(-45deg) scale(0.92); }
+@keyframes pip-unplug-reopen {
+  0% { opacity: 0; transform: translateY(1px) scale(0.76, 0.12); }
+  38% { opacity: 0.9; transform: translateY(-1px) scale(0.94, 1.14); }
+  70% { opacity: 1; transform: scale(1.04, 0.94); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+@keyframes pip-power-glow {
+  0% { opacity: 0.18; }
+  8%, 69% { opacity: 1; }
+  100% { opacity: 0; }
 }
 
 @keyframes pip-power-sweep {
@@ -412,7 +431,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .notch-pip-power-bg { transition: none; }
+  .notch-continuous .notch-pip-power-bg { animation: pip-power-glow 550ms linear both !important; }
   .notch-pip-power-bg::after { animation: none !important; opacity: 0; }
   .idle-companion-look { transform: none; transition: none; }
   .idle-companion-motion,
@@ -424,8 +443,10 @@
   }
   [data-pip-action="sleep"] .idle-companion-eye::before { opacity: 0; }
   [data-pip-action="sleep"] .idle-companion-eye::after { opacity: 1; }
-  [data-pip-action="happy"] .idle-companion-eye::after,
-  [data-pip-action="unplugged"] .idle-companion-eye::after { opacity: 0; }
+  [data-pip-action="unplugged"] .idle-companion-eye::before {
+    animation: pip-unplug-cross 1ms step-end var(--pip-unplug-return-delay) reverse both !important;
+  }
+  [data-pip-action="happy"] .idle-companion-eye::after { opacity: 0; }
   .idle-companion-dreams { display: flex; gap: 1px; top: calc(50% - 5px); }
   .idle-companion-z { position: static; opacity: 0.65; }
 }

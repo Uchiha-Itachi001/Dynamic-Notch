@@ -4,7 +4,7 @@ import type { PipAttention } from "./attention";
 
 export function usePipBehavior(
   hovered: boolean,
-  sleeping: boolean,
+  inactive: boolean,
   attention: RefObject<PipAttention>,
   context: PipContext = {},
 ) {
@@ -12,11 +12,13 @@ export function usePipBehavior(
   const hover = useRef(hovered);
   const contextRef = useRef(context);
   const timerRef = useRef<number | null>(null);
-  const scheduleRef = useRef<((delayMs?: number) => void) | null>(null);
+  const scheduleRef = useRef<((delayMs?: number, powerChanged?: boolean) => void) | null>(null);
   const prevHover = useRef(hovered);
   const prevDrag = useRef(Boolean(context.dragOver));
   const prevCharging = useRef(Boolean(context.charging));
   const [beat, setBeat] = useState(INITIAL_BEAT);
+  const unplugging = useRef(false);
+  const sleeping = inactive && beat.action !== "unplugged";
   const wasSleeping = useRef(false);
 
   useEffect(() => {
@@ -36,7 +38,7 @@ export function usePipBehavior(
     prevDrag.current = Boolean(context.dragOver);
     prevCharging.current = Boolean(context.charging);
     if ((dragEntered || chargePlugged || chargeUnplugged) && !sleeping && !wasSleeping.current) {
-      scheduleRef.current?.(0);
+      scheduleRef.current?.(0, chargePlugged || chargeUnplugged);
     }
   }, [context.dragOver, context.charging, context.cpuHot, sleeping]);
 
@@ -56,10 +58,12 @@ export function usePipBehavior(
         contextRef.current,
       );
       wasSleeping.current = false;
+      unplugging.current = decision.action === "unplugged";
       setBeat(decision);
       timerRef.current = window.setTimeout(run, decision.waitMs);
     };
-    scheduleRef.current = (delayMs = 0) => {
+    scheduleRef.current = (delayMs = 0, powerChanged = false) => {
+      if (unplugging.current && !powerChanged) return;
       if (timerRef.current !== null) window.clearTimeout(timerRef.current);
       if (delayMs <= 0) run();
       else timerRef.current = window.setTimeout(run, delayMs);
@@ -74,5 +78,5 @@ export function usePipBehavior(
     };
   }, [sleeping, attention]);
 
-  return beat;
+  return { beat, sleeping };
 }

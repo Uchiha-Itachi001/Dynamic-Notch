@@ -3,17 +3,20 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 use tauri::{AppHandle, Emitter};
 use super::notch_geometry::{NotchRegion, polygon_contains};
-use windows::Win32::Foundation::{HWND, POINT};
+use windows::Win32::Foundation::{HANDLE, HWND, POINT};
 use windows::Win32::Graphics::Dwm::{
     DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMNCRP_DISABLED,
     DWMWA_NCRENDERING_POLICY, DWMWA_TRANSITIONS_FORCEDISABLED,
 };
 use windows::Win32::Graphics::Gdi::{CombineRgn, CreatePolygonRgn, CreateRectRgn, DeleteObject, SetWindowRgn, ALTERNATE, RGN_OR};
+use windows::Win32::System::Power::{RegisterPowerSettingNotification, UnregisterPowerSettingNotification, HPOWERNOTIFY};
+use windows::Win32::System::SystemServices::{GUID_ACDC_POWER_SOURCE, GUID_BATTERY_PERCENTAGE_REMAINING};
 use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_SHIFT, VK_LBUTTON, VK_RBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetWindowLongW, SetWindowLongW, SetWindowPos, SetWindowTextW, ShowWindow,
     GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+    DEVICE_NOTIFY_WINDOW_HANDLE, PBT_APMPOWERSTATUSCHANGE, PBT_POWERSETTINGCHANGE, WM_NCDESTROY, WM_POWERBROADCAST,
     SW_HIDE, SW_SHOWNOACTIVATE,
     WS_BORDER, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_MAXIMIZEBOX,
     WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME, WS_VISIBLE,
@@ -46,13 +49,26 @@ static REGION_UPDATE_LOCK: Mutex<()> = Mutex::new(());
 static HOVER_WATCHER_ACTIVE: AtomicBool = AtomicBool::new(false);
 static PEEK_VKEY: AtomicU16 = AtomicU16::new(VK_SHIFT.0);
 
+struct PowerNotifications {
+    app: AppHandle,
+    subscriptions: Vec<HPOWERNOTIFY>,
+}
+
+impl Drop for PowerNotifications {
+    fn drop(&mut self) {
+        for &subscription in &self.subscriptions {
+            let _ = unsafe { UnregisterPowerSettingNotification(subscription) };
+        }
+    }
+}
+
 unsafe extern "system" fn notch_subclass_proc(
     hwnd: windows::Win32::Foundation::HWND,
     msg: u32,
     wparam: windows::Win32::Foundation::WPARAM,
     lparam: windows::Win32::Foundation::LPARAM,
-    _uidsubclass: usize,
-    _refdata: usize,
+    subclass_id: usize,
+    refdata: usize,
 ) -> windows::Win32::Foundation::LRESULT {
     match msg {
         // Prevent Windows DWM from painting non-client caption bar on window focus/activation
@@ -68,12 +84,25 @@ unsafe extern "system" fn notch_subclass_proc(
         windows::Win32::UI::WindowsAndMessaging::WM_ERASEBKGND => {
             windows::Win32::Foundation::LRESULT(1)
         }
+        WM_POWERBROADCAST => {
+            if matches!(wparam.0 as u32, PBT_APMPOWERSTATUSCHANGE | PBT_POWERSETTINGCHANGE) {
+                let app = &(*(refdata as *const PowerNotifications)).app;
+                let _ = app.emit_to("main", "power-status-changed", super::system_metrics::get_power_status());
+            }
+            windows::Win32::UI::Shell::DefSubclassProc(hwnd, msg, wparam, lparam)
+        }
+        WM_NCDESTROY => {
+            let _ = windows::Win32::UI::Shell::RemoveWindowSubclass(hwnd, Some(notch_subclass_proc), subclass_id);
+            drop(Box::from_raw(refdata as *mut PowerNotifications));
+            windows::Win32::UI::Shell::DefSubclassProc(hwnd, msg, wparam, lparam)
+        }
         _ => windows::Win32::UI::Shell::DefSubclassProc(hwnd, msg, wparam, lparam),
     }
 }
 
 pub fn init_window(
     hwnd: HWND,
+    app: AppHandle,
     monitor_x: i32,
     monitor_y: i32,
     monitor_w: i32,
@@ -141,13 +170,22 @@ pub fn init_window(
         let empty_title: Vec<u16> = vec![0];
         let _ = SetWindowTextW(hwnd, windows::core::PCWSTR(empty_title.as_ptr()));
 
-        // Subclass window to drop WM_NCACTIVATE, WM_NCPAINT, WM_SETTEXT, WM_ERASEBKGND
-        let _ = windows::Win32::UI::Shell::SetWindowSubclass(
+        let subscriptions = [GUID_ACDC_POWER_SOURCE, GUID_BATTERY_PERCENTAGE_REMAINING]
+            .iter()
+            .filter_map(|setting| RegisterPowerSettingNotification(
+                HANDLE(hwnd.0), setting, DEVICE_NOTIFY_WINDOW_HANDLE,
+            ).ok())
+            .collect();
+        // The subclass releases the context when the window is destroyed.
+        let power = Box::into_raw(Box::new(PowerNotifications { app, subscriptions }));
+        if !windows::Win32::UI::Shell::SetWindowSubclass(
             hwnd,
             Some(notch_subclass_proc),
             101,
-            0,
-        );
+            power as usize,
+        ).as_bool() {
+            drop(Box::from_raw(power));
+        }
 
         let _ = SetWindowPos(
             hwnd,
