@@ -14,23 +14,29 @@
   --pip-power-edge: 20 184 166;
   --pip-power-shine: 110 231 183;
   --pip-power-tail: 6 182 212;
+  --notch-rim-color: rgb(var(--pip-power-highlight) / 0.26);
+  --notch-rim-curve-color: rgb(var(--pip-power-highlight) / 0.44);
   position: absolute;
   inset: 0;
-  overflow: hidden;
   border-radius: inherit;
   pointer-events: none;
   z-index: 1;
   opacity: 0;
+  animation: pip-power-glow var(--pip-power-duration, 3.52s) ease-out both;
+}
+
+.notch-pip-power-body {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
   background: linear-gradient(
     180deg,
     rgba(0, 0, 0, 0) 48%,
     rgb(var(--pip-power-tint) / 0.12) 84%,
     rgb(var(--pip-power-highlight) / 0.28) 100%
   );
-  box-shadow:
-    inset 0 0 0 1px rgb(var(--pip-power-highlight) / 0.26),
-    inset 0 -1px 0 rgb(var(--pip-power-edge) / 0.45);
-  animation: pip-power-glow var(--pip-power-duration, 3.52s) ease-out both;
+  box-shadow: inset 0 -1px 0 rgb(var(--pip-power-edge) / 0.45);
 }
 
 .notch-pip-power-bg[data-power-change="unplugged"] {
@@ -42,7 +48,7 @@
   --pip-power-tail: 185 28 28;
 }
 
-.notch-pip-power-bg::after {
+.notch-pip-power-body::after {
   content: "";
   position: absolute;
   inset: -20% -35%;
@@ -432,7 +438,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .notch-continuous .notch-pip-power-bg { animation: pip-power-glow 550ms linear both !important; }
-  .notch-pip-power-bg::after { animation: none !important; opacity: 0; }
+  .notch-pip-power-body::after { animation: none !important; opacity: 0; }
   .idle-companion-look { transform: none; transition: none; }
   .idle-companion-motion,
   .idle-companion-eye,

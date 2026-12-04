@@ -736,6 +736,63 @@ async function testNotchInteractions() {
 
 }
 
+function checkNotchCurves(rim, style) {
+  return rim.evaluate((node, style) => {
+    const surface = node.closest(".notch-surface");
+    return ["left", "right"].every((side) => {
+      const curve = node.querySelector(`.notch-rim-curve--${side}`);
+      const bounds = curve.getBoundingClientRect();
+      if (style === "island") return bounds.width === 0;
+      const ear = surface.querySelector(`.notch-ear--${side}`).getBoundingClientRect();
+      return Math.abs(bounds[side] - ear[side]) < .1
+        && Math.abs(bounds.height - ear.height) < .1
+        && bounds.width > ear.width
+        && getComputedStyle(curve).backgroundImage.startsWith("radial-gradient");
+    });
+  }, style);
+}
+
+async function testDragRim() {
+  for (const style of ["notch", "island"]) {
+    const { page, context, errors } = await setup({ style });
+    const surface = page.locator(".notch-surface");
+    const rim = surface.locator(".notch-rim--drop-target");
+    const drag = (type, kind) => surface.evaluate((node, { type, kind }) => {
+      const dataTransfer = new DataTransfer();
+      if (kind === "file") dataTransfer.items.add(new File(["Test"], "example.txt", { type: "text/plain" }));
+      else dataTransfer.setData("text/plain", "Text for Quick Capture");
+      return !node.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer }));
+    }, { type, kind });
+
+    for (const kind of ["file", "text"]) {
+      assert(await drag("dragenter", kind), `${kind} should be an accepted drag`);
+      await rim.waitFor({ timeout: 1000 });
+      assert(await checkNotchCurves(rim, style), `${kind} highlight must follow the notch shape`);
+      if (output && style === "notch") {
+        await page.evaluate(() => { document.body.style.background = "#211d1a"; });
+        const bounds = await surface.boundingBox();
+        await page.screenshot({ path: `${output}/notch-drag-${kind}.png`,
+          clip: { x: bounds.x - 15, y: bounds.y, width: bounds.width + 30, height: bounds.height + 14 } });
+      }
+      await drag("dragleave", kind);
+      await rim.waitFor({ state: "detached", timeout: 1000 });
+      await drag("dragover", kind);
+      await rim.waitFor({ timeout: 1000 });
+      assert(await drag("drop", kind));
+      await rim.waitFor({ state: "detached", timeout: 1000 });
+      if (kind === "file") {
+        await page.getByRole("region", { name: "File Hub" }).waitFor({ timeout: 2000 });
+        await page.keyboard.press("Escape");
+      } else {
+        await page.getByText("Saved to Quick Capture", { exact: true }).waitFor({ timeout: 2000 });
+      }
+    }
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+  console.log("File and text drop highlights and handlers passed in Notch and Island");
+}
+
 async function testPipPowerTransitions() {
   for (const style of ["notch", "island"]) {
     const { page, context, errors } = await setup({ style });
@@ -759,10 +816,20 @@ async function testPipPowerTransitions() {
     await jolt.waitFor({ timeout: 600 });
     assert(await page.evaluate(() => window.__powerReads === window.__powerReadsBeforeEvent), "unplug must react to the event without a poll");
     const sweep = () => flash.evaluate((node) => ({
-      animation: getComputedStyle(node, "::after").animationName,
+      animation: getComputedStyle(node.querySelector(".notch-pip-power-body"), "::after").animationName,
       color: getComputedStyle(node).getPropertyValue("--pip-power-highlight").trim(),
     }));
+    const checkCurves = () => checkNotchCurves(flash.locator(".notch-rim"), style);
+    const screenshotPower = async (state) => {
+      if (!output || style !== "notch") return;
+      await page.evaluate(() => { document.body.style.background = "#211d1a"; });
+      await page.waitForTimeout(160);
+      const bounds = await page.locator(".notch-surface").boundingBox();
+      await page.screenshot({ path: `${output}/notch-power-${state}.png`,
+        clip: { x: bounds.x - 15, y: bounds.y, width: bounds.width + 30, height: bounds.height + 12 } });
+    };
     assert.deepEqual(await sweep(), { animation: "pip-power-sweep", color: "248 113 113" });
+    assert(await checkCurves(), "the red rim must follow both notch curves");
     const samples = jolt.evaluate((node) => new Promise((resolve) => {
       const eyes = [...node.querySelectorAll(".idle-companion-eye")];
       const crosses = eyes.map((eye) => eye.querySelector(".idle-companion-unplug-cross"));
@@ -779,6 +846,7 @@ async function testPipPowerTransitions() {
       };
       requestAnimationFrame(sample);
     }));
+    await screenshotPower("unplugged");
     await page.locator(".notch-surface").hover();
     const frames = await samples;
     const crossPhase = frames.filter(({ time }) => time >= 200 && time <= 2800);
@@ -794,6 +862,8 @@ async function testPipPowerTransitions() {
     await page.locator('[data-power-change="plugged"]').waitFor({ timeout: 600 });
     await face.locator('[data-pip-action="happy"]').waitFor({ timeout: 600 });
     assert.deepEqual(await sweep(), { animation: "pip-power-sweep", color: "52 211 153" });
+    assert(await checkCurves(), "the green rim must follow both notch curves");
+    await screenshotPower("plugged");
 
     await publishPower(false);
     await jolt.waitFor({ timeout: 600 });
@@ -808,9 +878,11 @@ async function testPipPowerTransitions() {
 
 try {
   const powerOnly = process.argv.includes("--pip-power");
-  if (powerOnly) await testPipPowerTransitions();
+  const dragOnly = process.argv.includes("--drag-rim");
+  if (dragOnly) await testDragRim();
+  else if (powerOnly) await testPipPowerTransitions();
   else if (!process.argv.includes("--media")) await testNotchInteractions();
-  for (const reducedMotion of powerOnly ? [] : ["no-preference", "reduce"]) {
+  for (const reducedMotion of powerOnly || dragOnly ? [] : ["no-preference", "reduce"]) {
     const clock = await setup({ media: true, mediaTitle: "Darshana", reducedMotion });
     const p = clock.page;
     await p.locator(".notch-surface").click();

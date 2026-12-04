@@ -43,6 +43,16 @@ function handleArtworkError(event: React.SyntheticEvent<HTMLImageElement>, fallb
   }
 }
 
+function NotchRim({ dropTarget = false }: { dropTarget?: boolean }) {
+  return (
+    <span className={dropTarget ? "notch-rim notch-rim--drop-target" : "notch-rim"} aria-hidden="true">
+      <span className="notch-rim-line" />
+      <span className="notch-rim-curve notch-rim-curve--left" />
+      <span className="notch-rim-curve notch-rim-curve--right" />
+    </span>
+  );
+}
+
 /* ─── Priority ordering for OSD states ──────────────────────────────────────
    Higher priority states take over the notch, lower ones queue/dismiss.
    call_incoming > recording > mic_muted > timer > download >
@@ -1110,8 +1120,12 @@ export const DynamicNotch: React.FC = () => {
                 if (event.animationName === "pip-power-glow") {
                   setPipPowerFlash((current) => current?.id === pipPowerFlash.id ? null : current);
                 }
-              }} />
+              }}>
+              <span className="notch-pip-power-body" />
+              <NotchRim />
+            </div>
           )}
+          {isTextDragOver && <NotchRim dropTarget />}
           {dropReceipt && <div className="notch-drop-receipt" role="status">
             <span aria-hidden="true">&#10003;</span><div><strong>Saved to {dropReceipt.destination}</strong><small>{dropReceipt.detail}</small></div>
           </div>}
