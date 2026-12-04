@@ -18,6 +18,7 @@ export interface SystemMetrics {
 }
 
 export interface MediaSessionInfo {
+  session_id?: string;
   title: string;
   artist: string;
   album_title?: string;
@@ -26,8 +27,13 @@ export interface MediaSessionInfo {
   current_sec: number;
   album_art_base64?: string;
   fallback_art_base64?: string;
-  position_ms?: number;
-  duration_ms?: number;
+  position_ms?: number | null;
+  duration_ms?: number | null;
+  can_toggle_play_pause?: boolean;
+  playback_state_known?: boolean;
+  can_seek?: boolean;
+  playback_rate?: number;
+  sampled_at_ms?: number;
 }
 
 export interface TrackColorTheme {

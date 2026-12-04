@@ -684,4 +684,45 @@
   .notch-tool-shared-icon-alt .notch-focus-celebration i { animation: none !important; }
 }
 
-.notch-tool-badge--files { background:linear-gradient(145deg,#449eff,#1766dc); color:white; }
+
+
+.notch-drop-active > .notch-content-clip { display: none; }
+.notch-drop-receipt {
+  position: relative;
+  box-sizing: border-box;
+  height: 100%;
+  max-width: 100%;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 7px;
+  padding: 0 11px;
+  color: #f2f7f6;
+}
+.notch-drop-receipt > span {
+  display: grid;
+  place-items: center;
+  flex: 0 0 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #94dfbf24;
+  color: #a5e6c7;
+}
+.notch-tool-badge--files {
+  background: linear-gradient(145deg, #449eff, #1766dc);
+  color: white;
+}
+.notch-drop-receipt > div { min-width: 0; }
+.notch-drop-receipt strong, .notch-drop-receipt small {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.notch-drop-receipt strong { font-size: 12px; }
+.notch-drop-receipt small { color: #bdc7c5; font-size: 10px; }
+.notch-capture-split { grid-template-columns: minmax(0, 38%) minmax(0, 1fr); }
+.notch-capture-capsules { background: transparent; border-color: transparent; padding-left: 0; }
+.notch-capture-capsule--active { box-shadow: inset 2px 0 #9bd8c1; }
+.notch-capture-detail { background: linear-gradient(135deg, #9bd8c110, #ffffff06); }

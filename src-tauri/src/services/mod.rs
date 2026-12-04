@@ -1,6 +1,7 @@
 pub mod bluetooth;
 pub mod activity;
 pub mod media_host;
+mod vlc;
 pub mod audio_levels;
 pub mod pip_attention;
 pub mod system_metrics;

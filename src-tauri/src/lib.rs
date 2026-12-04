@@ -46,6 +46,7 @@ pub fn run() {
             commands::media::media_focus_app,
             commands::media::get_media_session_info,
             commands::metrics::get_system_metrics,
+            commands::metrics::get_power_status,
             commands::bluetooth::get_bluetooth_devices,
             commands::system::is_speaker_muted,
             commands::system::set_microphone_muted,

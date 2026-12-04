@@ -2,7 +2,7 @@ import { notchStorage } from "../services/notchStorage.ts";
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { Volume2, VolumeX } from "lucide-react";
-import { useSystemMetrics } from "../hooks/useSystemMetrics";
+import { usePowerStatus, useSystemMetrics } from "../hooks/useSystemMetrics";
 import { getMediaPlaybackPosition, useMediaProgress, useMediaSession } from "../hooks/useMediaSession";
 import { useBluetooth } from "../hooks/useBluetooth";
 import { useOSDEvents } from "../hooks/useOSDEvents";
@@ -51,24 +51,27 @@ function handleArtworkError(event: React.SyntheticEvent<HTMLImageElement>, fallb
 
 const MediaScrubber: React.FC<{
   active: boolean;
-  durationSec: number;
+  canSeek: boolean;
   onSeek: (seconds: number) => void;
-}> = ({ active, durationSec, onSeek }) => {
+}> = ({ active, canSeek, onSeek }) => {
   const progress = useMediaProgress(active);
-  const duration = progress.durationSec > 0 ? progress.durationSec : durationSec;
-  const currentSec = duration > 0
-    ? Math.min(duration, Math.max(0, progress.currentSec || 0))
-    : Math.max(0, progress.currentSec || 0);
+  const duration = progress.durationSec;
+  const enabled = active && canSeek && duration > 0;
+  const [preview, setPreview] = useState<number | null>(null);
+  const dragging = useRef(false);
+  const positionVisible = progress.hasPosition || preview !== null;
+  const currentSec = Math.min(duration, Math.max(0, preview ?? progress.currentSec));
   const trackRef = useRef<HTMLDivElement>(null);
   const paintProgress = useCallback(() => {
-    const ratio = duration > 0 ? Math.min(1, Math.max(0, getMediaPlaybackPosition() / duration)) : 0;
+    const position = preview ?? getMediaPlaybackPosition();
+    const ratio = duration > 0 ? Math.min(1, Math.max(0, position / duration)) : 0;
     trackRef.current?.style.setProperty("--media-progress", String(ratio));
-  }, [duration]);
+  }, [duration, preview]);
 
   // Paint seeks/pauses before the browser displays the next frame.
   useLayoutEffect(() => { if (active) paintProgress(); }, [paintProgress, progress.progressPercent, progress.isPlaying, active]);
   useEffect(() => {
-    if (!active || !progress.isPlaying || duration <= 0) return;
+    if (!active || !progress.isPlaying || duration <= 0 || preview !== null) return;
     let frame = 0;
     const tick = () => {
       paintProgress();
@@ -76,25 +79,57 @@ const MediaScrubber: React.FC<{
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [active, progress.isPlaying, duration, paintProgress]);
+  }, [active, progress.isPlaying, duration, paintProgress, preview]);
 
-  const handleClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
-    e.stopPropagation();
-    if (duration <= 0) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const clickX = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
-    const ratio = rect.width > 0 ? clickX / rect.width : 0;
-    onSeek(Math.round(ratio * duration));
-  }, [duration, onSeek]);
+  const endDrag = () => {
+    dragging.current = false;
+    setPreview(null);
+  };
+  useEffect(() => {
+    if (!enabled) endDrag();
+  }, [enabled]);
+
+  if (duration <= 0) {
+    return (
+      <div className="notch-card-scrubber-row">
+        {progress.hasPosition && <span className="notch-time-label">{formatTime(progress.currentSec)}</span>}
+        <span className="notch-time-note">{progress.hasPosition ? "Duration unavailable" : "Playback timing unavailable"}</span>
+      </div>
+    );
+  }
 
   return (
     <div className="notch-card-scrubber-row">
-      <span className="notch-time-label">{formatTime(currentSec)}</span>
-      <div ref={trackRef} className="notch-scrubber-track notch-scrubber-track--continuous" onClick={handleClick}>
+      <span className="notch-time-label">{positionVisible ? formatTime(currentSec) : "—"}</span>
+      <div ref={trackRef} className="notch-scrubber-track notch-scrubber-track--continuous" data-seekable={enabled}
+        data-position-known={positionVisible}>
         <div className="notch-scrubber-fill" />
         <div className="notch-scrubber-marker">
           <div className="notch-scrubber-thumb" />
         </div>
+        <input type="range" className="notch-seek-input" aria-label="Playback position"
+          aria-valuetext={positionVisible ? `${formatTime(currentSec)} of ${formatTime(duration)}` : "Position unavailable"}
+          disabled={!enabled} min={0} max={duration} step={duration < 1 ? duration / 100 : 1}
+          value={duration < 1 ? currentSec : Math.floor(currentSec)}
+          onPointerDown={(event) => {
+            if (!event.isPrimary || event.button !== 0) return;
+            dragging.current = true;
+            setPreview(event.currentTarget.valueAsNumber);
+            event.currentTarget.setPointerCapture(event.pointerId);
+          }}
+          onChange={(event) => {
+            const seconds = event.currentTarget.valueAsNumber;
+            if (dragging.current) setPreview(seconds);
+            else onSeek(seconds);
+          }}
+          onPointerUp={(event) => {
+            if (!event.isPrimary || !dragging.current) return;
+            onSeek(event.currentTarget.valueAsNumber);
+            endDrag();
+          }}
+          onLostPointerCapture={endDrag} onPointerCancel={endDrag}
+          onClick={(event) => event.stopPropagation()}
+        />
       </div>
       <span className="notch-time-label">{formatTime(duration)}</span>
     </div>
@@ -213,9 +248,8 @@ export const DynamicNotch: React.FC = () => {
 
   // Core expanded-card state (persistent, user-invoked)
   const [expandedType, setExpandedType] = useState<ExpandedCard | null>(null);
-  const systemMetrics = useSystemMetrics(true, expandedType === "settings" ? 2000 : 5000);
-  const batteryPercent = systemMetrics?.battery_percent ?? 100;
-  const isCharging = Boolean(systemMetrics?.is_charging);
+  const systemMetrics = useSystemMetrics(expandedType === "settings");
+  const { battery_percent: batteryPercent, is_charging: isCharging } = usePowerStatus();
 
   const { activeDevice: activeBtDevice, isConnected: isBtConnected } = useBluetooth();
 
@@ -246,7 +280,6 @@ export const DynamicNotch: React.FC = () => {
     cancelTimer,
     showDownload,
     dismissDownload,
-    showNotification,
     dismissOSD,
     formatTimer,
   } = useOSDEvents();
@@ -265,7 +298,14 @@ export const DynamicNotch: React.FC = () => {
   const previousHomeCard = useRef<HomeCard | null>(null);
   const focusTimer = useFocusTimer();
   const [hubFiles, setHubFiles] = useState<File[] | null>(null);
-  const openHub = (files: File[] = []) => {
+  const [dropReceipt, setDropReceipt] = useState<{ destination: string; detail: string } | null>(null);
+  useEffect(() => {
+    if (!dropReceipt) return;
+    const timer = window.setTimeout(() => setDropReceipt(null), 2000);
+    return () => window.clearTimeout(timer);
+  }, [dropReceipt]);
+  const openHub = (files: File[]) => {
+    setDropReceipt(null);
     clearSurfaceTimers();
     setIsHoverExpanded(false);
     setExpandedType("files");
@@ -951,7 +991,7 @@ export const DynamicNotch: React.FC = () => {
   const toolExpanded = expandedType === "calendar" || expandedType === "focus" || expandedType === "capture" || expandedType === "files";
 
   const surfaceKey = expandedType ?? (showingOSD ? `osd-${activeOSD}` : compactTool ? `compact-${compactTool}` : showMultiSplit ? `split-${splitViewMode}` : showDualSplit ? "split-idle" : showMediaCompact ? "activity" : "compact");
-  const surfaceClass = expandedType === "media" ? "dynamic-notch--expanded"
+  const surfaceClass = dropReceipt ? "dynamic-notch--osd dynamic-notch--notification notch-drop-active" : expandedType === "media" ? "dynamic-notch--expanded"
     : expandedType === "calendar" ? "dynamic-notch--ios-active dynamic-notch--calendar"
     : expandedType === "settings" ? "dynamic-notch--ios-active"
     : expandedType === "bluetooth" ? "dynamic-notch--bluetooth-expanded"
@@ -1011,22 +1051,9 @@ export const DynamicNotch: React.FC = () => {
           event.preventDefault();
           event.stopPropagation();
           if (!capture.saveText(dropped)) return;
-          if (expandedType !== "capture") {
-            if (isHoverExpanded) {
-              setIsHoverExpanded(false);
-              setExpandedType(null);
-            }
-            if (expandedType === null || isHoverExpanded) {
-              const preview = dropped.trim().replace(/\s+/g, " ");
-              showNotification({
-                id: crypto.randomUUID(),
-                app: "Quick Capture",
-                appIcon: "+",
-                title: "Saved to Quick Capture",
-                body: preview,
-              }, 2200);
-            }
-          }
+          clearSurfaceTimers();
+          openCompactTool("capture");
+          setDropReceipt({ destination: "Quick Capture", detail: dropped.trim().replace(/\s+/g, " ") });
         }}
         onPointerDownCapture={(event) => { setCompanionReady(false); pageSwipe.down(event); }}
         onPointerMoveCapture={pageSwipe.move}
@@ -1090,6 +1117,9 @@ export const DynamicNotch: React.FC = () => {
           {renderLightBorder()}
           {renderNotchBgCover(showMediaSurface, true)}
           <div className="notch-pip-power-bg" data-active={pipPowerFlash} aria-hidden="true" />
+          {dropReceipt && <div className="notch-drop-receipt" role="status">
+            <span aria-hidden="true">&#10003;</span><div><strong>Saved to {dropReceipt.destination}</strong><small>{dropReceipt.detail}</small></div>
+          </div>}
           <NotchContent
             stateKey={showMediaSurface ? "media" : sharedTool ? `tool-${sharedTool}` : surfaceKey}
             sharedMedia={showMediaSurface}
@@ -1114,7 +1144,6 @@ export const DynamicNotch: React.FC = () => {
             capture={capture}
             expanded={toolExpanded}
             volume={!toolExpanded && volumeFeedbackVisible ? inlineVolumePct : null}
-            onNavigate={navigatePage}
           />
         )}
         {sharedTool === "calendar" && (
@@ -1181,7 +1210,8 @@ export const DynamicNotch: React.FC = () => {
                 </div>
               </div>
               <div className="notch-media-details" inert={!mediaExpanded} aria-hidden={!mediaExpanded}>
-              <MediaScrubber active={mediaExpanded} durationSec={activeDuration} onSeek={seekTrack} />
+              <MediaScrubber key={JSON.stringify([liveMedia?.session_id, activeTitle, activeArtist])}
+                active={mediaExpanded} canSeek={liveMedia?.can_seek !== false} onSeek={seekTrack} />
               <div className="notch-card-controls-row">
                 <button type="button" className="notch-btn-icon" onClick={focusMediaApp} aria-label="Open Playing App">
                   <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
@@ -1194,8 +1224,14 @@ export const DynamicNotch: React.FC = () => {
                     <path d="M22 5.5a1.2 1.2 0 0 0-1.85-.98L13.3 9.7a1.2 1.2 0 0 0 0 1.96l6.85 5.18A1.2 1.2 0 0 0 22 15.86V5.5zm-11 0a1.2 1.2 0 0 0-1.85-.98L2.3 9.7a1.2 1.2 0 0 0 0 1.96l6.85 5.18A1.2 1.2 0 0 0 11 15.86V5.5z" />
                   </svg>
                 </button>
-                <button type="button" className="notch-btn-icon notch-btn-icon--play" onClick={handleTogglePlay} aria-label={activeIsPlaying ? "Pause" : "Play"}>
-                  {activeIsPlaying ? (
+                <button type="button" className="notch-btn-icon notch-btn-icon--play" onClick={handleTogglePlay}
+                  disabled={liveMedia?.can_toggle_play_pause === false}
+                  aria-label={liveMedia?.playback_state_known === false ? "Play or pause" : activeIsPlaying ? "Pause" : "Play"}>
+                  {liveMedia?.playback_state_known === false ? (
+                    <svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor" aria-hidden="true">
+                      <path d="M3 4.5v15l10-7.5zM15 5h2.5v14H15zm4.5 0H22v14h-2.5z" />
+                    </svg>
+                  ) : activeIsPlaying ? (
                     <svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor">
                       <rect x="5.5" y="3.5" width="4.5" height="17" rx="1.8" /><rect x="14" y="3.5" width="4.5" height="17" rx="1.8" />
                     </svg>

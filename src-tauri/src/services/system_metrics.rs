@@ -202,6 +202,26 @@ static METRICS_CACHE: Mutex<MetricsCache> = Mutex::new(MetricsCache {
     cached_metrics: None,
 });
 
+#[derive(serde::Serialize)]
+pub struct PowerStatus {
+    battery_percent: u8,
+    is_charging: bool,
+    has_battery: bool,
+}
+
+pub fn get_power_status() -> PowerStatus {
+    let mut status = SYSTEM_POWER_STATUS::default();
+    let has_battery = unsafe { GetSystemPowerStatus(&mut status).is_ok() }
+        && status.BatteryFlag != 128
+        && status.BatteryLifePercent != 255;
+
+    PowerStatus {
+        battery_percent: if has_battery { status.BatteryLifePercent } else { 100 },
+        is_charging: status.ACLineStatus == 1,
+        has_battery,
+    }
+}
+
 pub fn get_system_metrics() -> SystemMetrics {
     let now = Instant::now();
 
@@ -219,18 +239,7 @@ pub fn get_system_metrics() -> SystemMetrics {
     let start_time = APP_START_TIME.get_or_init(Instant::now);
     let uptime_seconds = start_time.elapsed().as_secs();
 
-    let mut status = SYSTEM_POWER_STATUS::default();
-    let has_battery = unsafe { GetSystemPowerStatus(&mut status).is_ok() }
-        && status.BatteryFlag != 128
-        && status.BatteryLifePercent != 255;
-
-    let battery_percent = if has_battery {
-        status.BatteryLifePercent
-    } else {
-        100
-    };
-
-    let is_charging = status.ACLineStatus == 1;
+    let PowerStatus { battery_percent, is_charging, has_battery } = get_power_status();
 
     let mut mem = MEMORYSTATUSEX {
         dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,

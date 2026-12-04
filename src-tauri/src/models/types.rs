@@ -26,13 +26,21 @@ pub struct SystemMetrics {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MediaSessionInfo {
+    pub session_id: String,
     pub title: String,
     pub artist: String,
     pub album_title: Option<String>,
     pub is_playing: bool,
+    pub playback_state_known: bool,
+    pub can_toggle_play_pause: bool,
+    pub can_seek: bool,
+    pub playback_rate: f64,
+    pub sampled_at_ms: u64,
     pub duration_sec: u64,
     pub current_sec: u64,
     pub album_art_base64: Option<String>,
+    #[serde(default)]
+    pub fallback_art_base64: Option<String>,
     #[serde(default)]
     pub position_ms: Option<u64>,
     #[serde(default)]

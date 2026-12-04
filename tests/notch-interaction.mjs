@@ -28,13 +28,22 @@ async function setup({ style = "island", media = false, mediaBg = "plain", media
     let mediaPlaying = true;
     let autoStart = false;
     const position = () => mediaPosition + (mediaPlaying ? (performance.now() - mediaAnchor) / 1000 : 0);
+    const mediaSample = (seconds = position()) => ({
+      session_id: "test-player", title: mediaTitle, artist: "Test Artist", is_playing: mediaPlaying,
+      can_seek: true, can_toggle_play_pause: true, current_sec: Math.floor(seconds), duration_sec: 240,
+      album_art_base64: "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48"><rect width="48" height="48" fill="#24708b"/></svg>'),
+    });
     window.isTauri = true;
     window.__regions = [];
     window.__settingsCommands = [];
     window.__volumeSteps = [];
+    window.__seeks = [];
+    window.__seekDelayMs = 0;
+    window.__settledSeeks = 0;
     window.__bluetoothReads = 0;
     window.__pipAttention = { pointer: { x: 220, y: 170 }, caret: null, origin: { x: 0, y: 0 } };
     window.__emit = (event, payload) => (events.get(event) ?? []).forEach((handler) => callbacks.get(handler)?.({ event, payload }));
+    window.__reportMediaPosition = (seconds) => window.__emit("media-session-updated", mediaSample(seconds));
     window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
     window.__TAURI_INTERNALS__ = {
       transformCallback(callback) { callbacks.set(++id, callback); return id; },
@@ -82,17 +91,18 @@ async function setup({ style = "island", media = false, mediaBg = "plain", media
           mediaPlaying = !mediaPlaying;
         }
         if (command === "media_seek") {
+          window.__seeks.push(args);
+          if (window.__seekDelayMs) await new Promise((resolve) => setTimeout(resolve, window.__seekDelayMs));
           mediaPosition = args.positionSec;
           mediaAnchor = performance.now();
+          window.__settledSeeks++;
         }
         if (command === "get_bluetooth_devices") {
           window.__bluetoothReads++;
           return bluetooth ? [{ id: "headphones", name: "Studio Headphones", connected: true, battery_percent: 86 }] : [];
         }
-        if (command === "get_media_session_info") return media ? {
-          title: mediaTitle, artist: "Test Artist", is_playing: mediaPlaying, current_sec: Math.floor(position()), duration_sec: 240,
-          album_art_base64: "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48"><rect width="48" height="48" fill="#24708b"/></svg>'),
-        } : null;
+        if (command === "get_media_session_info") return media ? window.__mediaSessionOverride ?? mediaSample() : null;
+        if (command === "get_power_status") return { battery_percent: 100, has_battery: true, is_charging: true };
         if (command === "get_system_metrics") return {
           cpu_percent: 12, ram_percent: 45, used_ram_mb: 7372, total_ram_mb: 16384, battery_percent: 100, has_battery: true, is_charging: true,
           net_recv_speed_bps: 2800000, net_sent_speed_bps: 9200, net_recv_formatted: "2.8 MB/s", net_sent_formatted: "9.2 KB/s", net_type: "wifi",
@@ -188,7 +198,7 @@ async function openToolsFromHome(page) {
   await verifyPageSlide(page, ".notch-focus-card", () => page.getByRole("button", { name: "Tools", exact: true }).click());
 }
 
-try {
+async function testNotchInteractions() {
   for (const style of ["notch", "island"]) {
     const toolsPage = await setup({ style, media: style === "island", mediaBg: "tint" });
     const p = toolsPage.page;
@@ -719,12 +729,17 @@ try {
   await reducedMedia.context.close();
   console.log("reduced motion media: immediate cover and controls passed");
 
+}
+
+try {
+  if (!process.argv.includes("--media")) await testNotchInteractions();
   for (const reducedMotion of ["no-preference", "reduce"]) {
     const clock = await setup({ media: true, mediaTitle: "Darshana", reducedMotion });
     const p = clock.page;
     await p.locator(".notch-surface").click();
     await p.waitForTimeout(600);
     const sampleClock = (ms) => p.evaluate((duration) => new Promise(resolve => {
+      const rail = document.querySelector(".notch-scrubber-track");
       const fill = document.querySelector(".notch-scrubber-fill");
       const thumb = document.querySelector(".notch-scrubber-thumb");
       const frames = [];
@@ -732,7 +747,7 @@ try {
       const sample = () => {
         const trailEnd = fill.getBoundingClientRect().right;
         const marker = thumb.getBoundingClientRect();
-        frames.push({ time: performance.now(), ratio: new DOMMatrix(getComputedStyle(fill).transform).a,
+        frames.push({ time: performance.now(), ratio: Number(rail.style.getPropertyValue("--media-progress")),
           gap: Math.abs(trailEnd - (marker.left + marker.right) / 2) });
         if (performance.now() - started < duration) requestAnimationFrame(sample);
         else resolve(frames);
@@ -750,12 +765,70 @@ try {
     const paused = await sampleClock(400);
     assert(paused.every(frame => Math.abs(frame.ratio - paused[0].ratio) < 0.000001), "pause must freeze the timeline");
     const track = await p.locator(".notch-scrubber-track").boundingBox();
+    await p.evaluate(() => { window.__seekDelayMs = 300; });
     await p.mouse.click(track.x + track.width * 0.7, track.y + track.height / 2);
-    const sought = await sampleClock(100);
-    assert(Math.abs(sought[0].ratio - 0.7) < 0.005, "paused seek must update immediately");
+    await p.evaluate(() => window.__reportMediaPosition(91));
+    const sought = await sampleClock(420);
+    assert(sought.every((frame) => Math.abs(frame.ratio - 0.7) < 0.005), "a seek must hold its target while the player still reports the old position");
+    await p.waitForFunction(() => window.__settledSeeks === 1);
+    await p.evaluate(() => { window.__seekDelayMs = 0; });
+    const slider = p.getByRole("slider", { name: "Playback position" });
+    await p.mouse.move(track.x + track.width * 0.7, track.y + track.height / 2);
+    await p.mouse.down();
+    await p.mouse.move(track.x + track.width * 0.8, track.y + track.height / 2, { steps: 8 });
+    assert.equal(await p.evaluate(() => window.__seeks.length), 1, "drag previews must not send seeks");
+    await p.mouse.up();
+    const drag = await p.evaluate(() => window.__seeks.at(-1));
+    assert.equal(drag.sessionId, "test-player");
+    assert(Math.abs(drag.positionSec - 192) <= 2);
+    await slider.press("ArrowRight");
+    assert.equal(await p.evaluate(() => window.__seeks.at(-1).positionSec), drag.positionSec + 1);
     await p.getByRole("button", { name: "Play", exact: true }).click();
     const resumed = await sampleClock(500);
     assert(resumed.at(-1).ratio > sought[0].ratio, "resume must advance from the seek position");
+    await p.evaluate(() => { window.__seekDelayMs = 240; });
+    await p.mouse.click(track.x + track.width * 0.45, track.y + track.height / 2);
+    await p.waitForFunction(() => window.__seeks.length === 4);
+    await p.mouse.click(track.x + track.width * 0.58, track.y + track.height / 2);
+    await p.evaluate(() => window.__reportMediaPosition(108));
+    const latest = await sampleClock(540);
+    assert(latest.every(({ ratio }, index) => ratio >= 0.575 && ratio < 0.59
+      && (index === 0 || ratio >= latest[index - 1].ratio)), "rapid seeks must keep the latest target and continue forward while playing");
+    await p.waitForFunction(() => window.__settledSeeks === 5);
+    if (output) await p.screenshot({ path: `${output}/media-progress-${reducedMotion}.png`, clip: { x: 430, y: 0, width: 420, height: 180 } });
+
+    await p.evaluate(() => window.__emit("media-session-updated", {
+      session_id: "test-player", title: "Darshana", artist: "Test Artist", is_playing: true,
+      duration_sec: 0, current_sec: 0, can_seek: false, can_toggle_play_pause: false,
+      position_ms: null, duration_ms: null,
+    }));
+    const timeLabels = p.locator(".notch-card-scrubber-row .notch-time-label");
+    await p.waitForFunction(() => document.querySelector(".notch-seek-input")?.disabled);
+    assert.equal(await timeLabels.last().textContent(), "4:00", "an incomplete update must keep the track's last valid duration");
+    assert((await sampleClock(80)).every(({ ratio }) => ratio >= 0.575), "an absent position must not clear existing progress");
+
+    const reportTimeline = (extra) => p.evaluate((extra) => {
+      const snapshot = {
+        session_id: "stream", title: "Live stream", artist: "Test Artist", is_playing: true,
+        duration_sec: 0, current_sec: 0, can_seek: false, can_toggle_play_pause: false,
+        position_ms: null, duration_ms: null, ...extra,
+      };
+      window.__mediaSessionOverride = snapshot;
+      window.__emit("media-session-updated", snapshot);
+    }, extra);
+    await reportTimeline({});
+    await p.getByText("Playback timing unavailable", { exact: true }).waitFor();
+    assert.equal(await p.locator(".notch-seek-input").count(), 0, "a stream without timing must not show a dead scrubber");
+    assert(await p.getByRole("button", { name: "Pause", exact: true }).isDisabled());
+
+    await reportTimeline({ position_ms: 80_000 });
+    await p.getByText("Duration unavailable", { exact: true }).waitFor();
+    assert.equal(await timeLabels.first().textContent(), "1:20");
+    await p.getByText("1:21", { exact: true }).waitFor();
+    await reportTimeline({ position_ms: 82_000, duration_ms: 2_203_000 });
+    await p.getByText("36:43", { exact: true }).waitFor();
+    assert(await p.locator(".notch-seek-input").isDisabled());
+    assert(await p.locator(".notch-scrubber-thumb").isVisible(), "read-only timelines must still display progress");
     assert.deepEqual(clock.errors, []);
     await clock.context.close();
     console.log(`media timeline (${reducedMotion}): continuous clock, pause, seek and resume passed`);

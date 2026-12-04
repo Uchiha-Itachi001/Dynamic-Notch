@@ -307,6 +307,10 @@ export function FocusCard({
 
 function summarizeCapture(text: string): { title: string; subtitle: string } {
   const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  try {
+    const url = new URL(text.trim());
+    if (/^https?:$/.test(url.protocol)) return { title: url.hostname, subtitle: url.pathname === "/" ? "Web link" : url.pathname };
+  } catch { /* Plain text capture. */ }
   const title = lines[0] || "Empty capture";
   const subtitle = lines[1] || `${text.length} chars`;
   return { title, subtitle };
@@ -316,22 +320,21 @@ export function CaptureCard({
   capture,
   expanded = true,
   volume = null,
-  onNavigate,
 }: {
   capture: QuickCaptureState;
   expanded?: boolean;
   volume?: number | null;
-  onNavigate: (page: ToolPage) => void;
 }) {
-  const [showSaved, setShowSaved] = useState(false);
+  const [showSaved, setShowSaved] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const copiedTimerRef = useRef<number | null>(null);
   const activeNote = capture.notes.find((note) => note.id === selectedId) ?? capture.notes[0] ?? null;
 
   useEffect(() => {
-    if (!expanded) setShowSaved(false);
-  }, [expanded]);
+    setShowSaved(true);
+    setSelectedId(null);
+  }, [expanded, capture.notes[0]?.id]);
 
   useEffect(() => () => {
     if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
@@ -346,13 +349,10 @@ export function CaptureCard({
   };
 
   const savedActions = showSaved ? (
-    <div className="notch-capture-top-actions">
-      <button type="button" className="notch-tool-nav-button notch-tool-nav-button--accent" onClick={() => setShowSaved(false)} aria-label="Write capture">
-        <NotebookPen size={11} />
-        <span>Write</span>
-      </button>
-      <span className="notch-capture-count">{capture.notes.length} saved</span>
-    </div>
+    <button type="button" className="notch-tool-nav-button notch-tool-nav-button--accent"
+      onClick={() => setShowSaved(false)} aria-label="New capture" title="New capture">
+      <NotebookPen size={14} />
+    </button>
   ) : undefined;
 
   return (
@@ -361,9 +361,7 @@ export function CaptureCard({
       expanded={expanded}
       volume={volume}
       compactText="Quick capture"
-      hideBadgeExpanded={showSaved}
-      expandedLeft={savedActions}
-      headerNav={<ToolNav page="capture" onNavigate={onNavigate} />}
+      headerNav={savedActions}
     >
       {showSaved ? (
         <div className="notch-capture-split" data-volume-gesture-ignore>

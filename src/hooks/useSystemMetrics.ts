@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { SystemMetrics } from "../types";
-import { tauriBridge } from "../services/tauriBridge";
+import { tauriBridge, type PowerStatus } from "../services/tauriBridge";
 
 const DEFAULT_METRICS: SystemMetrics = {
   ram_percent: 42,
@@ -97,6 +97,7 @@ export function useSystemMetrics(enabled: boolean = true, intervalMs: number = 2
   useEffect(() => {
     if (!enabled) return;
 
+    setMetrics(currentMetrics);
     listeners.set(setMetrics, intervalMs);
     syncPolling();
 
@@ -107,4 +108,31 @@ export function useSystemMetrics(enabled: boolean = true, intervalMs: number = 2
   }, [enabled, intervalMs]);
 
   return metrics;
+}
+
+export function usePowerStatus(): PowerStatus {
+  const [status, setStatus] = useState<PowerStatus>(DEFAULT_METRICS);
+
+  useEffect(() => {
+    let disposed = false;
+    let timer: number;
+    const poll = async () => {
+      try {
+        const next = await tauriBridge.getPowerStatus();
+        if (!disposed) setStatus((previous) => previous.battery_percent === next.battery_percent
+          && previous.is_charging === next.is_charging && previous.has_battery === next.has_battery ? previous : next);
+      } catch (error) {
+        if (!disposed) console.error("Could not read power status:", error);
+      } finally {
+        if (!disposed) timer = window.setTimeout(poll, 5000);
+      }
+    };
+    void poll();
+    return () => {
+      disposed = true;
+      window.clearTimeout(timer);
+    };
+  }, []);
+
+  return status;
 }

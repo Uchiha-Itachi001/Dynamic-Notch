@@ -151,7 +151,7 @@ export function SettingsWindow() {
       {/* ── Left Sidebar ────────────────────────────────────────── */}
       <aside className="settings-sidebar">
         <div className="settings-sidebar-header">
-          <img className="settings-app-logo" src="/app-icon.png" alt="" />
+          <img className="settings-app-logo" src="/icon.png" alt="" />
           <div className="settings-app-meta">
             <span className="settings-app-title">Notch Settings</span>
             <span className="settings-app-version">Version {version}</span>

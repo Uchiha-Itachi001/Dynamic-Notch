@@ -14,6 +14,8 @@ export interface NotchRegion {
 
 export interface DesktopPoint { x: number; y: number }
 
+export type PowerStatus = Pick<SystemMetrics, "battery_percent" | "is_charging" | "has_battery">;
+
 export interface PipAttentionSample {
   pointer: DesktopPoint;
   pointerIdleMs?: number;
@@ -37,14 +39,8 @@ export const tauriBridge = {
     listen<number[]>("audio-output-bands", (event) => callback(event.payload)),
 
   // Media controls
-  getMediaSessionInfo: async (): Promise<MediaSessionInfo | null> => {
-    try {
-      return await invoke<MediaSessionInfo | null>("get_media_session_info");
-    } catch (e) {
-      console.error("getMediaSessionInfo error:", e);
-      return null;
-    }
-  },
+  getMediaSessionInfo: (): Promise<MediaSessionInfo | null> =>
+    invoke("get_media_session_info"),
 
   onMediaSessionUpdated: (callback: (session: MediaSessionInfo | null) => void): Promise<UnlistenFn> => {
     return listen<MediaSessionInfo | null>("media-session-updated", (event) => {
@@ -52,29 +48,14 @@ export const tauriBridge = {
     });
   },
 
-  toggleMediaPlayPause: async (): Promise<void> => {
-    try {
-      await invoke("media_toggle_play_pause");
-    } catch (e) {
-      console.error("mediaTogglePlayPause error:", e);
-    }
-  },
+  toggleMediaPlayPause: (sessionId?: string): Promise<void> =>
+    invoke("media_toggle_play_pause", { sessionId }),
 
-  mediaNextTrack: async (): Promise<void> => {
-    try {
-      await invoke("media_next_track");
-    } catch (e) {
-      console.error("mediaNextTrack error:", e);
-    }
-  },
+  mediaNextTrack: (sessionId?: string): Promise<void> =>
+    invoke("media_next_track", { sessionId }),
 
-  mediaPrevTrack: async (): Promise<void> => {
-    try {
-      await invoke("media_prev_track");
-    } catch (e) {
-      console.error("mediaPrevTrack error:", e);
-    }
-  },
+  mediaPrevTrack: (sessionId?: string): Promise<void> =>
+    invoke("media_prev_track", { sessionId }),
 
   mediaVolumeUp: async (): Promise<void> => {
     try {
@@ -100,13 +81,8 @@ export const tauriBridge = {
     }
   },
 
-  mediaSeek: async (positionSec: number): Promise<void> => {
-    try {
-      await invoke("media_seek", { positionSec });
-    } catch (e) {
-      console.error("mediaSeek error:", e);
-    }
-  },
+  mediaSeek: (positionSec: number, sessionId?: string): Promise<void> =>
+    invoke("media_seek", { positionSec, sessionId }),
 
   focusMediaApp: async (): Promise<void> => {
     try {
@@ -117,6 +93,8 @@ export const tauriBridge = {
   },
 
   // System metrics
+  getPowerStatus: (): Promise<PowerStatus> => invoke("get_power_status"),
+
   getSystemMetrics: async (): Promise<SystemMetrics> => {
     try {
       return await invoke<SystemMetrics>("get_system_metrics");

@@ -413,9 +413,14 @@ export default function Shortcuts({ initialFiles }: { initialFiles: File[] | nul
           if (old) locate("");
         } catch (error) { errors.push(String(error)); }
       }
-      if (active) setMessage(errors[0] ?? "");
+      if (active) {
+        setMessage(errors[0] ?? "");
+        if (!errors.length && payload.length) {
+          setFilter("All");
+        }
+      }
     });
-    Promise.all([token, listener]).then(() => { if (active) setReady(true); }).catch(error => { if (active) setMessage(String(error)); });
+    Promise.all([token, listener]).then(() => { if (active) setReady(true); }).catch(error => { if (active) { setMessage(String(error)); } });
     return () => { active = false; void token.then(token => invoke("stop_shortcut_drop", { token })).catch(() => {}); void listener.then(stop => stop()).catch(() => {}); };
   }, []);
 
