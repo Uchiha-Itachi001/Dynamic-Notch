@@ -3,7 +3,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 use tauri::{AppHandle, Emitter};
 use super::notch_geometry::{NotchRegion, polygon_contains};
-use windows::Win32::Foundation::{HANDLE, HWND, POINT};
+use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMNCRP_DISABLED,
     DWMWA_NCRENDERING_POLICY, DWMWA_TRANSITIONS_FORCEDISABLED,
@@ -14,9 +14,9 @@ use windows::Win32::System::SystemServices::{GUID_ACDC_POWER_SOURCE, GUID_BATTER
 use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_SHIFT, VK_LBUTTON, VK_RBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetWindowLongW, SetWindowLongW, SetWindowPos, SetWindowTextW, ShowWindow,
+    GetCursorPos, GetWindowLongW, PostMessageW, SetWindowLongW, SetWindowPos, SetWindowTextW, ShowWindow,
     GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-    DEVICE_NOTIFY_WINDOW_HANDLE, PBT_APMPOWERSTATUSCHANGE, PBT_POWERSETTINGCHANGE, WM_NCDESTROY, WM_POWERBROADCAST,
+    DEVICE_NOTIFY_WINDOW_HANDLE, PBT_APMPOWERSTATUSCHANGE, PBT_POWERSETTINGCHANGE, WM_APP, WM_NCDESTROY, WM_POWERBROADCAST,
     SW_HIDE, SW_SHOWNOACTIVATE,
     WS_BORDER, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_MAXIMIZEBOX,
     WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME, WS_VISIBLE,
@@ -45,7 +45,10 @@ struct SurfaceGeometry {
 }
 
 static NOTCH_REGIONS: Mutex<Vec<SurfaceGeometry>> = Mutex::new(Vec::new());
-static REGION_UPDATE_LOCK: Mutex<()> = Mutex::new(());
+const WM_UPDATE_NOTCH_WINDOW: u32 = WM_APP + 0x3a;
+static WINDOW_UPDATE_PENDING: AtomicBool = AtomicBool::new(false);
+static WINDOW_HIDDEN_FOR_FULLSCREEN: AtomicBool = AtomicBool::new(false);
+static FALLBACK_DISPATCH: OnceLock<AppHandle> = OnceLock::new();
 static HOVER_WATCHER_ACTIVE: AtomicBool = AtomicBool::new(false);
 static PEEK_VKEY: AtomicU16 = AtomicU16::new(VK_SHIFT.0);
 
@@ -71,6 +74,10 @@ unsafe extern "system" fn notch_subclass_proc(
     refdata: usize,
 ) -> windows::Win32::Foundation::LRESULT {
     match msg {
+        WM_UPDATE_NOTCH_WINDOW => {
+            apply_pending_window_update(hwnd);
+            LRESULT(0)
+        }
         // Prevent Windows DWM from painting non-client caption bar on window focus/activation
         windows::Win32::UI::WindowsAndMessaging::WM_NCACTIVATE => {
             windows::Win32::Foundation::LRESULT(1)
@@ -177,7 +184,7 @@ pub fn init_window(
             ).ok())
             .collect();
         // The subclass releases the context when the window is destroyed.
-        let power = Box::into_raw(Box::new(PowerNotifications { app, subscriptions }));
+        let power = Box::into_raw(Box::new(PowerNotifications { app: app.clone(), subscriptions }));
         if !windows::Win32::UI::Shell::SetWindowSubclass(
             hwnd,
             Some(notch_subclass_proc),
@@ -185,6 +192,7 @@ pub fn init_window(
             power as usize,
         ).as_bool() {
             drop(Box::from_raw(power));
+            let _ = FALLBACK_DISPATCH.set(app);
         }
 
         let _ = SetWindowPos(
@@ -197,7 +205,7 @@ pub fn init_window(
             SWP_FRAMECHANGED | SWP_NOACTIVATE,
         );
 
-        update_region();
+        apply_window_state(hwnd);
     }
 }
 
@@ -217,14 +225,13 @@ pub fn set_regions(regions: Vec<NotchRegion>, scale_factor: f64) -> Result<(), S
     *NOTCH_REGIONS.lock().map_err(|_| "Notch geometry lock unavailable")? = regions.into_iter()
         .map(|region| SurfaceGeometry { region, scale: scale_factor, hit_polygons: OnceLock::new() })
         .collect();
-    update_region();
-    Ok(())
+    queue_window_update()
 }
 
 pub fn set_peek(peek: bool) {
     let prev = IS_PEEK.swap(peek, Ordering::Relaxed);
     if prev != peek {
-        update_region();
+        let _ = queue_window_update();
     }
 }
 
@@ -320,10 +327,7 @@ pub fn set_fullscreen_suppressed(suppressed: bool) {
     let prev = IS_FULLSCREEN_SUPPRESSED.swap(suppressed, Ordering::Relaxed);
     if prev != suppressed {
         super::audio_levels::wake_capture_worker();
-        update_region();
-        if let Some(hwnd) = get_notch_hwnd() {
-            unsafe { let _ = ShowWindow(hwnd, if suppressed { SW_HIDE } else { SW_SHOWNOACTIVATE }); }
-        }
+        let _ = queue_window_update();
     }
 }
 
@@ -349,31 +353,58 @@ pub fn get_notch_monitor() -> Option<(i32, i32, i32, i32)> {
     None
 }
 
-pub fn update_region() {
-    // Serialize watcher and animation updates so a late frame cannot undo Peek.
-    let Ok(_update) = REGION_UPDATE_LOCK.lock() else { return; };
-    let config = NOTCH_CONFIG.lock().ok().and_then(|guard| *guard);
-    let Some(config) = config else { return; };
-    let hwnd = HWND(config.hwnd as *mut _);
-    let hidden = IS_FULLSCREEN_SUPPRESSED.load(Ordering::Relaxed) || IS_PEEK.load(Ordering::Relaxed);
+fn queue_window_update() -> Result<(), String> {
+    let Some(hwnd) = get_notch_hwnd() else { return Ok(()); };
+    if WINDOW_UPDATE_PENDING.swap(true, Ordering::AcqRel) { return Ok(()); }
+
+    // SetWindowRgn sends window messages. Only the HWND's owner may apply the update.
+    let result = if let Some(app) = FALLBACK_DISPATCH.get() {
+        let hwnd_value = hwnd.0 as isize;
+        app.run_on_main_thread(move || apply_pending_window_update(HWND(hwnd_value as *mut _)))
+            .map_err(|error| error.to_string())
+    } else {
+        unsafe { PostMessageW(Some(hwnd), WM_UPDATE_NOTCH_WINDOW, WPARAM(0), LPARAM(0)) }
+            .map_err(|error| error.to_string())
+    };
+    if result.is_err() { WINDOW_UPDATE_PENDING.store(false, Ordering::Release); }
+    result
+}
+
+fn apply_pending_window_update(hwnd: HWND) {
+    // Leave room for changes that arrive while this message is being handled.
+    WINDOW_UPDATE_PENDING.swap(false, Ordering::AcqRel);
+    apply_window_state(hwnd);
+}
+
+fn apply_window_state(hwnd: HWND) {
+    let fullscreen = IS_FULLSCREEN_SUPPRESSED.load(Ordering::Relaxed);
+    let visibility_changed = WINDOW_HIDDEN_FOR_FULLSCREEN.swap(fullscreen, Ordering::Relaxed) != fullscreen;
+    let hidden = fullscreen || IS_PEEK.load(Ordering::Relaxed);
+    let polygons = if hidden {
+        Vec::new()
+    } else {
+        NOTCH_REGIONS.lock().map(|regions| regions.iter()
+            .flat_map(|surface| surface.region.clip_polygons(surface.scale)).collect::<Vec<_>>())
+            .unwrap_or_default()
+    };
+
+    // Do not hold an application mutex while calling into the window procedure.
     unsafe {
+        if visibility_changed && fullscreen { let _ = ShowWindow(hwnd, SW_HIDE); }
         let region = CreateRectRgn(0, 0, 0, 0);
-        if !hidden {
-            if let Ok(regions) = NOTCH_REGIONS.lock() {
-                for surface in regions.iter() {
-                    for polygon in surface.region.clip_polygons(surface.scale) {
-                        let points: Vec<POINT> = polygon.into_iter().map(|(x, y)| POINT { x, y }).collect();
-                        let part = CreatePolygonRgn(&points, ALTERNATE);
-                        let _ = CombineRgn(Some(region), Some(region), Some(part), RGN_OR);
-                        let _ = DeleteObject(part.into());
-                    }
-                }
+        if !region.is_invalid() {
+            for polygon in polygons {
+                let points: Vec<POINT> = polygon.into_iter().map(|(x, y)| POINT { x, y }).collect();
+                let part = CreatePolygonRgn(&points, ALTERNATE);
+                let _ = CombineRgn(Some(region), Some(region), Some(part), RGN_OR);
+                let _ = DeleteObject(part.into());
+            }
+            // SetWindowRgn transfers handle ownership on success.
+            if SetWindowRgn(hwnd, Some(region), true) == 0 {
+                let _ = DeleteObject(region.into());
             }
         }
-        // SetWindowRgn owns the handle on success; free it ourselves on failure.
-        if SetWindowRgn(hwnd, Some(region), true) == 0 {
-            let _ = DeleteObject(region.into());
-        }
+        if visibility_changed && !fullscreen { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
     }
 }
 
@@ -427,7 +458,16 @@ pub fn open_settings_window(app: &AppHandle) -> Result<(), String> {
 mod tests {
     use super::*;
     use windows::Win32::Graphics::Gdi::{GetWindowRgn, PtInRegion, NULLREGION};
-    use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE};
+    use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, PeekMessageW, MSG, PM_REMOVE, WINDOW_EX_STYLE};
+
+    fn apply_posted_update(hwnd: HWND) {
+        let mut message = MSG::default();
+        assert!(unsafe { PeekMessageW(&mut message, Some(hwnd), WM_UPDATE_NOTCH_WINDOW,
+            WM_UPDATE_NOTCH_WINDOW, PM_REMOVE) }.as_bool());
+        apply_pending_window_update(hwnd);
+        assert!(!unsafe { PeekMessageW(&mut message, Some(hwnd), WM_UPDATE_NOTCH_WINDOW,
+            WM_UPDATE_NOTCH_WINDOW, PM_REMOVE) }.as_bool(), "redundant geometry updates should coalesce");
+    }
 
     #[test]
     fn native_region_stays_local_and_peek_works_while_expanded() {
@@ -445,6 +485,7 @@ mod tests {
                 top_radius: 22.0, bottom_radius: 22.0, ear_size: 0.0 };
             set_regions(vec![surface.clone()], 1.5).unwrap();
             set_expanded(true);
+            apply_posted_update(hwnd);
             let snapshot = CreateRectRgn(0, 0, 0, 0);
             GetWindowRgn(hwnd, snapshot);
             assert!(PtInRegion(snapshot, 960, 60).as_bool());
@@ -453,12 +494,25 @@ mod tests {
             assert!(!PtInRegion(snapshot, 727, 15).as_bool(), "rounded corner must be click-through");
             assert!(!PtInRegion(snapshot, 100, 100).as_bool(), "expansion must not capture desktop");
 
-            set_peek(true);
+            // The owner is deliberately not processing messages while the worker
+            // updates Peek and several animation frames.
+            let (sent, received) = std::sync::mpsc::channel();
+            let worker_surface = surface.clone();
+            let worker = std::thread::spawn(move || {
+                set_peek(true);
+                for _ in 0..16 { set_regions(vec![worker_surface.clone()], 1.5).unwrap(); }
+                sent.send(()).unwrap();
+            });
+            received.recv_timeout(std::time::Duration::from_secs(2)).unwrap();
+            worker.join().unwrap();
+            apply_posted_update(hwnd);
             assert_eq!(GetWindowRgn(hwnd, snapshot), NULLREGION);
             // A geometry update during Peek must not make the panel intercept clicks.
             set_regions(vec![surface], 1.5).unwrap();
+            apply_posted_update(hwnd);
             assert_eq!(GetWindowRgn(hwnd, snapshot), NULLREGION);
             set_peek(false);
+            apply_posted_update(hwnd);
             GetWindowRgn(hwnd, snapshot);
             assert!(PtInRegion(snapshot, 960, 60).as_bool());
 
@@ -466,6 +520,7 @@ mod tests {
             let circle = NotchRegion { x: 700.0, y: 9.0, width: 30.0, height: 30.0,
                 top_radius: 15.0, bottom_radius: 15.0, ear_size: 0.0 };
             set_regions(vec![circle], 1.25).unwrap();
+            apply_posted_update(hwnd);
             GetWindowRgn(hwnd, snapshot);
             assert!(PtInRegion(snapshot, (715.0 * 1.25_f64).round() as i32, (8.2 * 1.25_f64).round() as i32).as_bool());
             assert!(PtInRegion(snapshot, (715.0 * 1.25_f64).round() as i32, (39.8 * 1.25_f64).round() as i32).as_bool());

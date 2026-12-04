@@ -201,6 +201,7 @@ export const DynamicNotch: React.FC = () => {
 
   const [requestedStyle, transitionToStyle] = useState<"notch" | "island">(displayStyle);
   const [stylePhase, setStylePhase] = useState<"idle" | "shrink" | "travel" | "expand">("idle");
+  const wrapperRef = useRef<HTMLDivElement>(null);
   const requestedStyleRef = useRef(requestedStyle);
   useLayoutEffect(() => { requestedStyleRef.current = requestedStyle; }, [requestedStyle]);
 
@@ -213,18 +214,36 @@ export const DynamicNotch: React.FC = () => {
     }
   }, [requestedStyle, displayStyle, stylePhase]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (stylePhase === "idle") return;
-    const durations = { shrink: 230, travel: 260, expand: 500 };
-    const timer = window.setTimeout(() => {
+    clearSurfaceTimers();
+    let finished = false;
+    let timer: number | undefined;
+    const advance = () => {
+      if (finished) return;
+      finished = true;
+      window.clearTimeout(timer);
       if (stylePhase === "shrink") {
         setDisplayStyle(requestedStyleRef.current);
         setStylePhase("travel");
       } else {
         setStylePhase(stylePhase === "travel" ? "expand" : "idle");
       }
-    }, durations[stylePhase]);
-    return () => window.clearTimeout(timer);
+    };
+
+    const wrapper = wrapperRef.current;
+    const target = stylePhase === "travel" ? wrapper : wrapper?.querySelector(".notch-surface");
+    const properties = stylePhase === "travel" ? ["transform"] : ["width", "height", "border-bottom-left-radius"];
+    const transitions = target?.getAnimations().filter((animation) => "transitionProperty" in animation
+      && typeof animation.transitionProperty === "string" && properties.includes(animation.transitionProperty)) ?? [];
+    if (transitions.length) {
+      const end = Math.max(...transitions.map((animation) => Number(animation.effect?.getComputedTiming().endTime ?? 0)));
+      timer = window.setTimeout(advance, end + 120);
+      void Promise.allSettled(transitions.map((animation) => animation.finished)).then(advance);
+    } else {
+      advance();
+    }
+    return () => { finished = true; window.clearTimeout(timer); };
   }, [stylePhase]);
 
   useEffect(() => {
@@ -512,6 +531,7 @@ export const DynamicNotch: React.FC = () => {
   const hoverTargetRef = useRef<ExpandedCard | null>(null);
 
   const scheduleHoverExpand = (target?: ExpandedCard) => {
+    if (stylePhase !== "idle") return;
     setIsNotchHovered(true);
     tauriBridge.setNotchHoverActive(true, peekKey);
     if (target) {
@@ -542,11 +562,17 @@ export const DynamicNotch: React.FC = () => {
     }
     hoverTargetRef.current = null;
     if (hoverTimeoutRef.current) { window.clearTimeout(hoverTimeoutRef.current); hoverTimeoutRef.current = null; }
-    if (isHoverExpanded && expandedType !== null && !isPeekActive) {
+    if (stylePhase === "idle" && isHoverExpanded && expandedType !== null && !isPeekActive) {
       if (collapseTimeoutRef.current) window.clearTimeout(collapseTimeoutRef.current);
       collapseTimeoutRef.current = window.setTimeout(() => handleCollapse(), 280);
     }
   };
+
+  useEffect(() => {
+    if (stylePhase === "idle" && isHoverExpanded && !isPeekActive && !wrapperRef.current?.matches(":hover")) {
+      handleMouseLeave();
+    }
+  }, [stylePhase]);
 
   const [volumeFeedbackVisible, setVolumeFeedbackVisible] = useState(false);
   const [inlineVolumePct, setInlineVolumePct] = useState<number>(() => osd.volumePct);
@@ -678,9 +704,7 @@ export const DynamicNotch: React.FC = () => {
       hoverTimeoutRef.current = null;
     }
     if (isHoverExpanded) {
-      setPageSlide(null);
-      setIsHoverExpanded(false);
-      setExpandedType(null);
+      handleCollapse();
     }
 
     const now = performance.now();
@@ -982,7 +1006,6 @@ export const DynamicNotch: React.FC = () => {
     : showDualSplit ? "notch-split-main notch-split-main--default"
     : compactTool ? "dynamic-notch--compact dynamic-notch--compact-tool"
     : showMediaCompact ? "dynamic-notch--activity" : "dynamic-notch--compact";
-  const wrapperRef = useRef<HTMLDivElement>(null);
   const equalizerRef = useRef<HTMLDivElement>(null);
   useAudioLevels(equalizerRef, showMediaSurface && hasLiveMedia && activeIsPlaying && !osd.isVolumeMuted);
   useNotchRegion(wrapperRef, `${surfaceKey}-${displayStyle}-${islandTheme}-${volumeFeedbackVisible}-${stylePhase}-${showDetachedBluetooth}`);

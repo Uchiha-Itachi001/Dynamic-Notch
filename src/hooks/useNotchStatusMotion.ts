@@ -55,7 +55,11 @@ export function useNotchStatusMotion(
     running.current?.finish();
 
     const timing = getComputedStyle(layer);
-    const duration = Number(timing.getPropertyValue("--notch-status-motion-ms"));
+    const resize = layer.closest(".notch-surface")?.getAnimations().find((animation) =>
+      "transitionProperty" in animation && animation.transitionProperty === "height");
+    // CSS shortens a transition when its direction reverses before completion.
+    const duration = resize?.effect?.getComputedTiming().activeDuration
+      ?? Number(timing.getPropertyValue("--notch-status-motion-ms"));
     const easing = timing.getPropertyValue("--surface-ease").trim();
     const copies = new Map<Part, HTMLElement>();
     const motions: { animation: Animation; source: HTMLElement; destination: HTMLElement }[] = [];

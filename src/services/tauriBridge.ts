@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
 import { SystemMetrics, MediaSessionInfo, BluetoothDevice } from "../types";
 
@@ -101,7 +101,7 @@ export const tauriBridge = {
     try {
       return await invoke<SystemMetrics>("get_system_metrics");
     } catch (e) {
-      console.error("getSystemMetrics error:", e);
+      if (isTauri()) throw e;
       return {
         ram_percent: 45,
         total_ram_mb: 16384,
@@ -150,8 +150,8 @@ export const tauriBridge = {
   },
 
   // Dynamic notch window expansion & peek
-  setNotchRegion: async (regions: NotchRegion[]): Promise<void> => {
-    await invoke("set_notch_region", { regions, scaleFactor: window.devicePixelRatio });
+  setNotchRegion: async (regions: NotchRegion[], scaleFactor: number): Promise<void> => {
+    await invoke("set_notch_region", { regions, scaleFactor });
   },
 
   onNotchOutsidePointerDown: (callback: () => void): Promise<UnlistenFn> => {

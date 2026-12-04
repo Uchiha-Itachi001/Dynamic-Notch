@@ -1,4 +1,8 @@
-use std::{collections::HashMap, sync::{Mutex, OnceLock}};
+use std::{
+    collections::HashMap,
+    sync::{atomic::{AtomicBool, Ordering}, Mutex, OnceLock},
+    time::{Duration, Instant},
+};
 use windows::{core::{w, PCWSTR}, Win32::System::Performance::*};
 
 // PDH needs two collections on the same query to calculate a utilization rate.
@@ -7,6 +11,27 @@ struct GpuQuery(PDH_HQUERY, PDH_HCOUNTER);
 unsafe impl Send for GpuQuery {}
 
 pub fn gpu_load() -> Option<u8> {
+    static LAST_SAMPLE: Mutex<Option<(Instant, Option<u8>)>> = Mutex::new(None);
+    static SAMPLING: AtomicBool = AtomicBool::new(false);
+    let cached = *LAST_SAMPLE.lock().ok()?;
+
+    // A stalled driver must not hold the rest of the dashboard telemetry.
+    if cached.is_none_or(|(at, _)| at.elapsed() >= Duration::from_secs(1))
+        && !SAMPLING.swap(true, Ordering::AcqRel)
+    {
+        tauri::async_runtime::spawn_blocking(|| {
+            let sample = sample_gpu_load();
+            if let Ok(mut cached) = LAST_SAMPLE.lock() {
+                *cached = Some((Instant::now(), sample));
+            }
+            SAMPLING.store(false, Ordering::Release);
+        });
+    }
+
+    cached.filter(|(at, _)| at.elapsed() < Duration::from_secs(6)).and_then(|(_, value)| value)
+}
+
+fn sample_gpu_load() -> Option<u8> {
     static QUERY: OnceLock<Option<Mutex<GpuQuery>>> = OnceLock::new();
     unsafe {
         let query = QUERY.get_or_init(|| {
@@ -29,7 +54,7 @@ pub fn gpu_load() -> Option<u8> {
         let mut engines = HashMap::<String, f64>::new();
         for item in std::slice::from_raw_parts(items, count as usize) {
             if item.FmtValue.CStatus > 1 { continue; }
-            let name = item.szName.to_string().ok()?;
+            let Ok(name) = item.szName.to_string() else { continue; };
             if let Some((_, engine)) = name.split_once("_luid_") {
                 *engines.entry(engine.to_owned()).or_default() += item.FmtValue.Anonymous.doubleValue;
             }

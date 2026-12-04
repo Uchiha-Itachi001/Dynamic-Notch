@@ -2,8 +2,10 @@ import { RefObject, useLayoutEffect, useRef } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { NotchRegion, tauriBridge } from "../services/tauriBridge";
 
+type RegionUpdate = { regions: NotchRegion[]; scaleFactor: number; signature: string };
+
 export function useNotchRegion(wrapper: RefObject<HTMLDivElement | null>, stateKey: string) {
-  const pending = useRef<NotchRegion[] | null>(null);
+  const pending = useRef<RegionUpdate | null>(null);
   const sending = useRef(false);
   const lastSent = useRef("");
 
@@ -12,20 +14,28 @@ export function useNotchRegion(wrapper: RefObject<HTMLDivElement | null>, stateK
     if (!element || !isTauri()) return;
     let frame = 0;
     let disposed = false;
-    let animateUntil = performance.now() + 560;
+    const animateUntil = performance.now() + 560;
 
     const flush = async () => {
       if (sending.current) return;
       sending.current = true;
       try {
         while (pending.current) {
-          const regions = pending.current;
+          const update = pending.current;
           pending.current = null;
-          await tauriBridge.setNotchRegion(regions);
+          try {
+            await tauriBridge.setNotchRegion(update.regions, update.scaleFactor);
+          } catch (error) {
+            // A failed frame must not strand the native clip at the old size.
+            if (pending.current) continue;
+            try {
+              await tauriBridge.setNotchRegion(update.regions, update.scaleFactor);
+            } catch {
+              if (lastSent.current === update.signature) lastSent.current = "";
+              console.error("Could not update notch interaction region:", error);
+            }
+          }
         }
-      } catch (error) {
-        lastSent.current = "";
-        console.error("Could not update notch interaction region:", error);
       } finally { sending.current = false; }
     };
 
@@ -50,16 +60,16 @@ export function useNotchRegion(wrapper: RefObject<HTMLDivElement | null>, stateK
           bottomRadius: round(bottomRadius * radiusScale), earSize: round(earSize),
         };
       });
-      const signature = JSON.stringify(regions);
+      const scaleFactor = window.devicePixelRatio;
+      const signature = JSON.stringify([scaleFactor, regions]);
       if (signature !== lastSent.current) {
         lastSent.current = signature;
-        pending.current = regions;
+        pending.current = { regions, scaleFactor, signature };
         void flush();
       }
       if (performance.now() < animateUntil) frame = requestAnimationFrame(measure);
     };
     const schedule = () => {
-      animateUntil = performance.now() + 560;
       if (!frame) frame = requestAnimationFrame(measure);
     };
     const observer = new ResizeObserver(schedule);

@@ -201,6 +201,7 @@ static METRICS_CACHE: Mutex<MetricsCache> = Mutex::new(MetricsCache {
     last_fetch: None,
     cached_metrics: None,
 });
+static METRICS_REFRESH: Mutex<()> = Mutex::new(());
 
 #[derive(Clone, serde::Serialize)]
 pub struct PowerStatus {
@@ -223,6 +224,8 @@ pub fn get_power_status() -> PowerStatus {
 }
 
 pub fn get_system_metrics() -> SystemMetrics {
+    // The dashboard and the Settings window share the same sampling window.
+    let _refresh = METRICS_REFRESH.lock().unwrap_or_else(|error| error.into_inner());
     let now = Instant::now();
 
     // Fast-path: return cached snapshot if requested within 750ms
@@ -321,7 +324,7 @@ pub fn get_system_metrics() -> SystemMetrics {
     };
 
     if let Ok(mut guard) = METRICS_CACHE.lock() {
-        guard.last_fetch = Some(now);
+        guard.last_fetch = Some(Instant::now());
         guard.cached_metrics = Some(result.clone());
     }
 

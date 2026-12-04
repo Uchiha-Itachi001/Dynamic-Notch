@@ -73,7 +73,15 @@ async function setup({ style = "island", media = false, mediaBg = "plain", media
         if (command === "plugin:event|unlisten") {
           events.set(args.event, (events.get(args.event) ?? []).filter((handler) => handler !== args.eventId));
         }
-        if (command === "set_notch_region") window.__regions.push(args);
+        if (command === "set_notch_region") {
+          window.__regions.push(args);
+          const region = args.regions[0];
+          if (window.__rejectCompactRegion && region?.height === 30 && region.width < 150) {
+            window.__rejectCompactRegion = false;
+            window.__rejectedRegionIndex = window.__regions.length - 1;
+            throw new Error("Transient region update failure");
+          }
+        }
         if (["broadcast_setting_change", "set_notch_hover_active", "set_auto_start", "exit_app", "open_windows_settings"].includes(command)) {
           window.__settingsCommands.push({ command, args });
         }
@@ -110,11 +118,14 @@ async function setup({ style = "island", media = false, mediaBg = "plain", media
           return window.__powerStatus;
         }
         if (command === "set_equalizer_active") window.__equalizerChanges.push(args.active);
-        if (command === "get_system_metrics") return {
-          cpu_percent: 12, ram_percent: 45, used_ram_mb: 7372, total_ram_mb: 16384, battery_percent: 100, has_battery: true, is_charging: true,
-          net_recv_speed_bps: 2800000, net_sent_speed_bps: 9200, net_recv_formatted: "2.8 MB/s", net_sent_formatted: "9.2 KB/s", net_type: "wifi",
-          gpu_percent: 37, ...window.__metricsOverride,
-        };
+        if (command === "get_system_metrics") {
+          if (window.__holdMetrics) await new Promise((resolve) => { window.__releaseMetrics = resolve; });
+          return {
+            cpu_percent: 12, ram_percent: 45, used_ram_mb: 7372, total_ram_mb: 16384, battery_percent: 100, has_battery: true, is_charging: true,
+            net_recv_speed_bps: 2800000, net_sent_speed_bps: 9200, net_recv_formatted: "2.8 MB/s", net_sent_formatted: "9.2 KB/s", net_type: "wifi",
+            gpu_percent: 37, ...window.__metricsOverride,
+          };
+        }
         return null;
       },
     };
@@ -1127,17 +1138,85 @@ async function testResourceUse() {
   console.log("Resource checks passed: no idle rim, scoped meter updates, stopped audio capture, and artwork released after fade");
 }
 
+async function testNotchStability() {
+  const { page, context, errors } = await setup({ style: "notch", hover: true });
+  const shell = page.locator(".notch-surface");
+  const wrapper = page.locator(".notch-continuous");
+  const dashboard = page.getByRole("region", { name: "Dashboard", exact: true });
+  const phase = (name) => page.locator(`.notch-continuous[data-style-phase="${name}"]`).waitFor({ timeout: 2500 });
+  const changeStyle = (value) => page.evaluate((value) => window.__emit("notch-settings-updated", { key: "displayStyle", value }), value);
+  await page.evaluate(() => { window.__holdMetrics = true; });
+  await shell.hover();
+  await dashboard.waitFor();
+  await page.waitForFunction(() => Boolean(window.__releaseMetrics));
+  await changeStyle("island");
+  await phase("shrink");
+  await page.mouse.move(80, 320);
+  await phase("travel");
+  const circle = await shell.boundingBox();
+  assert(Math.abs(circle.width - 24) < 1 && Math.abs(circle.height - 24) < 1);
+  assert.equal(await page.locator(".notch-content-current .notch-dashboard").count(), 1,
+    "a mouse leave must not collapse the dashboard during its style animation");
+  await phase("expand");
+  assert.equal(await wrapper.evaluate((node) => node.inert), true);
+  await page.evaluate(() => { window.__rejectCompactRegion = true; });
+  await phase("idle");
+  assert.equal(await wrapper.evaluate((node) => node.inert), false);
+  await dashboard.waitFor({ state: "hidden" });
+  await page.waitForFunction(() => {
+    const last = window.__regions.at(-1)?.regions[0];
+    return window.__rejectedRegionIndex < window.__regions.length - 1 && last?.height === 30 && last.width < 150;
+  });
+  await page.evaluate(() => {
+    window.__holdMetrics = false;
+    window.__metricsOverride = { gpu_percent: 64 };
+    window.__releaseMetrics();
+  });
+  await shell.click();
+  await dashboard.getByText("64%", { exact: true }).waitFor();
+  await page.mouse.move(80, 320);
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => document.querySelector(".notch-surface")?.getBoundingClientRect().height === 30);
+  const reversed = await page.evaluate(() => new Promise((resolve) => {
+    const surface = document.querySelector(".notch-surface");
+    const start = performance.now();
+    const frames = [];
+    let interrupted = false;
+    surface.click();
+    const sample = () => {
+      const bounds = surface.getBoundingClientRect();
+      if (!interrupted && bounds.height >= 80 && bounds.height < 198) {
+        interrupted = true;
+        window.__emit("notch-outside-pointer-down", null);
+      } else if (interrupted && surface.classList.contains("dynamic-notch--compact")) {
+        const readout = surface.querySelector('.notch-content-status-motion [data-notch-status="battery"]');
+        if (readout) frames.push(readout.getBoundingClientRect().bottom - bounds.bottom);
+      }
+      if (performance.now() - start < 550) requestAnimationFrame(sample);
+      else resolve({ interrupted, frames, height: bounds.height });
+    };
+    requestAnimationFrame(sample);
+  }));
+  assert(reversed.interrupted && reversed.frames.length > 1 && reversed.height === 30);
+  assert(reversed.frames.every((overflow) => overflow < 2), `the battery must stay inside a reversing shell: ${reversed.frames}`);
+  assert.deepEqual(errors, []);
+  await context.close();
+  console.log("Stability checks passed: delayed telemetry, clip retry, hover exit during a style switch, and rapid reversal");
+}
+
 try {
   const powerOnly = process.argv.includes("--pip-power");
   const dragOnly = process.argv.includes("--drag-rim");
   const dashboardOnly = process.argv.includes("--dashboard");
   const resourcesOnly = process.argv.includes("--resources");
-  if (resourcesOnly) await testResourceUse();
+  const stabilityOnly = process.argv.includes("--stability");
+  if (stabilityOnly) await testNotchStability();
+  else if (resourcesOnly) await testResourceUse();
   else if (dashboardOnly) await testDashboard();
   else if (dragOnly) await testDragRim();
   else if (powerOnly) await testPipPowerTransitions();
   else if (!process.argv.includes("--media")) await testNotchInteractions();
-  for (const reducedMotion of powerOnly || dragOnly || dashboardOnly || resourcesOnly ? [] : ["no-preference", "reduce"]) {
+  for (const reducedMotion of powerOnly || dragOnly || dashboardOnly || resourcesOnly || stabilityOnly ? [] : ["no-preference", "reduce"]) {
     const clock = await setup({ media: true, mediaTitle: "Darshana", reducedMotion });
     const p = clock.page;
     await p.locator(".notch-surface").click();
