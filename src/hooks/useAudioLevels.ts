@@ -2,15 +2,12 @@ import { RefObject, useEffect } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { tauriBridge } from "../services/tauriBridge";
 
-// Keep these frequent style updates inside the meter's six-bar subtree.
-// Each bar represents a frequency band of the current Windows output mix.
+// Keep frequent Windows audio updates inside the meter's six-bar subtree.
 export function useAudioLevels(meter: RefObject<HTMLDivElement | null>, playing: boolean) {
   useEffect(() => {
     const element = meter.current;
     if (!isTauri() || !playing || !element) return;
-    let disposed = false;
-    let unlisten: (() => void) | undefined;
-    let staleTimer: number | undefined;
+    let stopCapture: (() => void) | undefined;
     const levels = [0, 0, 0, 0, 0, 0];
     const paintBand = (index: number, level: number) => {
       if (levels[index] === level) return;
@@ -21,28 +18,58 @@ export function useAudioLevels(meter: RefObject<HTMLDivElement | null>, playing:
     };
     const reset = () => levels.forEach((_, index) => paintBand(index, 0));
 
-    void tauriBridge.onAudioOutputBands((sample) => {
-      if (disposed) return;
-      for (let i = 0; i < levels.length; i++) {
-        const level = Number.isFinite(sample[i]) ? Math.min(1, Math.max(0, sample[i])) : 0;
-        paintBand(i, level);
+    const syncVisibility = () => {
+      if (document.hidden) {
+        stopCapture?.();
+        stopCapture = undefined;
+        return;
       }
-      window.clearTimeout(staleTimer);
-      if (levels.some((level) => level > 0)) staleTimer = window.setTimeout(reset, 220);
-    }).then((stop) => {
-      if (disposed) stop();
-      else {
-        unlisten = stop;
-        void invoke("set_equalizer_active", { active: true }).catch(console.error);
-      }
-    }).catch(() => { if (!disposed) reset(); });
+      if (stopCapture) return;
+      let disposed = false;
+      let unlisten: (() => void) | undefined;
+      let staleTimer: number | undefined;
+      let staleAt = 0;
+      const checkStaleness = () => {
+        const remaining = staleAt - performance.now();
+        staleTimer = remaining > 0 ? window.setTimeout(checkStaleness, Math.ceil(remaining)) : undefined;
+        if (staleTimer === undefined) reset();
+      };
 
+      stopCapture = () => {
+        disposed = true;
+        if (unlisten) {
+          unlisten();
+          void invoke("set_equalizer_active", { active: false }).catch(console.error);
+        }
+        window.clearTimeout(staleTimer);
+        reset();
+      };
+      void tauriBridge.onAudioOutputBands((sample) => {
+        if (disposed) return;
+        let audible = false;
+        for (let i = 0; i < levels.length; i++) {
+          const level = Number.isFinite(sample[i]) ? Math.min(1, Math.max(0, sample[i])) : 0;
+          paintBand(i, level);
+          audible ||= level > 0;
+        }
+        if (audible) {
+          staleAt = performance.now() + 220;
+          staleTimer ??= window.setTimeout(checkStaleness, 220);
+        }
+      }).then((stop) => {
+        if (disposed) stop();
+        else {
+          unlisten = stop;
+          void invoke("set_equalizer_active", { active: true }).catch(console.error);
+        }
+      }).catch(() => { if (!disposed) reset(); });
+    };
+
+    syncVisibility();
+    document.addEventListener("visibilitychange", syncVisibility);
     return () => {
-      disposed = true;
-      unlisten?.();
-      void invoke("set_equalizer_active", { active: false }).catch(console.error);
-      window.clearTimeout(staleTimer);
-      reset();
+      document.removeEventListener("visibilitychange", syncVisibility);
+      stopCapture?.();
     };
   }, [meter, playing]);
 }

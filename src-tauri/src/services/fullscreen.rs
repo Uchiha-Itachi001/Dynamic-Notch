@@ -65,31 +65,6 @@ unsafe fn check_foreground_fullscreen(notch_hwnd: HWND) -> bool {
         return false;
     }
 
-    // Ignore cloaked windows (suspended UWP apps, virtual desktop background windows)
-    let mut cloaked: u32 = 0;
-    let hr = DwmGetWindowAttribute(
-        target,
-        DWMWA_CLOAKED,
-        &mut cloaked as *mut _ as *mut _,
-        std::mem::size_of::<u32>() as u32,
-    );
-    if hr.is_ok() && cloaked != 0 {
-        return false;
-    }
-
-    // Ignore desktop background and taskbar classes
-    let mut class_buf = [0u16; 256];
-    let len = GetClassNameW(target, &mut class_buf);
-    if len > 0 {
-        let class_name = String::from_utf16_lossy(&class_buf[..len as usize]);
-        if matches!(
-            class_name.as_str(),
-            "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
-        ) {
-            return false;
-        }
-    }
-
     // Determine which monitor the target window is on
     let hmon = MonitorFromWindow(target, MONITOR_DEFAULTTONEAREST);
     if hmon.0.is_null() {
@@ -142,5 +117,21 @@ unsafe fn check_foreground_fullscreen(notch_hwnd: HWND) -> bool {
         }
     }
 
-    true
+    let mut cloaked: u32 = 0;
+    let result = DwmGetWindowAttribute(
+        target,
+        DWMWA_CLOAKED,
+        &mut cloaked as *mut _ as *mut _,
+        std::mem::size_of::<u32>() as u32,
+    );
+    if result.is_ok() && cloaked != 0 {
+        return false;
+    }
+
+    let mut class_buf = [0u16; 256];
+    let len = GetClassNameW(target, &mut class_buf).max(0) as usize;
+    // The shell classes must never hide the notch, even if they cover its monitor.
+    !["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"]
+        .iter()
+        .any(|name| class_buf[..len].iter().copied().eq(name.encode_utf16()))
 }

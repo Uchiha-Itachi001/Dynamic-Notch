@@ -2,6 +2,15 @@ import { useEffect, useState } from "react";
 import { tauriBridge } from "../services/tauriBridge";
 import type { BluetoothDevice } from "../types";
 
+function sameDevices(previous: BluetoothDevice[], next: BluetoothDevice[]) {
+  return previous.length === next.length && previous.every((device, index) => {
+    const other = next[index];
+    return device.id === other.id && device.name === other.name
+      && device.connected === other.connected && device.battery_percent === other.battery_percent
+      && device.device_type === other.device_type;
+  });
+}
+
 export const useBluetooth = () => {
   const [devices, setDevices] = useState<BluetoothDevice[]>([]);
 
@@ -10,14 +19,21 @@ export const useBluetooth = () => {
     let receivedUpdate = false;
     let unlisten: (() => void) | undefined;
     let fallback: number | undefined;
+    const update = (list: BluetoothDevice[]) => {
+      setDevices((current) => sameDevices(current, list) ? current : list);
+    };
 
     const readSnapshot = async () => {
       try {
         const list = await tauriBridge.getBluetoothDevices();
-        if (!disposed && !receivedUpdate) setDevices(list);
+        if (!disposed && !receivedUpdate) update(list);
       } catch (error) {
-        console.error("Could not read Bluetooth devices:", error);
+        if (!disposed) console.error("Could not read Bluetooth devices:", error);
       }
+    };
+    const poll = async () => {
+      await readSnapshot();
+      if (!disposed && !receivedUpdate) fallback = window.setTimeout(poll, 2000);
     };
 
     const subscribe = async () => {
@@ -25,7 +41,7 @@ export const useBluetooth = () => {
         const stop = await tauriBridge.onBluetoothDevicesUpdated((list) => {
           if (disposed) return;
           receivedUpdate = true;
-          setDevices(list);
+          update(list);
         });
         if (disposed) {
           stop();
@@ -33,17 +49,17 @@ export const useBluetooth = () => {
         }
         unlisten = stop;
       } catch {
-        if (disposed) return;
-        fallback = window.setInterval(readSnapshot, 2000);
+        if (!disposed) void poll();
+        return;
       }
-      await readSnapshot();
+      if (!receivedUpdate) await readSnapshot();
     };
 
     void subscribe();
     return () => {
       disposed = true;
       unlisten?.();
-      window.clearInterval(fallback);
+      window.clearTimeout(fallback);
     };
   }, []);
 

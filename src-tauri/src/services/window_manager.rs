@@ -14,10 +14,12 @@ use windows::Win32::System::SystemServices::{GUID_ACDC_POWER_SOURCE, GUID_BATTER
 use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_SHIFT, VK_LBUTTON, VK_RBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetWindowLongW, PostMessageW, SetWindowLongW, SetWindowPos, SetWindowTextW, ShowWindow,
-    GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-    DEVICE_NOTIFY_WINDOW_HANDLE, PBT_APMPOWERSTATUSCHANGE, PBT_POWERSETTINGCHANGE, WM_APP, WM_NCDESTROY, WM_POWERBROADCAST,
-    SW_HIDE, SW_SHOWNOACTIVATE,
+    GetCursorPos, GetSystemMetrics, GetWindowLongW, PostMessageW, RegisterWindowMessageW,
+    SetWindowLongW, SetWindowPos, SetWindowTextW, ShowWindow,
+    GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    DEVICE_NOTIFY_WINDOW_HANDLE, PBT_APMPOWERSTATUSCHANGE, PBT_POWERSETTINGCHANGE, WM_APP,
+    WM_DPICHANGED, WM_NCDESTROY, WM_POWERBROADCAST,
+    SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_SHOWNOACTIVATE, WM_DISPLAYCHANGE,
     WS_BORDER, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_MAXIMIZEBOX,
     WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME, WS_VISIBLE,
 };
@@ -49,6 +51,8 @@ const WM_UPDATE_NOTCH_WINDOW: u32 = WM_APP + 0x3a;
 static WINDOW_UPDATE_PENDING: AtomicBool = AtomicBool::new(false);
 static WINDOW_HIDDEN_FOR_FULLSCREEN: AtomicBool = AtomicBool::new(false);
 static FALLBACK_DISPATCH: OnceLock<AppHandle> = OnceLock::new();
+static TASKBAR_CREATED_MSG: OnceLock<u32> = OnceLock::new();
+static SETTINGS_OPEN_LOCK: Mutex<()> = Mutex::new(());
 static HOVER_WATCHER_ACTIVE: AtomicBool = AtomicBool::new(false);
 static PEEK_VKEY: AtomicU16 = AtomicU16::new(VK_SHIFT.0);
 
@@ -78,6 +82,24 @@ unsafe extern "system" fn notch_subclass_proc(
             apply_pending_window_update(hwnd);
             LRESULT(0)
         }
+        WM_DISPLAYCHANGE => {
+            // Dock and graphics drivers can settle on a new primary display after sign-in.
+            let result = windows::Win32::UI::Shell::DefSubclassProc(hwnd, msg, wparam, lparam);
+            fit_primary_display(hwnd, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+            result
+        }
+        WM_DPICHANGED => {
+            let result = windows::Win32::UI::Shell::DefSubclassProc(hwnd, msg, wparam, lparam);
+            if let Some(scale) = scale_factor_from_dpi_wparam(wparam.0) {
+                if let Ok(mut guard) = NOTCH_CONFIG.lock() {
+                    if let Some(config) = guard.as_mut() {
+                        config.scale_factor = scale;
+                    }
+                }
+            }
+            fit_primary_display(hwnd, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+            result
+        }
         // Prevent Windows DWM from painting non-client caption bar on window focus/activation
         windows::Win32::UI::WindowsAndMessaging::WM_NCACTIVATE => {
             windows::Win32::Foundation::LRESULT(1)
@@ -103,7 +125,49 @@ unsafe extern "system" fn notch_subclass_proc(
             drop(Box::from_raw(refdata as *mut PowerNotifications));
             windows::Win32::UI::Shell::DefSubclassProc(hwnd, msg, wparam, lparam)
         }
-        _ => windows::Win32::UI::Shell::DefSubclassProc(hwnd, msg, wparam, lparam),
+        _ => {
+            // Re-assert topmost after Explorer creates or restarts the taskbar at sign-in.
+            if TASKBAR_CREATED_MSG.get().copied().is_some_and(|registered| registered != 0 && msg == registered) {
+                restore_topmost(hwnd);
+                let _ = queue_window_update();
+            }
+            windows::Win32::UI::Shell::DefSubclassProc(hwnd, msg, wparam, lparam)
+        }
+    }
+}
+
+fn scale_factor_from_dpi_wparam(wparam: usize) -> Option<f64> {
+    let dpi_x = (wparam & 0xffff) as f64;
+    (dpi_x.is_finite() && dpi_x > 0.0).then_some(dpi_x / 96.0)
+}
+
+fn restore_topmost(hwnd: HWND) {
+    unsafe {
+        let _ = SetWindowPos(
+            hwnd,
+            Some(HWND_TOPMOST),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        );
+    }
+}
+
+fn fit_primary_display(hwnd: HWND, width: i32, height: i32) {
+    if width <= 0 || height <= 0 { return; }
+    // The primary display's origin is (0, 0) in virtual screen coordinates.
+    if unsafe { SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, width, height, SWP_NOACTIVATE) }.is_ok() {
+        if let Ok(mut guard) = NOTCH_CONFIG.lock() {
+            if let Some(config) = guard.as_mut() {
+                config.monitor_x = 0;
+                config.monitor_y = 0;
+                config.monitor_w = width;
+                config.monitor_h = height;
+            }
+        }
+        let _ = queue_window_update();
     }
 }
 
@@ -177,6 +241,7 @@ pub fn init_window(
         let empty_title: Vec<u16> = vec![0];
         let _ = SetWindowTextW(hwnd, windows::core::PCWSTR(empty_title.as_ptr()));
 
+        TASKBAR_CREATED_MSG.get_or_init(|| RegisterWindowMessageW(windows::core::w!("TaskbarCreated")));
         let subscriptions = [GUID_ACDC_POWER_SOURCE, GUID_BATTERY_PERCENTAGE_REMAINING]
             .iter()
             .filter_map(|setting| RegisterPowerSettingNotification(
@@ -404,54 +469,77 @@ fn apply_window_state(hwnd: HWND) {
                 let _ = DeleteObject(region.into());
             }
         }
-        if visibility_changed && !fullscreen { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
+        if visibility_changed && !fullscreen {
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            restore_topmost(hwnd);
+        }
     }
+}
+
+fn focus_existing_window(win: &tauri::WebviewWindow) {
+    let _ = win.unminimize();
+    let _ = win.show();
+    let _ = win.set_focus();
+}
+
+pub fn open_settings_window_blocking(app: &AppHandle) -> Result<(), String> {
+    use tauri::Manager;
+    // Serialize lazy WebView2 creation across tray and overlay clicks.
+    let _guard = SETTINGS_OPEN_LOCK.lock().map_err(|error| error.to_string())?;
+    if let Some(win) = app.get_webview_window("settings") {
+        focus_existing_window(&win);
+        return Ok(());
+    }
+    let builder = if let Some(config) = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == "settings")
+        .cloned()
+    {
+        tauri::WebviewWindowBuilder::from_config(app, &config)
+    } else {
+        Ok(tauri::WebviewWindowBuilder::new(
+            app,
+            "settings",
+            tauri::WebviewUrl::App("index.html#settings".into()),
+        )
+        .title("Notch Settings")
+        .inner_size(840.0, 580.0)
+        .resizable(false)
+        .center()
+        .decorations(true))
+    }
+    .map_err(|error| error.to_string())?;
+
+    let win = builder
+        .transparent(false)
+        .background_color(tauri::window::Color(12, 13, 17, 255))
+        .visible(true)
+        .build()
+        .map_err(|error| error.to_string())?;
+    focus_existing_window(&win);
+    Ok(())
 }
 
 pub fn open_settings_window(app: &AppHandle) -> Result<(), String> {
     use tauri::Manager;
     if let Some(win) = app.get_webview_window("settings") {
-        let _ = win.show();
-        let _ = win.unminimize();
-        let _ = win.set_focus();
-        Ok(())
-    } else {
-        let app_handle = app.clone();
-        let _ = app.run_on_main_thread(move || {
-            let builder = if let Some(config) = app_handle
-                .config()
-                .app
-                .windows
-                .iter()
-                .find(|w| w.label == "settings")
-                .cloned()
-            {
-                tauri::WebviewWindowBuilder::from_config(&app_handle, &config)
-            } else {
-                Ok(tauri::WebviewWindowBuilder::new(
-                    &app_handle,
-                    "settings",
-                    tauri::WebviewUrl::App("index.html#settings".into()),
-                )
-                .title("Notch Settings")
-                .inner_size(840.0, 580.0)
-                .resizable(false)
-                .center()
-                .decorations(true))
-            };
-            if let Ok(builder) = builder {
-                if let Ok(win) = builder
-                    .transparent(false)
-                    .background_color(tauri::window::Color(12, 13, 17, 255))
-                    .visible(true)
-                    .build()
-                {
-                    let _ = win.set_focus();
-                }
-            }
-        });
-        Ok(())
+        focus_existing_window(&win);
+        return Ok(());
     }
+    // Create the WebView2 window off the main/tray callback thread so it never deadlocks or renders blank.
+    let app_handle = app.clone();
+    std::thread::Builder::new()
+        .name("settings-window-init".into())
+        .spawn(move || {
+            if let Err(error) = open_settings_window_blocking(&app_handle) {
+                eprintln!("[notch] Could not open settings window: {error}");
+            }
+        })
+        .map_err(|error| error.to_string())?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -526,11 +614,21 @@ mod tests {
             assert!(PtInRegion(snapshot, (715.0 * 1.25_f64).round() as i32, (39.8 * 1.25_f64).round() as i32).as_bool());
             assert!(!PtInRegion(snapshot, (695.0 * 1.25_f64).round() as i32, (24.0 * 1.25_f64).round() as i32).as_bool());
 
+            fit_primary_display(hwnd, 1600, 900);
+            let mut rect = windows::Win32::Foundation::RECT::default();
+            windows::Win32::UI::WindowsAndMessaging::GetWindowRect(hwnd, &mut rect).unwrap();
+            assert_eq!((rect.left, rect.top, rect.right, rect.bottom), (0, 0, 1600, 900));
+            fit_primary_display(hwnd, 0, 0);
+            assert_eq!(get_notch_monitor(), Some((0, 0, 1600, 900)));
+
             let _ = DeleteObject(snapshot.into());
             let _ = DestroyWindow(hwnd);
             *NOTCH_CONFIG.lock().unwrap() = None;
             NOTCH_REGIONS.lock().unwrap().clear();
             IS_EXPANDED.store(false, Ordering::Relaxed);
+            WINDOW_UPDATE_PENDING.store(false, Ordering::Release);
+            assert_eq!(scale_factor_from_dpi_wparam(144), Some(1.5));
+            assert_eq!(scale_factor_from_dpi_wparam(0), None);
         }
     }
 }

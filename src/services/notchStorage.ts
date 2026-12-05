@@ -49,6 +49,7 @@ export const notchStorage = {
   getItem(key: string) { return native ? values.get(key) ?? null : localStorage.getItem(key); },
   setItem(key: string, value: string) { change(key, value); },
   removeItem(key: string) { change(key, null); },
+  hasPendingWrites() { return writing || pending.size > 0; },
   retry: flush,
 };
 

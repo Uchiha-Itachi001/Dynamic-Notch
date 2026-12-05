@@ -60,11 +60,18 @@ fn with_default_endpoint_volume<T>(
     };
     use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
     use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
+        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
     };
 
+    struct AudioApartment;
+    impl Drop for AudioApartment {
+        fn drop(&mut self) {
+            unsafe { CoUninitialize() };
+        }
+    }
+
     unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let _apartment = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok().then(|| AudioApartment);
         let enumerator: IMMDeviceEnumerator = CoCreateInstance(
             &MMDeviceEnumerator,
             None,
@@ -114,14 +121,14 @@ pub fn start(app: AppHandle) {
 
     std::thread::spawn(move || {
         #[cfg(target_os = "windows")]
-        let enumerator = unsafe {
-            use windows::Win32::Media::Audio::{IMMDeviceEnumerator, MMDeviceEnumerator};
-            use windows::Win32::System::Com::{
-                CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
-            };
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-            CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_INPROC_SERVER).ok()
+        use windows::Win32::{
+            Media::Audio::{eCapture, eRender, IMMDeviceEnumerator, MMDeviceEnumerator},
+            System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED},
         };
+        #[cfg(target_os = "windows")]
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        #[cfg(target_os = "windows")]
+        let mut enumerator: Option<IMMDeviceEnumerator> = None;
         #[cfg(target_os = "windows")]
         let mut speaker_ep: Option<windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume> = None;
         #[cfg(target_os = "windows")]
@@ -133,16 +140,16 @@ pub fn start(app: AppHandle) {
             std::thread::sleep(std::time::Duration::from_millis(500));
 
             #[cfg(target_os = "windows")]
-            if let Some(ref enum_ref) = enumerator {
-                use windows::Win32::Media::Audio::{eCapture, eRender};
-                // Re-bind default audio endpoints every 5s (10 ticks) or on COM error to catch device switches.
+            {
+                // Windows Audio can become available after sign-in or restart during the session.
                 if ticks_since_rebind >= 10 {
-                    speaker_ep = open_endpoint_volume(enum_ref, eRender);
-                    mic_ep = open_endpoint_volume(enum_ref, eCapture);
+                    enumerator = unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_INPROC_SERVER) }.ok();
+                    speaker_ep = enumerator.as_ref().and_then(|e| open_endpoint_volume(e, eRender));
+                    mic_ep = enumerator.as_ref().and_then(|e| open_endpoint_volume(e, eCapture));
                     ticks_since_rebind = 0;
-                } else {
-                    ticks_since_rebind += 1;
                 }
+                ticks_since_rebind += 1;
+                let Some(ref enum_ref) = enumerator else { continue };
 
                 let speaker_val = speaker_ep.as_ref().and_then(read_speaker_volume).or_else(|| {
                     speaker_ep = open_endpoint_volume(enum_ref, eRender);

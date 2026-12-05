@@ -26,17 +26,28 @@ export function useSystemEvents({
 }: SystemEventActions) {
   useEffect(() => {
     let active = true;
+    let receivedVolumeEvent = false;
     const unlisteners: Array<() => void> = [];
     const add = (listener: Promise<() => void>) => {
-      listener.then((unlisten) => unlisteners.push(unlisten)).catch(() => undefined);
+      void listener.then((unlisten) => {
+        if (active) unlisteners.push(unlisten);
+        else unlisten();
+      }).catch(() => undefined);
     };
 
+    add(tauriBridge.onVolumeChanged(({ volume_pct, muted }) => {
+      if (!active) return;
+      receivedVolumeEvent = true;
+      showVolume(volume_pct, muted);
+    }));
     void tauriBridge.isSpeakerMuted().then((muted) => {
-      if (active) setVolumeMuted(muted);
+      if (active && !receivedVolumeEvent) setVolumeMuted(muted);
     });
-    add(tauriBridge.onVolumeChanged(({ volume_pct, muted }) => showVolume(volume_pct, muted)));
-    add(tauriBridge.onMicStatusChanged(({ muted }) => setMicMuted(muted)));
+    add(tauriBridge.onMicStatusChanged(({ muted }) => {
+      if (active) setMicMuted(muted);
+    }));
     add(tauriBridge.onDownloadUpdated((download: DownloadActivity) => {
+      if (!active) return;
       if (!download.active) {
         dismissDownload();
         return;

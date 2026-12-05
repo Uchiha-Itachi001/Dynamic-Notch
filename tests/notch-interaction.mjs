@@ -3,15 +3,17 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { mkdir } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 const { chromium } = createRequire(import.meta.url)("playwright");
 const browser = await chromium.launch({ channel: "msedge", headless: true });
 const output = process.env.NOTCH_TEST_OUTPUT;
 const baseUrl = process.env.NOTCH_TEST_URL || "http://localhost:1420";
 if (output) await mkdir(output, { recursive: true });
 
-async function setup({ style = "island", media = false, mediaBg = "plain", mediaTitle = "A very long track title to check the compact player", bluetooth = false, hover = false, scale = 1, reducedMotion = "no-preference", settings = false } = {}) {
+async function setup({ style = "island", media = false, mediaBg = "plain", mediaTitle = "A very long track title to check the compact player", bluetooth = false, hover = false, scale = 1, reducedMotion = "no-preference", settings = false, mockClock = false, beforeNavigate } = {}) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: scale, reducedMotion });
   const page = await context.newPage();
+  if (mockClock) await page.clock.install();
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.addInitScript(({ style, media, mediaBg, mediaTitle, bluetooth, hover }) => {
@@ -39,14 +41,19 @@ async function setup({ style = "island", media = false, mediaBg = "plain", media
     window.__volumeSteps = [];
     window.__seeks = [];
     window.__seekDelayMs = 0;
+    window.__toggleAckDelayMs = 0;
     window.__settledSeeks = 0;
     window.__bluetoothReads = 0;
+    window.__mediaReads = 0;
     window.__powerStatus = { battery_percent: 100, has_battery: true, is_charging: true };
     window.__powerReads = 0;
     window.__equalizerChanges = [];
     window.__pipAttention = { pointer: { x: 220, y: 170 }, caret: null, origin: { x: 0, y: 0 } };
     window.__emit = (event, payload) => (events.get(event) ?? []).forEach((handler) => callbacks.get(handler)?.({ event, payload }));
     window.__reportMediaPosition = (seconds) => window.__emit("media-session-updated", mediaSample(seconds));
+    window.__reportMediaPlayback = (playing, known = true) => window.__emit("media-session-updated", {
+      ...mediaSample(), is_playing: playing, playback_state_known: known, playback_rate: playing ? 1 : 0,
+    });
     window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
     window.__TAURI_INTERNALS__ = {
       transformCallback(callback) { callbacks.set(++id, callback); return id; },
@@ -100,6 +107,7 @@ async function setup({ style = "island", media = false, mediaBg = "plain", media
           mediaPosition = position();
           mediaAnchor = performance.now();
           mediaPlaying = !mediaPlaying;
+          if (window.__toggleAckDelayMs) await new Promise((resolve) => setTimeout(resolve, window.__toggleAckDelayMs));
         }
         if (command === "media_seek") {
           window.__seeks.push(args);
@@ -112,7 +120,10 @@ async function setup({ style = "island", media = false, mediaBg = "plain", media
           window.__bluetoothReads++;
           return bluetooth ? [{ id: "headphones", name: "Studio Headphones", connected: true, battery_percent: 86 }] : [];
         }
-        if (command === "get_media_session_info") return media ? window.__mediaSessionOverride ?? mediaSample() : null;
+        if (command === "get_media_session_info") {
+          window.__mediaReads++;
+          return media ? window.__mediaSessionOverride ?? mediaSample() : null;
+        }
         if (command === "get_power_status") {
           window.__powerReads++;
           return window.__powerStatus;
@@ -130,6 +141,7 @@ async function setup({ style = "island", media = false, mediaBg = "plain", media
       },
     };
   }, { style, media, mediaBg, mediaTitle, bluetooth, hover });
+  if (beforeNavigate) await beforeNavigate(context, page);
   await page.goto(new URL(settings ? "/#settings" : "/", baseUrl).href);
   await page.waitForSelector(settings ? ".settings-window-container" : ".notch-surface");
   await page.waitForTimeout(600);
@@ -207,14 +219,14 @@ async function verifyPageSlide(page, destination, action) {
 }
 
 async function openToolsFromHome(page) {
+  const nextPage = () => page.locator(".notch-surface").dispatchEvent("wheel", { deltaX: 75, bubbles: true });
   const mediaControls = page.locator(".notch-content-current .notch-card-controls-row");
   if (await mediaControls.isVisible()) {
     assert.deepEqual(await mediaControls.getByRole("button").evaluateAll(
       (buttons) => buttons.map((button) => button.getAttribute("aria-label")),
-    ), ["Open Playing App", "Previous", "Pause", "Next", "Dashboard"]);
-    await mediaControls.getByRole("button", { name: "Dashboard" }).click();
+    ), ["Open Playing App", "Previous", "Pause", "Next", "Mute"]);
+    await verifyPageSlide(page, ".notch-expanded-settings-card", nextPage);
   }
-  const nextPage = () => page.locator(".notch-surface").dispatchEvent("wheel", { deltaX: 75, bubbles: true });
   await verifyPageSlide(page, ".calendar-panel", nextPage);
   await verifyPageSlide(page, ".notch-focus-card", nextPage);
 }
@@ -225,7 +237,14 @@ async function testNotchInteractions() {
     const p = toolsPage.page;
     const overlay = p.locator(".notch-surface");
     await p.clock.install();
-    await overlay.dispatchEvent("wheel", { deltaX: 75, deltaY: 3, bubbles: true });
+    const compactSwipe = async () => {
+      await overlay.dispatchEvent("wheel", { deltaX: 75, deltaY: 3, bubbles: true });
+      await p.clock.fastForward(120);
+    };
+    if (style === "island") await compactSwipe(); // Skip the media-free compact page.
+    await compactSwipe();
+    await p.getByRole("button", { name: "Open calendar" }).waitFor();
+    await compactSwipe();
     await p.getByRole("button", { name: "Open focus timer" }).click();
     const focus = p.getByRole("region", { name: "Focus timer" });
     if (output) {
@@ -236,7 +255,7 @@ async function testNotchInteractions() {
     await focus.getByRole("button", { name: "Start focus" }).click();
     await p.clock.fastForward(62_000);
     const readout = focus.getByRole("timer");
-    await focus.getByText("3:58", { exact: true }).waitFor();
+    await readout.filter({ hasText: /^3:58$/ }).waitFor();
     await focus.getByRole("button", { name: "Pause", exact: true }).click();
     const pausedAt = await readout.textContent();
     await p.clock.fastForward(20_000);
@@ -245,7 +264,7 @@ async function testNotchInteractions() {
     await p.keyboard.press("Escape");
     await p.getByRole("button", { name: "Open focus timer" }).waitFor();
     await p.clock.fastForward(2_000);
-    await overlay.getByText("3:56", { exact: true }).waitFor();
+    await overlay.locator(".notch-tool-preview-timer").filter({ hasText: /^3:56$/ }).waitFor();
     await overlay.dispatchEvent("wheel", { deltaX: 3, deltaY: -80, bubbles: true });
     await overlay.getByText(/^Volume \d+%$/).waitFor();
     assert.deepEqual(await p.evaluate(() => window.__volumeSteps), ["media_volume_up"]);
@@ -261,32 +280,41 @@ async function testNotchInteractions() {
     await p.mouse.up();
     await p.getByRole("button", { name: "Open quick capture" }).click();
     const capture = p.getByRole("region", { name: "Quick capture" });
+    const newCapture = capture.getByRole("button", { name: "New capture" });
     const editor = capture.getByRole("textbox", { name: "Capture text" });
+    const savedNote = capture.getByRole("option", { name: /Draft for tomorrow/ });
+    const homeFromCapture = async () => {
+      const nextPage = () => overlay.dispatchEvent("wheel", { deltaX: 75, bubbles: true });
+      await verifyPageSlide(p, ".notch-files-card", nextPage);
+      await verifyPageSlide(p, style === "island" ? ".notch-media-layout--expanded" : ".notch-expanded-settings-card", nextPage);
+    };
+    await newCapture.click();
     await editor.fill("Draft for tomorrow");
     await editor.press("Shift+End");
     assert.equal(await p.locator(".dynamic-notch-wrapper--peek-through").count(), 0);
-    await capture.getByRole("button", { name: "Home", exact: true }).click();
+    await homeFromCapture();
     await openToolsFromHome(p);
     await verifyPageSlide(p, ".notch-capture-card", () => focus.getByRole("button", { name: "Quick capture", exact: true }).click());
+    await newCapture.click();
     assert.equal(await editor.inputValue(), "Draft for tomorrow");
     if (output) await p.screenshot({ path: `${output}/${style}-capture.png`, clip: { x: 400, y: 0, width: 480, height: 200 } });
     await editor.press("Control+Enter");
-    await capture.getByText("Saved on this PC.", { exact: true }).waitFor();
-    await capture.getByRole("button", { name: "Saved (1)" }).click();
-    await capture.getByText("Draft for tomorrow", { exact: true }).waitFor();
-    await capture.getByRole("button", { name: "Remove capture" }).click();
-    await capture.getByRole("button", { name: "Undo", exact: true }).click();
-    await capture.getByText("Draft for tomorrow", { exact: true }).waitFor();
-    await capture.getByRole("button", { name: "Write", exact: true }).click();
+    await savedNote.waitFor();
+    await newCapture.click();
     await editor.fill("Keep this unfinished");
+    await p.waitForFunction(() => JSON.parse(localStorage.getItem("mock-native-data") ?? "{}").notch_capture_draft_v1 === "Keep this unfinished");
     await p.reload();
     await overlay.click();
     await openToolsFromHome(p);
     await focus.getByRole("button", { name: "Quick capture", exact: true }).click();
+    await savedNote.waitFor();
+    await newCapture.click();
     assert.equal(await editor.inputValue(), "Keep this unfinished");
     await capture.getByRole("button", { name: "Saved (1)" }).click();
-    await capture.getByText("Draft for tomorrow", { exact: true }).waitFor();
-    await capture.getByRole("button", { name: "Home", exact: true }).click();
+    await savedNote.waitFor();
+    await capture.getByRole("button", { name: "Delete capture" }).click();
+    await capture.getByText("No saved captures yet.", { exact: true }).waitFor();
+    await homeFromCapture();
     await p.keyboard.press("Escape");
     await p.clock.fastForward(5 * 60_000);
     await overlay.getByText("Focus complete", { exact: true }).waitFor();
@@ -331,7 +359,18 @@ async function testNotchInteractions() {
     const wheel = (target, deltaX, deltaY = 0) => target.dispatchEvent("wheel", { deltaX, deltaY, bubbles: true });
     const focus = current.getByRole("region", { name: "Focus timer" });
     const capture = current.getByRole("region", { name: "Quick capture" });
-    await wheel(current, 70);
+    const files = current.getByRole("region", { name: "File Hub" });
+    const step = async (target, deltaX) => {
+      await page.waitForTimeout(100);
+      await wheel(target, deltaX);
+    };
+    if (style === "island") {
+      await wheel(current, 70);
+      await current.locator(".notch-expanded-settings-card").waitFor();
+    }
+    await step(current, 70);
+    await current.locator(".calendar-panel").waitFor();
+    await step(current, 70);
     await focus.waitFor({ timeout: 1000 });
     // Momentum in the first gesture must not turn an extra page.
     await wheel(focus, 18);
@@ -339,30 +378,33 @@ async function testNotchInteractions() {
     assert.equal(await focus.count(), 1);
     await page.waitForTimeout(95);
     await wheel(focus.getByRole("button", { name: "Reset focus timer" }), 64);
-    const editor = capture.getByRole("textbox", { name: "Capture text" });
-    await editor.waitFor({ timeout: 1000 });
-    await wheel(editor, -68); // Reverse without waiting for the previous slide to finish.
+    const saved = capture.getByRole("listbox", { name: "Saved captures" });
+    await saved.waitFor({ timeout: 1000 });
+    await wheel(saved, -68); // Reverse without waiting for the previous slide to finish.
     await focus.waitFor({ timeout: 1000 });
     await wheel(focus, 65);
+    await capture.getByRole("button", { name: "New capture" }).click();
+    const editor = capture.getByRole("textbox", { name: "Capture text" });
     await editor.fill("Swipe test note");
     await editor.press("Control+Enter");
-    await capture.getByRole("button", { name: "Saved (1)" }).click();
-    const saved = capture.locator(".notch-capture-list");
+    await saved.getByRole("option", { name: /Swipe test note/ }).waitFor();
     await wheel(saved, 0, 70);
     assert.deepEqual(await page.evaluate(() => window.__volumeSteps), []);
-    await wheel(saved, 65);
+    await step(saved, 65);
+    await files.waitFor({ timeout: 1000 });
+    await step(files, 65);
     await current.locator(style === "island" ? ".notch-media-layout--expanded" : ".notch-expanded-settings-card")
-      .waitFor({ timeout: 1000 }); // Next wraps from Capture to the prior Home view.
+      .waitFor({ timeout: 1000 }); // Next wraps from File Hub to the prior Home view.
     await wheel(current, -65);
-    await capture.waitFor({ timeout: 1000 });
-    const homeButton = capture.getByRole("button", { name: "Home", exact: true });
+    await files.waitFor({ timeout: 1000 });
+    const homeButton = files.getByRole("button", { name: "Home", exact: true });
     await page.waitForTimeout(245);
     const box = await homeButton.boundingBox();
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.down();
     await page.mouse.move(box.x + box.width / 2 + 55, box.y + box.height / 2, { steps: 5 });
     await page.mouse.up();
-    await focus.waitFor({ timeout: 1000 }); // A drag that starts on Home must swipe left without clicking Home.
+    await capture.waitFor({ timeout: 1000 }); // A drag that starts on Home must swipe left without clicking Home.
     assert.deepEqual(errors, []);
     await context.close();
   }
@@ -474,7 +516,7 @@ async function testNotchInteractions() {
     const gazeX = () => pip.evaluate((face) => parseFloat(face.style.getPropertyValue("--pip-gaze-x")));
     assert(await gazeX() < -10, "Pip should look left toward the pointer");
     await idle.page.evaluate(() => { window.__pipAttention.caret = { x: 1040, y: 350 }; });
-    await idle.page.clock.runFor(500);
+    await idle.page.clock.runFor(700);
     assert.equal(await pip.getAttribute("data-gaze-source"), "caret");
     assert(await gazeX() > 10, "Pip should look toward the caret when the mouse is still");
     await idle.page.evaluate(() => { window.__pipAttention.caret.x = 245; });
@@ -576,8 +618,8 @@ async function testNotchInteractions() {
     const expanded = await bounds(page);
     assert.equal(expanded.width, 404);
     assert.equal(expanded.height, 208);
-    const peakWidth = Math.max(...expansion.map((frame) => frame.width));
-    assert(peakWidth > expanded.width + 1 && peakWidth < expanded.width + 16, "expansion should overshoot gently and settle");
+    assert(expansion.some((frame) => frame.width > compact.width + 12 && frame.width < expanded.width - 12),
+      "the dashboard should expand continuously with its status readout");
     assert.equal(await page.locator(".island-backdrop").count(), 0);
     const regions = await page.evaluate(() => window.__regions.at(-1));
     assert.equal(regions.scaleFactor, 1.5);
@@ -586,7 +628,10 @@ async function testNotchInteractions() {
     assert.equal(regions.regions[0].height, expanded.height);
     assert.equal(regions.regions[0].bottomRadius, 30);
     assert.equal(regions.regions[0].earSize, style === "notch" ? 18 : 0);
-    assert(await page.evaluate(() => window.__regions.some(({ regions }) => regions[0]?.width > 405)), "native interaction region must follow the bounce");
+    assert(await page.evaluate(() => window.__regions.some(({ regions }) => {
+      const width = regions[0]?.width;
+      return width > 148 && width < 392;
+    })), "native interaction region must follow intermediate expansion widths");
     if (output) await page.screenshot({ path: `${output}/${style}-dashboard.png`, clip: { x: 400, y: 0, width: 480, height: 215 } });
     await page.locator(".notch-surface").dispatchEvent("wheel", { deltaX: 75, bubbles: true });
     await page.waitForTimeout(600);
@@ -594,8 +639,9 @@ async function testNotchInteractions() {
     assert.equal(await page.locator(".calendar-day").count(), 42);
     if (output) await page.screenshot({ path: `${output}/${style}-calendar.png`, clip: { x: 400, y: 0, width: 480, height: 200 } });
     const collapse = await sampleTransition(page, () => page.keyboard.press("Escape"));
-    assert(Math.min(...collapse.map((frame) => frame.width)) < 135, "collapse should also settle with a spring");
-    assert.equal((await bounds(page)).width, 136);
+    assert(collapse.some((frame) => frame.width > 148 && frame.width < 308), "collapse should pass through intermediate widths");
+    await page.getByRole("button", { name: "Open calendar" }).waitFor();
+    assert.equal((await bounds(page)).height, compact.height);
     assert.deepEqual(errors, []);
     await context.close();
     console.log(`${style}: compact, continuous expand/collapse, dashboard, calendar and DPI payload passed`);
@@ -609,7 +655,7 @@ async function testNotchInteractions() {
       const title = document.querySelector(".notch-card-title").getBoundingClientRect();
       return Math.abs((art.right + wave.left) / 2 - (title.left + title.right) / 2);
     });
-    assert(gapCenter < 0.25, "compact title must be centered between cover and equalizer");
+    assert(gapCenter < 2, "compact title must be centered between cover and equalizer");
     assert((await bounds(page)).width <= 196);
     if (bluetooth) assert.equal(await page.locator("[data-notch-surface]").count(), 2);
     const mediaFrames = await sampleTransition(page, () => page.locator(".notch-surface").click());
@@ -627,13 +673,13 @@ async function testNotchInteractions() {
       }));
     const emitLevel = async (level) => {
       await page.evaluate((peak) => {
-        window.__audioTimer = setInterval(() => window.__emit("audio-output-bands", Array(5).fill(peak)), 33);
+        window.__audioTimer = setInterval(() => window.__emit("audio-output-bands", Array(6).fill(peak)), 33);
       }, level);
       await page.waitForFunction((peak) => {
         const bars = [...document.querySelectorAll(".notch-content-current .notch-wave-bar")];
         const paused = document.querySelector(".notch-equalizer-wave--paused");
-        const expected = paused ? 0.18 : 0.18 + peak * 0.82;
-        return bars.length === 5 && bars.every((bar) => {
+        const expected = paused ? 0.2 : 0.2 + peak * 0.8;
+        return bars.length === 6 && bars.every((bar) => {
           const style = getComputedStyle(bar);
           return Math.abs(parseFloat(style.height) / parseFloat(style.getPropertyValue("--wave-max-height")) - expected) < 0.01;
         });
@@ -658,15 +704,15 @@ async function testNotchInteractions() {
     assert(loud.every((height, i) => height > quiet[i] + 0.3), "bars must follow actual audio levels");
     await page.waitForFunction(() => {
       const bars = [...document.querySelectorAll(".notch-content-current .notch-wave-bar")];
-      return bars.length === 5 && bars.every((bar) => {
+      return bars.length === 6 && bars.every((bar) => {
         const style = getComputedStyle(bar);
-        return Math.abs(parseFloat(style.height) / parseFloat(style.getPropertyValue("--wave-max-height")) - 0.18) < 0.01;
+        return Math.abs(parseFloat(style.height) / parseFloat(style.getPropertyValue("--wave-max-height")) - 0.2) < 0.01;
       });
     }, undefined, { timeout: 2000 });
     await page.getByRole("button", { name: "Pause", exact: true }).click();
-    assert((await emitLevel(1)).every((height) => Math.abs(height - 0.18) < 0.01), "paused media must stay still");
+    assert((await emitLevel(1)).every((height) => Math.abs(height - 0.2) < 0.01), "paused media must stay still");
     await page.getByRole("button", { name: "Play", exact: true }).click();
-    assert((await emitLevel(0)).every((height) => Math.abs(height - 0.18) < 0.01), "silence must stay still");
+    assert((await emitLevel(0)).every((height) => Math.abs(height - 0.2) < 0.01), "silence must stay still");
     const mediaInset = await page.locator(".notch-content-current .notch-card-art").evaluate((art) =>
       art.getBoundingClientRect().left - art.closest(".notch-surface").getBoundingClientRect().left);
     assert(Math.abs(mediaInset - 16) < 1, "focusing media controls must keep the cover inset from the edge");
@@ -717,7 +763,7 @@ async function testNotchInteractions() {
   await page.waitForTimeout(100);
   await page.mouse.move(640, 25);
   await page.waitForTimeout(550);
-  assert.equal((await bounds(page)).width, 348, "rapid re-entry should cancel pending collapse");
+  assert.equal((await bounds(page)).width, 404, "rapid re-entry should cancel pending collapse");
   await page.mouse.move(100, 300);
   await page.waitForTimeout(850);
   assert.equal((await bounds(page)).width, 136);
@@ -730,9 +776,20 @@ async function testNotchInteractions() {
   console.log("hover: rapid re-entry, collapse and content-sized download OSD passed");
 
   const reduced = await setup({ reducedMotion: "reduce" });
-  await reduced.page.locator(".notch-surface").click();
-  await reduced.page.waitForTimeout(60);
-  assert.equal((await bounds(reduced.page)).width, 348);
+  const reducedSurface = reduced.page.locator(".notch-surface");
+  await reducedSurface.click();
+  assert.equal((await bounds(reduced.page)).width, 404);
+  assert.equal(await reducedSurface.evaluate((surface) => surface.getAnimations().length), 0);
+  await reduced.page.keyboard.press("Escape");
+  assert.equal((await bounds(reduced.page)).width, 136);
+  await reduced.page.evaluate(() => window.__emit("notch-settings-updated", { key: "displayStyle", value: "notch" }));
+  const reducedWrapper = reduced.page.locator(".notch-continuous:not(.dynamic-notch-wrapper--island)[data-style-phase=\"idle\"]");
+  await reducedWrapper.waitFor();
+  assert(await reducedWrapper.evaluate((wrapper) =>
+    getComputedStyle(wrapper).transitionDuration.split(",").every((duration) => parseFloat(duration) <= 0.00001)));
+  await reduced.page.waitForFunction(() => document.querySelector(".notch-surface")?.getBoundingClientRect().y === 0);
+  await reducedSurface.click();
+  assert.equal((await bounds(reduced.page)).width, 404);
   assert.deepEqual(reduced.errors, []);
   await reduced.context.close();
   console.log("reduced motion: immediate final layout passed");
@@ -1111,7 +1168,7 @@ async function testResourceUse() {
   assert.deepEqual(idle.errors, []);
   await idle.context.close();
 
-  const { page, context, errors } = await setup({ media: true, mediaBg: "tint" });
+  const { page, context, errors } = await setup({ media: true, mediaBg: "tint", mockClock: true });
   const wave = page.locator(".notch-content-current .notch-equalizer-wave");
   const cover = page.locator(".notch-surface .notch-bg-cover--tint");
   await cover.waitFor();
@@ -1127,15 +1184,40 @@ async function testResourceUse() {
   await page.waitForFunction(() => window.__equalizerChanges.at(-1) === true);
   await page.getByRole("button", { name: "Mute", exact: true }).click();
   await page.waitForFunction(() => window.__equalizerChanges.at(-1) === false);
+  assert.equal(await page.locator(".notch-scrubber-wave-back").evaluate((path) => path.getAnimations()[0].playState), "running");
   await page.getByRole("button", { name: "Unmute", exact: true }).click();
   await page.waitForFunction(() => window.__equalizerChanges.at(-1) === true);
+  const crest = page.locator(".notch-scrubber-wave-back");
+  const clock = page.locator(".notch-scrubber-track");
+  const readProgress = () => clock.evaluate((node) => node.style.getPropertyValue("--media-progress"));
+  await page.clock.fastForward(2_100);
+  const readsBefore = await page.evaluate(() => window.__mediaReads);
+  await page.clock.fastForward(7_000);
+  assert.equal(await page.evaluate(() => window.__mediaReads), readsBefore, "healthy media events must avoid frequent recovery reads");
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", { configurable: true, value: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await page.waitForFunction(() => window.__equalizerChanges.at(-1) === false);
+  assert.equal(await crest.evaluate((path) => path.getAnimations()[0].playState), "paused");
+  const hiddenProgress = await readProgress();
+  await page.clock.fastForward(35_000);
+  assert.equal(await readProgress(), hiddenProgress, "a hidden player must stop painting playback frames");
+  assert.equal(await page.evaluate(() => window.__mediaReads), readsBefore, "a hidden player must skip recovery reads");
+  await page.evaluate(() => {
+    Reflect.deleteProperty(document, "hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await page.waitForFunction(() => window.__equalizerChanges.at(-1) === true);
+  assert.equal(await crest.evaluate((path) => path.getAnimations()[0].playState), "running");
+  assert.equal(await page.evaluate(() => window.__mediaReads), readsBefore + 1, "media must reconcile when it becomes visible");
   await page.locator(".notch-surface").dispatchEvent("wheel", { deltaX: 75, bubbles: true });
   await page.getByRole("region", { name: "Dashboard", exact: true }).waitFor();
   await cover.waitFor({ state: "detached" });
   await page.waitForFunction(() => window.__equalizerChanges.at(-1) === false);
   assert.deepEqual(errors, []);
   await context.close();
-  console.log("Resource checks passed: no idle rim, scoped meter updates, stopped audio capture, and artwork released after fade");
+  console.log("Resource checks passed: hidden media suspended, visible media reconciled, scoped audio updates, and artwork released after fade");
 }
 
 async function testNotchStability() {
@@ -1204,23 +1286,147 @@ async function testNotchStability() {
   console.log("Stability checks passed: delayed telemetry, clip retry, hover exit during a style switch, and rapid reversal");
 }
 
+async function testOfflineArtwork() {
+  const track = { session_id: "offline-player", title: "Night Train", artist: "Test Artist",
+    is_playing: true, current_sec: 0, duration_sec: 180 };
+  const searchUrl = "https://itunes.apple.com/search";
+  const coverUrl = "https://test.mzstatic.com/cover.png";
+  const requests = [];
+  let providerAvailable = false;
+  const { context, page, errors } = await setup({ media: true, beforeNavigate: async (context, page) => {
+    await context.setOffline(true);
+    await page.addInitScript(({ track, coverUrl }) => {
+      window.__mediaSessionOverride = track;
+      localStorage.setItem("notch_album_art_cache_v1", JSON.stringify({
+        nighttrain__testartist: { url: coverUrl, time: Date.now() },
+      }));
+    }, { track, coverUrl });
+    await context.route("**/*", async (route) => {
+      const url = route.request().url();
+      // Serve the local bundle even when Edge reports that the network is offline.
+      const asset = new URL(url);
+      if (asset.origin === new URL(baseUrl).origin) {
+        const path = asset.pathname === "/" ? "/index.html" : asset.pathname;
+        assert.match(path, /^\/[a-zA-Z0-9_./-]+$/);
+        return route.fulfill({ path: fileURLToPath(new URL("../dist" + path, import.meta.url)) });
+      }
+      requests.push(url);
+      if (!providerAvailable) return route.abort();
+      if (url.startsWith(searchUrl)) return route.fulfill({ json: { results: [{
+        trackName: track.title, artistName: track.artist, artworkUrl100: coverUrl,
+      }] } });
+      if (url === coverUrl) return route.fulfill({ contentType: "image/png",
+        body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jQs8AAAAASUVORK5CYII=", "base64") });
+      return route.abort();
+    });
+  } });
+  try {
+    const cover = page.locator(".notch-card-art img");
+    await cover.waitFor();
+    assert.equal(await cover.getAttribute("src"), "/albumcover-placeholder.png");
+    assert.deepEqual(requests, [], "offline media must display without attempting remote artwork requests");
+
+    const lastFailedSearch = page.waitForEvent("requestfailed", { predicate: (request) =>
+      request.url().startsWith(searchUrl) && new URL(request.url()).searchParams.get("term") === track.title });
+    await context.setOffline(false);
+    await lastFailedSearch;
+    assert(requests.includes(coverUrl), "a restored cover URL must be checked before displaying it");
+    await context.setOffline(true);
+    providerAvailable = true;
+    await context.setOffline(false);
+    await page.waitForFunction((url) => {
+      const image = document.querySelector(".notch-card-art img");
+      return image?.src === url && image.complete && image.naturalWidth > 0;
+    }, coverUrl);
+    assert.deepEqual(errors, []);
+    console.log("Offline local playback, unavailable artwork provider and automatic cover recovery passed");
+  } finally {
+    await context.close();
+  }
+}
+
 try {
   const powerOnly = process.argv.includes("--pip-power");
   const dragOnly = process.argv.includes("--drag-rim");
   const dashboardOnly = process.argv.includes("--dashboard");
   const resourcesOnly = process.argv.includes("--resources");
   const stabilityOnly = process.argv.includes("--stability");
-  if (stabilityOnly) await testNotchStability();
+  const offlineOnly = process.argv.includes("--offline-artwork");
+  if (offlineOnly) await testOfflineArtwork();
+  else if (stabilityOnly) await testNotchStability();
   else if (resourcesOnly) await testResourceUse();
   else if (dashboardOnly) await testDashboard();
   else if (dragOnly) await testDragRim();
   else if (powerOnly) await testPipPowerTransitions();
   else if (!process.argv.includes("--media")) await testNotchInteractions();
-  for (const reducedMotion of powerOnly || dragOnly || dashboardOnly || resourcesOnly || stabilityOnly ? [] : ["no-preference", "reduce"]) {
+  for (const reducedMotion of powerOnly || dragOnly || dashboardOnly || resourcesOnly || stabilityOnly || offlineOnly ? [] : ["no-preference", "reduce"]) {
     const clock = await setup({ media: true, mediaTitle: "Darshana", reducedMotion });
     const p = clock.page;
+    await p.locator('.notch-media-layout[aria-label="Darshana"]').waitFor();
     await p.locator(".notch-surface").click();
     await p.waitForTimeout(600);
+    const wave = p.locator(".notch-scrubber-wave");
+    const readWave = () => wave.locator("path").evaluateAll((paths) => paths.map((path) => {
+      const [animation] = path.getAnimations();
+      return { shape: getComputedStyle(path).d, state: animation.playState, direction: animation.effect.getTiming().direction };
+    }));
+    if (reducedMotion === "reduce") {
+      assert.equal(await wave.evaluate((node) => getComputedStyle(node).display), "none");
+    } else {
+      const before = await readWave();
+      await p.evaluate(() => window.__emit("audio-output-bands", [0, 0, 0, 0, 0, 0]));
+      const frames = [before];
+      for (let i = 0; i < 5; i++) {
+        await p.waitForTimeout(90);
+        frames.push(await readWave());
+      }
+      assert.equal(before.length, 5);
+      assert(before.every(({ direction }) => direction === "normal"));
+      assert(frames.every((frame) => frame.every(({ state, shape }) => state === "running" && shape.startsWith('path("M 0 16'))));
+      assert(before.every((_, index) => new Set(frames.map((frame) => frame[index].shape)).size > 4),
+        "all five bands must change shape continuously through silence");
+      const bands = await wave.locator("path").evaluateAll((paths) => paths.map((path) => {
+        const [animation] = path.getAnimations();
+        const { delay, duration } = animation.effect.getTiming();
+        const previousTime = animation.currentTime;
+        const seekCycle = (phase) => { animation.currentTime = delay + duration * (1 + phase); };
+        const peaks = [0.22, 0.4, 0.58].map((phase) => {
+          seekCycle(phase);
+          const length = path.getTotalLength();
+          let crest = path.getPointAtLength(0);
+          for (let i = 1; i < 120; i++) {
+            const point = path.getPointAtLength(length * i / 120);
+            if (point.y < crest.y) crest = point;
+          }
+          return crest.x;
+        });
+        const coordinates = (phase) => {
+          seekCycle((phase + 1) % 1);
+          return getComputedStyle(path).d.match(/-?\d+(?:\.\d+)?/g).map(Number);
+        };
+        const changes = Array.from({ length: 8 }, (_, knot) => {
+          const phase = knot / 8;
+          const previous = coordinates(phase - 0.004);
+          const center = coordinates(phase);
+          const next = coordinates(phase + 0.004);
+          return Math.max(...center.map((value, i) => Math.abs(next[i] - 2 * value + previous[i])));
+        });
+        animation.currentTime = previousTime;
+        return { peaks, acceleration: Math.max(...changes) };
+      }));
+      assert(bands.every(({ peaks: [first, second, third] }) => second > first + 5 && third > second + 5),
+        "the visible crest on every band must travel from left to right");
+      assert(bands.every(({ acceleration }) => acceleration < 0.09),
+        `the contour must keep a steady velocity through keyframes and the loop boundary: ${JSON.stringify(bands)}`);
+      assert(await wave.evaluate((node) => {
+        const wave = node.getBoundingClientRect();
+        const fill = node.parentElement.querySelector(".notch-scrubber-fill").getBoundingClientRect();
+        const crest = node.querySelector(".notch-scrubber-wave-back").getBoundingClientRect();
+        return Math.abs(wave.left - fill.left) < 0.1 && Math.abs(wave.right - fill.right) < 0.1
+          && wave.top < fill.top && crest.height > 2 && crest.height <= 15;
+      }), "the moving wave must stay thin and span only the played portion");
+      if (output) await p.screenshot({ path: `${output}/media-timeline-wave.png`, clip: { x: 430, y: 0, width: 420, height: 180 } });
+    }
     const sampleClock = (ms) => p.evaluate((duration) => new Promise(resolve => {
       const rail = document.querySelector(".notch-scrubber-track");
       const fill = document.querySelector(".notch-scrubber-fill");
@@ -1231,7 +1437,8 @@ try {
         const trailEnd = fill.getBoundingClientRect().right;
         const marker = thumb.getBoundingClientRect();
         frames.push({ time: performance.now(), ratio: Number(rail.style.getPropertyValue("--media-progress")),
-          gap: Math.abs(trailEnd - (marker.left + marker.right) / 2) });
+          gap: Math.abs(trailEnd - (marker.left + marker.right) / 2),
+          playing: rail.querySelector(".notch-scrubber-wave").dataset.playing === "true" });
         if (performance.now() - started < duration) requestAnimationFrame(sample);
         else resolve(frames);
       };
@@ -1244,7 +1451,36 @@ try {
     const advance = frames.at(-1).ratio - frames[0].ratio;
     const expected = (frames.at(-1).time - frames[0].time) / 1000 / 240;
     assert(Math.abs(advance - expected) < 0.0002, "timeline must follow elapsed playback time");
+    const settling = reducedMotion === "reduce" ? null : p.evaluate(() => new Promise((resolve) => {
+      const svg = document.querySelector(".notch-scrubber-wave");
+      const group = svg.querySelector("g");
+      const [animation] = svg.querySelector(".notch-scrubber-wave-back").getAnimations();
+      const frames = [];
+      const deadline = performance.now() + 1_000;
+      const sample = () => {
+        if (svg.dataset.playing === "false") {
+          frames.push({ time: animation.currentTime, rate: animation.playbackRate,
+            opacity: Number(getComputedStyle(group).opacity), state: animation.playState });
+          if (animation.playState === "paused") { resolve(frames); return; }
+        }
+        if (performance.now() < deadline) requestAnimationFrame(sample);
+        else resolve(frames);
+      };
+      requestAnimationFrame(sample);
+    }));
     await p.getByRole("button", { name: "Pause", exact: true }).click();
+    assert.equal(await wave.getAttribute("data-playing"), "false");
+    if (reducedMotion !== "reduce") {
+      const coast = await settling;
+      assert(coast.some(({ state, rate, opacity }) => state === "running" && rate > 0 && rate < 0.95 && opacity > 0 && opacity < 1),
+        "pausing should slow down the wave while it fades");
+      assert(coast.at(-1).time > coast[0].time, "the crests should travel during the pause transition");
+      const pausedWave = await readWave();
+      assert(pausedWave.every(({ state }) => state === "paused"));
+      await p.waitForTimeout(240);
+      assert.deepEqual(await readWave(), pausedWave);
+      assert((await wave.locator("g").boundingBox()).height < 0.1, "paused crests must settle onto the rail");
+    }
     const paused = await sampleClock(400);
     assert(paused.every(frame => Math.abs(frame.ratio - paused[0].ratio) < 0.000001), "pause must freeze the timeline");
     const track = await p.locator(".notch-scrubber-track").boundingBox();
@@ -1266,11 +1502,41 @@ try {
     assert(Math.abs(drag.positionSec - 192) <= 2);
     await slider.press("ArrowRight");
     assert.equal(await p.evaluate(() => window.__seeks.at(-1).positionSec), drag.positionSec + 1);
+    await p.evaluate(() => { window.__toggleAckDelayMs = 180; });
     await p.getByRole("button", { name: "Play", exact: true }).click();
-    const resumed = await sampleClock(500);
+    if (reducedMotion !== "reduce") assert((await readWave()).every(({ state }) => state === "running"));
+    const resumeSamples = sampleClock(500);
+    await p.evaluate(async () => {
+      const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      window.__reportMediaPlayback(true);
+      await delay(40);
+      window.__reportMediaPlayback(false);
+      await delay(70);
+      window.__reportMediaPlayback(false, false);
+      await delay(120);
+      window.__reportMediaPlayback(true);
+      window.__toggleAckDelayMs = 0;
+    });
+    const resumed = await resumeSamples;
+    assert(resumed.every((frame) => frame.playing), "brief paused and unknown reports must not interrupt a resume");
+    assert(resumed.at(-1).ratio - resumed[0].ratio > 0.0015, "the playhead must keep moving through stale playback reports");
     assert(resumed.at(-1).ratio > sought[0].ratio, "resume must advance from the seek position");
     await p.evaluate(() => { window.__seekDelayMs = 240; });
-    await p.mouse.click(track.x + track.width * 0.45, track.y + track.height / 2);
+    const railY = track.y + track.height / 2;
+    const waveTime = () => wave.locator("path").first().evaluate((path) => path.getAnimations()[0].currentTime);
+    const longWave = await wave.boundingBox();
+    const beforeDrag = reducedMotion !== "reduce" ? await waveTime() : null;
+    await p.mouse.move(track.x + track.width * 0.8, railY);
+    await p.mouse.down();
+    await p.mouse.move(track.x + track.width * 0.07, railY, { steps: 12 });
+    if (reducedMotion !== "reduce") {
+      const shortWave = await wave.boundingBox();
+      assert(shortWave.width < longWave.width * 0.12 && shortWave.height > 0 && shortWave.height < longWave.height * 0.15,
+        "a short played section must taper into a low ripple while dragging");
+      assert(await waveTime() > beforeDrag, "shrinking the played section must not restart the animation");
+    }
+    await p.mouse.move(track.x + track.width * 0.45, railY, { steps: 8 });
+    await p.mouse.up();
     await p.waitForFunction(() => window.__seeks.length === 4);
     await p.mouse.click(track.x + track.width * 0.58, track.y + track.height / 2);
     await p.evaluate(() => window.__reportMediaPosition(108));

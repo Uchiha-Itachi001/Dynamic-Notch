@@ -114,7 +114,7 @@ export const tauriBridge = {
         net_sent_speed_bps: 0,
         net_recv_formatted: "0 B/s",
         net_sent_formatted: "0 B/s",
-        net_type: "wifi",
+        net_type: navigator.onLine ? "unknown" : "disconnected",
         gpu_percent: null,
         storage_used_gb: 220,
         storage_total_gb: 512,
@@ -216,24 +216,8 @@ export const tauriBridge = {
     }
   },
 
-  getAutoStartStatus: async (): Promise<boolean> => {
-    try {
-      return await invoke<boolean>("get_auto_start_status");
-    } catch (e) {
-      console.error("getAutoStartStatus error:", e);
-      return false;
-    }
-  },
-
-  setAutoStart: async (enabled: boolean): Promise<boolean> => {
-    try {
-      await invoke("set_auto_start", { enabled });
-      return true;
-    } catch (e) {
-      console.error("setAutoStart error:", e);
-      return false;
-    }
-  },
+  getAutoStartStatus: () => invoke<boolean>("get_auto_start_status"),
+  setAutoStart: (enabled: boolean) => invoke<void>("set_auto_start", { enabled }),
 
   broadcastSettingChange: async (key: string, value: unknown): Promise<void> => {
     try {

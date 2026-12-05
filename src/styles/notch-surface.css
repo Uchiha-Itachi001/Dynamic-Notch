@@ -551,6 +551,52 @@
   background: linear-gradient(180deg, var(--wave-gradient-top, #92ddff) -35%, var(--scrubber-accent) 70%);
   transition: none;
 }
+.notch-scrubber-wave {
+  --scrubber-wave-tint: var(--wave-gradient-top, #92ddff);
+  position: absolute;
+  inset-inline: 0;
+  bottom: calc(100% - 1px);
+  width: 100%;
+  height: 15px;
+  overflow: hidden;
+  pointer-events: none;
+  transform: scaleX(var(--media-progress)) scaleY(clamp(0, calc((var(--media-progress) * 38 - 1.4) / 15), 1));
+  transform-origin: left bottom;
+}
+.notch-scrubber-wave > g {
+  opacity: 0;
+  transform: scaleY(0);
+  transform-origin: left bottom;
+  transition: transform 210ms var(--surface-ease), opacity 180ms ease-out;
+}
+.notch-scrubber-wave[data-playing="true"] > g { opacity: 1; transform: scaleY(1); }
+.notch-scrubber-wave path {
+  transform-origin: center bottom;
+}
+.notch-scrubber-wave .notch-scrubber-wave-haze {
+  fill: color-mix(in srgb, var(--scrubber-wave-tint) 80%, var(--scrubber-accent));
+  opacity: 0.27;
+  transform: scaleY(0.9);
+}
+.notch-scrubber-wave .notch-scrubber-wave-back {
+  fill: color-mix(in srgb, var(--scrubber-accent) 88%, var(--scrubber-wave-tint));
+  opacity: 0.83;
+}
+.notch-scrubber-wave .notch-scrubber-wave-middle {
+  fill: color-mix(in srgb, var(--scrubber-accent) 75%, #ffc796);
+  opacity: 0.71;
+  transform: scaleY(0.73);
+}
+.notch-scrubber-wave .notch-scrubber-wave-highlight {
+  fill: color-mix(in srgb, var(--scrubber-wave-tint) 52%, #fff7e8);
+  opacity: 0.66;
+  transform: scaleY(0.57);
+}
+.notch-scrubber-wave .notch-scrubber-wave-front {
+  fill: color-mix(in srgb, var(--scrubber-wave-tint) 72%, #fff);
+  opacity: 0.62;
+  transform: scaleY(0.79);
+}
 .notch-scrubber-track--continuous .notch-scrubber-thumb {
   left: 0;
   box-sizing: border-box;
@@ -722,6 +768,13 @@
 
 @media (prefers-reduced-motion: reduce) {
   .notch-continuous { --surface-duration: 0.01ms; }
+  .notch-scrubber-wave { display: none; }
+  .notch-continuous[data-style-phase="travel"],
+  .notch-continuous .notch-surface,
+  .notch-continuous:is([data-style-phase="shrink"], [data-style-phase="travel"]) .dynamic-notch.notch-surface,
+  .notch-continuous:is([data-style-phase="shrink"], [data-style-phase="travel"]) .notch-surface .notch-ear {
+    transition: none !important;
+  }
   .notch-continuous,
   .notch-continuous *,
   .notch-continuous .notch-content-clip * {

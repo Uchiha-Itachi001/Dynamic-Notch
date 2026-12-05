@@ -108,7 +108,7 @@ test("swipe pointer capture allows normal jitter on control buttons without bloc
   assert.equal(isHorizontalSwipeCommit(25, 2), false);
 });
 
-test("resolveOptimisticPlaying clears immediately when native status catches up or window expires", () => {
+test("resolveOptimisticPlaying confirms a pause and protects resume through transient status reports", () => {
   const pending = { target: false, expiresAt: 2000 };
   assert.deepEqual(resolveOptimisticPlaying(true, pending, 1500), {
     isPlaying: false,
@@ -120,6 +120,17 @@ test("resolveOptimisticPlaying clears immediately when native status catches up 
   });
   assert.deepEqual(resolveOptimisticPlaying(true, pending, 2001), {
     isPlaying: true,
+    nextOptimistic: null,
+  });
+  const resume = { target: true, expiresAt: 3000 };
+  for (const reportedStatus of [true, false, undefined]) {
+    assert.deepEqual(resolveOptimisticPlaying(reportedStatus, resume, 2800), {
+      isPlaying: true,
+      nextOptimistic: resume,
+    });
+  }
+  assert.deepEqual(resolveOptimisticPlaying(false, resume, 3000), {
+    isPlaying: false,
     nextOptimistic: null,
   });
 });

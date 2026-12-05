@@ -12,6 +12,7 @@ export function usePipAttention(face: RefObject<HTMLSpanElement | null>) {
     const track = createAttentionTracker(now());
     const native = isTauri();
     let mounted = true;
+    let sampling = false;
     let timer = 0;
     let fallback: PipAttentionSample | null = null;
     let cachedCenter: DesktopPoint | null = null;
@@ -44,8 +45,11 @@ export function usePipAttention(face: RefObject<HTMLSpanElement | null>) {
     if (!native) window.addEventListener("pointermove", rememberPointer, { passive: true });
 
     const sample = async () => {
+      timer = 0;
+      if (sampling || document.hidden) return;
+      sampling = true;
       let reading = fallback;
-      if (native && !document.hidden) {
+      if (native) {
         try {
           const current = attention.current;
           reading = (await tauriBridge.getPipAttention(!current.sleeping && current.pointerActivity < 0.85)) ?? fallback;
@@ -53,7 +57,8 @@ export function usePipAttention(face: RefObject<HTMLSpanElement | null>) {
           // Local pointer input still works in browser previews.
         }
       }
-      if (!mounted) return;
+      sampling = false;
+      if (!mounted || document.hidden) return;
       const sampleNow = now();
       const next = track(sampleNow, reading);
       const previous = attention.current;
@@ -88,13 +93,23 @@ export function usePipAttention(face: RefObject<HTMLSpanElement | null>) {
           }
         }
       }
-      timer = window.setTimeout(sample, next.sleeping ? 220 : 130);
+      timer = window.setTimeout(sample, next.sleeping ? 320 : 130);
     };
 
+    const updateVisibility = () => {
+      window.clearTimeout(timer);
+      timer = 0;
+      if (!document.hidden) {
+        markDirty();
+        void sample();
+      }
+    };
+    document.addEventListener("visibilitychange", updateVisibility);
     void sample();
     return () => {
       mounted = false;
       window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", updateVisibility);
       resizeObserver?.disconnect();
       window.removeEventListener("resize", markDirty);
       if (!native) window.removeEventListener("pointermove", rememberPointer);

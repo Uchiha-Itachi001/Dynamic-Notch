@@ -1,6 +1,6 @@
 [package]
 name = "notch"
-version = "0.2.11"
+version = "0.2.13"
 description = "Dynamic Notch — Standalone Windows Dynamic Island"
 authors = ["Pankoj Roy"]
 edition = "2021"
@@ -20,6 +20,7 @@ serde_json = "1"
 base64 = "0.22"
 
 [target.'cfg(target_os = "windows")'.dependencies]
+winreg = "0.55"
 windows-core = "0.62"
 webview2-com = "0.39"
 windows-collections = "0.2"
@@ -53,6 +54,7 @@ windows = { version = "0.61", features = [
   "Win32_Media_Audio_Endpoints",
   "Win32_Devices_FunctionDiscovery",
   "Devices_Enumeration",
+  "Networking_Connectivity",
   "Media_Control",
   "Storage_Streams",
   "Storage_FileProperties",

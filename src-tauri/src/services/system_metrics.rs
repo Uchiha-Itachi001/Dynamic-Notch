@@ -2,10 +2,15 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use crate::models::types::SystemMetrics;
 use windows::Win32::Foundation::FILETIME;
-use windows::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, GetBestInterface, MIB_IF_TABLE2, MIB_IF_TYPE_LOOPBACK};
+use windows::Networking::Connectivity::{NetworkConnectivityLevel, NetworkInformation};
+use windows::Win32::NetworkManagement::IpHelper::{
+    FreeMibTable, GetIfTable2, IF_TYPE_ETHERNET_CSMACD, IF_TYPE_IEEE80211, MIB_IF_TABLE2,
+    MIB_IF_TYPE_LOOPBACK,
+};
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows::Win32::System::Threading::GetSystemTimes;
+use windows::Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED};
 
 static APP_START_TIME: OnceLock<Instant> = OnceLock::new();
 
@@ -57,16 +62,60 @@ fn format_speed(bytes_per_sec: u64) -> String {
     }
 }
 
+fn connection_label(
+    level: Option<NetworkConnectivityLevel>,
+    adapter: impl FnOnce() -> Option<u32>,
+) -> &'static str {
+    match level {
+        Some(NetworkConnectivityLevel::None | NetworkConnectivityLevel::LocalAccess) => "disconnected",
+        Some(NetworkConnectivityLevel::ConstrainedInternetAccess) => "limited",
+        Some(NetworkConnectivityLevel::InternetAccess) => match adapter() {
+            Some(IF_TYPE_IEEE80211) => "wifi",
+            Some(IF_TYPE_ETHERNET_CSMACD) => "ethernet",
+            _ => "other",
+        },
+        _ => "unknown",
+    }
+}
+
+struct WinrtApartment(bool);
+
+impl Drop for WinrtApartment {
+    fn drop(&mut self) {
+        if self.0 {
+            unsafe { RoUninitialize() };
+        }
+    }
+}
+
+fn ensure_winrt_initialized() {
+    thread_local! {
+        static APARTMENT: WinrtApartment = unsafe {
+            let hr = RoInitialize(RO_INIT_MULTITHREADED);
+            WinrtApartment(hr.is_ok())
+        };
+    }
+    APARTMENT.with(|_| ());
+}
+
+fn network_type() -> &'static str {
+    ensure_winrt_initialized();
+    // Read Windows' existing connectivity assessment on the dashboard worker.
+    let profile = match NetworkInformation::GetInternetConnectionProfile() {
+        Ok(profile) => profile,
+        // A successful WinRT call with a null profile means no connection.
+        Err(error) if error.code().is_ok() => return "disconnected",
+        Err(_) => return "unknown",
+    };
+    connection_label(profile.GetNetworkConnectivityLevel().ok(), || {
+        profile.NetworkAdapter().ok()?.IanaInterfaceType().ok()
+    })
+}
+
 fn get_network_speeds() -> (u64, u64, String, String, String) {
     let mut p_table: *mut MIB_IF_TABLE2 = std::ptr::null_mut();
     let mut total_in: u64 = 0;
     let mut total_out: u64 = 0;
-    let mut has_ethernet_up = false;
-    let mut has_wifi_up = false;
-    let mut best_if_type: Option<String> = None;
-
-    let mut best_if_index: u32 = 0;
-    let has_best_if = unsafe { GetBestInterface(0x08080808, &mut best_if_index) == 0 };
 
     let res = unsafe { GetIfTable2(&mut p_table) };
     if res.is_ok() && !p_table.is_null() {
@@ -78,22 +127,6 @@ fn get_network_speeds() -> (u64, u64, String, String, String) {
             if row.Type != MIB_IF_TYPE_LOOPBACK {
                 total_in = total_in.saturating_add(row.InOctets);
                 total_out = total_out.saturating_add(row.OutOctets);
-
-                if has_best_if && row.InterfaceIndex == best_if_index && row.OperStatus.0 == 1 {
-                    if row.Type == 71 {
-                        best_if_type = Some("wifi".to_string());
-                    } else if row.Type == 6 {
-                        best_if_type = Some("ethernet".to_string());
-                    }
-                }
-
-                if row.OperStatus.0 == 1 {
-                    if row.Type == 71 {
-                        has_wifi_up = true;
-                    } else if row.Type == 6 {
-                        has_ethernet_up = true;
-                    }
-                }
             }
         }
 
@@ -102,20 +135,7 @@ fn get_network_speeds() -> (u64, u64, String, String, String) {
         }
     }
 
-    // Derive online state from Windows route table + UP interface without blocking TCP dials.
-    let net_type = if has_best_if && (has_wifi_up || has_ethernet_up) {
-        if let Some(t) = best_if_type {
-            t
-        } else if has_wifi_up {
-            "wifi".to_string()
-        } else if has_ethernet_up {
-            "ethernet".to_string()
-        } else {
-            "disconnected".to_string()
-        }
-    } else {
-        "disconnected".to_string()
-    };
+    let net_type = network_type().to_owned();
 
     let now = Instant::now();
     let mut net = NET_STATE.lock().unwrap();
@@ -329,4 +349,35 @@ pub fn get_system_metrics() -> SystemMetrics {
     }
 
     result
+}
+
+#[cfg(test)]
+mod connectivity_tests {
+    use super::*;
+
+    #[test]
+    fn distinguishes_offline_captive_and_restored_internet() {
+        use NetworkConnectivityLevel as Level;
+        for level in [Level::None, Level::LocalAccess] {
+            assert_eq!(connection_label(Some(level), || Some(IF_TYPE_IEEE80211)), "disconnected");
+        }
+        assert_eq!(connection_label(None, || None), "unknown");
+        assert_eq!(connection_label(Some(Level::ConstrainedInternetAccess), || None), "limited");
+        for (adapter, label) in [
+            (Some(IF_TYPE_IEEE80211), "wifi"),
+            (Some(IF_TYPE_ETHERNET_CSMACD), "ethernet"),
+            (None, "other"),
+        ] {
+            assert_eq!(connection_label(Some(Level::InternetAccess), || adapter), label);
+        }
+    }
+
+    #[test]
+    fn worker_thread_initializes_winrt_for_connectivity_checks() {
+        let kind = std::thread::spawn(network_type).join().unwrap();
+        assert!(
+            matches!(kind, "wifi" | "ethernet" | "other" | "limited" | "disconnected"),
+            "unexpected network_type on worker thread: {kind}"
+        );
+    }
 }

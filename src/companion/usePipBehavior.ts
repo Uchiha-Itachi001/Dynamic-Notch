@@ -49,7 +49,15 @@ export function usePipBehavior(
       return;
     }
     const decide = behavior.current ??= createPipBehavior();
+    const clearTimer = () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
     const run = () => {
+      timerRef.current = null;
+      if (document.hidden) return;
       const decision = decide(
         performance.now(),
         hover.current,
@@ -63,18 +71,21 @@ export function usePipBehavior(
       timerRef.current = window.setTimeout(run, decision.waitMs);
     };
     scheduleRef.current = (delayMs = 0, powerChanged = false) => {
-      if (unplugging.current && !powerChanged) return;
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      if (document.hidden || (unplugging.current && !powerChanged)) return;
+      clearTimer();
       if (delayMs <= 0) run();
       else timerRef.current = window.setTimeout(run, delayMs);
     };
+    const updateVisibility = () => {
+      clearTimer();
+      if (!document.hidden) run();
+    };
+    document.addEventListener("visibilitychange", updateVisibility);
     run();
     return () => {
       scheduleRef.current = null;
-      if (timerRef.current !== null) {
-        window.clearTimeout(timerRef.current);
-        timerRef.current = null;
-      }
+      document.removeEventListener("visibilitychange", updateVisibility);
+      clearTimer();
     };
   }, [sleeping, attention]);
 

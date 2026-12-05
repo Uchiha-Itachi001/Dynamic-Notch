@@ -14,7 +14,7 @@ const DEFAULT_METRICS: SystemMetrics = {
   net_sent_speed_bps: 0,
   net_recv_formatted: "0 B/s",
   net_sent_formatted: "0 B/s",
-  net_type: "wifi",
+  net_type: "unknown",
   gpu_percent: null,
   storage_used_gb: 220,
   storage_total_gb: 512,
@@ -31,6 +31,7 @@ function metricsChanged(a: SystemMetrics, b: SystemMetrics): boolean {
   return (
     a.cpu_percent !== b.cpu_percent
     || a.ram_percent !== b.ram_percent
+    || a.total_ram_mb !== b.total_ram_mb
     || a.used_ram_mb !== b.used_ram_mb
     || a.battery_percent !== b.battery_percent
     || a.is_charging !== b.is_charging
@@ -43,7 +44,7 @@ function metricsChanged(a: SystemMetrics, b: SystemMetrics): boolean {
 }
 
 function desiredIntervalMs(): number | null {
-  if (listeners.size === 0) return null;
+  if (listeners.size === 0 || document.hidden) return null;
   let min = Infinity;
   for (const ms of listeners.values()) {
     if (ms < min) min = ms;
@@ -51,15 +52,18 @@ function desiredIntervalMs(): number | null {
   return min;
 }
 
-function fetchAndUpdate() {
-  if (listeners.size === 0) {
-    syncPolling();
-    return;
-  }
+function scheduleNextPoll() {
+  if (fetching || pollTimer !== null || activePollIntervalMs === null) return;
+  pollTimer = window.setTimeout(() => {
+    pollTimer = null;
+    fetchAndUpdate();
+  }, activePollIntervalMs);
+}
 
-  if (fetching) return;
+function fetchAndUpdate() {
+  if (fetching || activePollIntervalMs === null) return;
   fetching = true;
-  tauriBridge
+  void tauriBridge
     .getSystemMetrics()
     .then((metrics) => {
       const changed = metricsChanged(currentMetrics, metrics);
@@ -69,26 +73,24 @@ function fetchAndUpdate() {
       }
     })
     .catch(console.error)
-    .finally(() => { fetching = false; });
+    .finally(() => {
+      fetching = false;
+      scheduleNextPoll();
+    });
 }
 
 function syncPolling() {
   const nextInterval = desiredIntervalMs();
-  if (nextInterval === null) {
-    if (pollTimer !== null) {
-      clearInterval(pollTimer);
-      pollTimer = null;
-      activePollIntervalMs = null;
-    }
-    return;
-  }
-  if (pollTimer !== null && activePollIntervalMs === nextInterval) return;
+  if (activePollIntervalMs === nextInterval) return;
 
-  const spedUp = activePollIntervalMs === null || nextInterval < activePollIntervalMs;
-  if (pollTimer !== null) clearInterval(pollTimer);
+  const previousInterval = activePollIntervalMs;
+  if (pollTimer !== null) {
+    window.clearTimeout(pollTimer);
+    pollTimer = null;
+  }
   activePollIntervalMs = nextInterval;
-  if (spedUp) fetchAndUpdate();
-  pollTimer = window.setInterval(fetchAndUpdate, nextInterval);
+  if (nextInterval !== null && (previousInterval === null || nextInterval < previousInterval)) fetchAndUpdate();
+  scheduleNextPoll();
 }
 
 export function useSystemMetrics(enabled: boolean = true, intervalMs: number = 2000): SystemMetrics {
@@ -98,11 +100,13 @@ export function useSystemMetrics(enabled: boolean = true, intervalMs: number = 2
     if (!enabled) return;
 
     setMetrics(currentMetrics);
+    if (listeners.size === 0) document.addEventListener("visibilitychange", syncPolling);
     listeners.set(setMetrics, intervalMs);
     syncPolling();
 
     return () => {
       listeners.delete(setMetrics);
+      if (listeners.size === 0) document.removeEventListener("visibilitychange", syncPolling);
       syncPolling();
     };
   }, [enabled, intervalMs]);

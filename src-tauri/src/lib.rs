@@ -2,28 +2,36 @@ mod commands;
 mod models;
 mod services;
 
+#[cfg(not(test))]
 use tauri::Manager;
+use std::os::windows::io::{FromRawHandle, OwnedHandle};
+use windows::core::HSTRING;
+use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+use windows::Win32::System::Threading::{CreateMutexExW, SYNCHRONIZATION_SYNCHRONIZE};
+
+fn acquire_session_mutex(name: &HSTRING) -> windows::core::Result<Option<OwnedHandle>> {
+    unsafe {
+        let handle = CreateMutexExW(None, name, 0, SYNCHRONIZATION_SYNCHRONIZE.0)?;
+        let already_running = GetLastError() == ERROR_ALREADY_EXISTS;
+        let handle = OwnedHandle::from_raw_handle(handle.0);
+        Ok((!already_running).then_some(handle))
+    }
+}
 
 #[cfg(not(test))]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // 1. Single-instance enforcement
-    let mutex_name: Vec<u16> = "Global\\Notch_SingleInstance_Mutex\0".encode_utf16().collect();
-    let _mutex = unsafe {
-        windows::Win32::System::Threading::CreateMutexW(
-            None,
-            false,
-            windows::core::PCWSTR(mutex_name.as_ptr()),
-        )
+    // Each interactive Windows session needs its own overlay.
+    let _instance = match acquire_session_mutex(&HSTRING::from(r"Local\Notch_SingleInstance_Mutex")) {
+        Ok(Some(instance)) => instance,
+        Ok(None) => return,
+        Err(error) => {
+            eprintln!("[notch] Could not acquire the session mutex: {error}");
+            return;
+        }
     };
-    if unsafe { windows::Win32::Foundation::GetLastError() }
-        == windows::Win32::Foundation::ERROR_ALREADY_EXISTS
-    {
-        eprintln!("[notch] Another instance of Notch is already running. Exiting.");
-        return;
-    }
 
-    // 2. Ensure WebView2 compositor initializes with transparent surface
+    // Initialize the WebView2 compositor with a transparent surface.
     std::env::set_var("WEBVIEW2_DEFAULT_BACKGROUND_COLOR", "0");
 
     let app = tauri::Builder::default()
@@ -73,15 +81,17 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            #[cfg(not(dev))]
+            tauri::async_runtime::spawn_blocking(|| {
+                if let Err(error) = services::startup::reconcile_auto_start() {
+                    eprintln!("[notch] Could not configure auto-start: {error}");
+                }
+            });
             if let Err(e) = services::tray::setup_tray(app) {
                 eprintln!("[notch] Could not setup system tray icon: {e}");
             }
 
             let window = app.get_webview_window("main").unwrap();
-
-            if let Err(error) = services::startup::ensure_auto_start() {
-                eprintln!("[notch] Could not configure auto-start: {error}");
-            }
 
             let mon_res = window.primary_monitor();
             let cur_res = window.current_monitor();
@@ -142,4 +152,18 @@ pub fn run() {
         .expect("error while building Notch");
 
     app.run(|_app_handle, _event| {});
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn simultaneous_launches_share_the_session_until_the_first_exits() {
+        let name = HSTRING::from(format!(r"Local\Notch_Test_{}", std::process::id()));
+        let first = acquire_session_mutex(&name).unwrap().unwrap();
+        assert!(acquire_session_mutex(&name).unwrap().is_none());
+        drop(first);
+        assert!(acquire_session_mutex(&name).unwrap().is_some());
+    }
 }

@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { notchStorage } from "../services/notchStorage.ts";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { version } from "../../package.json";
 import {
   Sliders,
@@ -23,7 +24,7 @@ import {
 } from "lucide-react";
 import { tauriBridge } from "../services/tauriBridge";
 import { useSystemMetrics } from "../hooks/useSystemMetrics";
-import { COMPANION_DELAY_KEY, COMPANION_DELAYS, readCompanionDelay } from "../services/companionSettings";
+import { COMPANION_DELAY_KEY, COMPANION_DELAYS, parseCompanionDelay, readCompanionDelay } from "../services/companionSettings";
 import { SettingsDropdown } from "./SettingsDropdown";
 import "../styles/settings-window.css";
 
@@ -34,8 +35,11 @@ export function SettingsWindow() {
   const [companionDelay, setCompanionDelay] = useState(readCompanionDelay);
 
   // State: Auto-start
-  const [autoStart, setAutoStart] = useState<boolean>(false);
+  const [autoStart, setAutoStart] = useState<boolean | null>(null);
   const [autoStartLoading, setAutoStartLoading] = useState<boolean>(true);
+  const [autoStartError, setAutoStartError] = useState("");
+  const autoStartRevision = useRef(0);
+  const changingAutoStart = useRef(false);
 
   // State: Expand on hover
   const [expandOnHover, setExpandOnHover] = useState<boolean>(() => {
@@ -88,29 +92,73 @@ export function SettingsWindow() {
   });
 
   // Live telemetry for previewing hardware status
-  const [visible, setVisible] = useState(() => !document.hidden);
-  useEffect(() => {
-    const update = () => setVisible(!document.hidden);
-    document.addEventListener("visibilitychange", update);
-    update();
-    return () => document.removeEventListener("visibilitychange", update);
-  }, []);
-  const systemMetrics = useSystemMetrics(visible && activeTab === "hardware");
+  const systemMetrics = useSystemMetrics(activeTab === "hardware");
 
-  // Load auto-start state from backend on mount
+  // Settings stays mounted when hidden. Windows may change the approval while it is closed.
   useEffect(() => {
-    tauriBridge.getAutoStartStatus().then((status) => {
-      setAutoStart(status);
-      setAutoStartLoading(false);
+    const refresh = async () => {
+      if (changingAutoStart.current) return;
+      const revision = ++autoStartRevision.current;
+      setAutoStartLoading(true);
+      try {
+        const status = await tauriBridge.getAutoStartStatus();
+        if (revision === autoStartRevision.current) {
+          setAutoStart(status);
+          setAutoStartError("");
+        }
+      } catch (error) {
+        if (revision === autoStartRevision.current) {
+          setAutoStart(null);
+          setAutoStartError(`Could not read startup settings. ${String(error)}`);
+        }
+      } finally {
+        if (revision === autoStartRevision.current) setAutoStartLoading(false);
+      }
+    };
+    void refresh();
+    window.addEventListener("focus", refresh);
+    return () => {
+      ++autoStartRevision.current;
+      window.removeEventListener("focus", refresh);
+    };
+  }, []);
+
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    void listen<{ key: string; value: unknown }>("notch-settings-updated", (event) => {
+      const { key, value } = event.payload;
+      if (key === "companionDelay") {
+        const delay = parseCompanionDelay(value);
+        if (delay !== undefined) setCompanionDelay(delay);
+      }
+      if (key === "expandOnHover" && typeof value === "boolean") setExpandOnHover(value);
+      if (key === "peekKey" && (value === "Shift" || value === "Control")) setPeekKey(value);
+      if (key === "mediaBgMode" && (value === "cover" || value === "tint" || value === "plain")) setMediaBgMode(value);
+      if (key === "displayStyle" && (value === "notch" || value === "island")) setDisplayStyle(value);
+      if (key === "islandTheme" && (value === "ios" || value === "oneui")) setIslandTheme(value);
+    }).then((fn) => {
+      unlisten = fn;
     });
+    return () => {
+      if (unlisten) unlisten();
+    };
   }, []);
 
   const handleToggleAutoStart = async () => {
+    if (autoStartLoading || autoStart === null || changingAutoStart.current) return;
     const nextVal = !autoStart;
-    setAutoStart(nextVal);
-    const success = await tauriBridge.setAutoStart(nextVal);
-    if (!success) {
-      setAutoStart(!nextVal);
+    changingAutoStart.current = true;
+    setAutoStartLoading(true);
+    setAutoStartError("");
+    try {
+      await tauriBridge.setAutoStart(nextVal);
+      setAutoStart(nextVal);
+    } catch (error) {
+      setAutoStartError(String(error));
+      setAutoStart(await tauriBridge.getAutoStartStatus().catch(() => null));
+    } finally {
+      changingAutoStart.current = false;
+      setAutoStartLoading(false);
     }
   };
 
@@ -332,14 +380,16 @@ export function SettingsWindow() {
                     </div>
                     <div className="settings-row-info">
                       <span className="settings-row-title">Launch on Windows Startup</span>
-                      <span className="settings-row-desc">Automatically launch Notch when Windows starts up.</span>
+                      <span className="settings-row-desc" aria-live="polite">{autoStartError || "Automatically launch Notch when you sign in to Windows."}</span>
                     </div>
                   </div>
                   <div className="settings-row-right">
                     <button
                       className={`settings-switch ${autoStart ? "settings-switch--active" : ""}`}
                       onClick={handleToggleAutoStart}
-                      disabled={autoStartLoading}
+                      disabled={autoStartLoading || autoStart === null}
+                      role="switch"
+                      aria-checked={autoStart === true}
                       aria-label="Toggle Auto-Start"
                     >
                       <div className="settings-switch-thumb" />

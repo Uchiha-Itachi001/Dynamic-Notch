@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArrowDown, ArrowUp, BatteryCharging, EthernetPort, Power, Settings, Wifi, WifiOff } from "lucide-react";
+import { ArrowDown, ArrowUp, BatteryCharging, Ellipsis, EthernetPort, GlobeLock, Network, Power, Settings, Wifi, WifiOff } from "lucide-react";
 import { useMinuteClock } from "../hooks/useMinuteClock";
 import { getBatteryColor } from "../services/notchFormatters";
 import type { PowerStatus } from "../services/tauriBridge";
@@ -59,6 +59,15 @@ type HardwareKey = typeof hardware[number]["key"];
 
 const dialCenter = 56;
 
+const networkIndicators: Record<string, { icon: typeof Wifi; label: string }> = {
+  wifi: { icon: Wifi, label: "Wi-Fi" },
+  ethernet: { icon: EthernetPort, label: "Ethernet" },
+  other: { icon: Network, label: "Connected" },
+  limited: { icon: GlobeLock, label: "Limited internet" },
+  offline: { icon: WifiOff, label: "Offline" },
+  unknown: { icon: Ellipsis, label: "Network status unavailable" },
+};
+
 function ringPath(radius: number) {
   const bottom = dialCenter + radius * Math.sqrt(3) / 2;
   return `M ${dialCenter - radius / 2} ${bottom} A ${radius} ${radius} 0 1 1 ${dialCenter + radius / 2} ${bottom}`;
@@ -83,10 +92,8 @@ export function DashboardPanel({ metrics, powerStatus, expandOnHover, onToggleHo
     ram: loadPercent(metrics.ram_percent),
   };
   const netType = metrics.net_type.toLowerCase();
-  const offline = netType === "disconnected" || netType === "none";
-  const ethernet = netType === "ethernet";
-  const ConnectionIcon = offline ? WifiOff : ethernet ? EthernetPort : Wifi;
-  const connectionLabel = offline ? "Offline" : ethernet ? "Ethernet" : "Wi-Fi";
+  const connection = netType === "disconnected" || netType === "none" ? "offline" : netType;
+  const { icon: ConnectionIcon, label: connectionLabel } = networkIndicators[connection] ?? networkIndicators.unknown;
 
   return (
     <section className="notch-expanded-settings-card notch-dashboard" aria-label="Dashboard"
@@ -126,7 +133,7 @@ export function DashboardPanel({ metrics, powerStatus, expandOnHover, onToggleHo
             })}
           </svg>
           <div className="notch-dashboard-connection" role="img" aria-label={connectionLabel}
-            data-connection={offline ? "offline" : ethernet ? "ethernet" : "wifi"}>
+            data-connection={connection}>
             <ConnectionIcon size={22} strokeWidth={2} aria-hidden="true" />
           </div>
         </div>

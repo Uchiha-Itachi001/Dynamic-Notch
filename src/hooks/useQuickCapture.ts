@@ -1,5 +1,6 @@
 import { notchStorage } from "../services/notchStorage.ts";
-import { useState } from "react";
+import { isTauri } from "@tauri-apps/api/core";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   CAPTURE_MAX_LENGTH,
   MAX_CAPTURES,
@@ -10,10 +11,18 @@ import {
 export { CAPTURE_MAX_LENGTH };
 const NOTES_KEY = "notch_quick_captures_v1";
 const DRAFT_KEY = "notch_capture_draft_v1";
+const DRAFT_RECOVERY_KEY = "notch.captureDraftRecovery.v1";
+const DRAFT_WRITE_DELAY_MS = 350;
+const DRAFT_MAX_DELAY_MS = 1_400;
 
 interface Capture {
   id: string;
   text: string;
+}
+
+interface DraftRecovery {
+  text: string;
+  savedId?: string;
 }
 
 function readNotes(): Capture[] {
@@ -29,8 +38,26 @@ function readNotes(): Capture[] {
   } catch { return []; }
 }
 
+function readRecoveryRecord() {
+  try { return localStorage.getItem(DRAFT_RECOVERY_KEY); }
+  catch { return null; }
+}
+
+function recoverDraft(record: string | null) {
+  if (record === null) return null;
+  try {
+    const recovery = JSON.parse(record) as Partial<DraftRecovery> | null;
+    if (typeof recovery?.text !== "string") return null;
+    if (recovery.savedId && readNotes().some((note) => note.id === recovery.savedId)) return "";
+    return recovery.text;
+  } catch { return null; }
+}
+
 function readDraft() {
-  try { return sanitizeCaptureText(notchStorage.getItem(DRAFT_KEY) ?? "").slice(0, CAPTURE_MAX_LENGTH); }
+  try {
+    const recovery = isTauri() ? recoverDraft(readRecoveryRecord()) : null;
+    return sanitizeCaptureText(recovery ?? notchStorage.getItem(DRAFT_KEY) ?? "").slice(0, CAPTURE_MAX_LENGTH);
+  }
   catch { return ""; }
 }
 
@@ -38,6 +65,89 @@ export function useQuickCapture() {
   const [notes, setNotes] = useState(readNotes);
   const [draft, setDraft] = useState(readDraft);
   const [message, setMessage] = useState("");
+  const pendingDraft = useRef<{ text: string; record: string | null } | null>(null);
+  const writtenRecord = useRef<string | null>(null);
+  const firstEdit = useRef<number | null>(null);
+  const draftTimer = useRef<number | undefined>(undefined);
+
+  const flushDraft = useCallback(() => {
+    window.clearTimeout(draftTimer.current);
+    draftTimer.current = undefined;
+    firstEdit.current = null;
+    const pending = pendingDraft.current;
+    if (!pending) return;
+    try {
+      if (pending.text) notchStorage.setItem(DRAFT_KEY, pending.text);
+      else notchStorage.removeItem(DRAFT_KEY);
+      writtenRecord.current = pending.record;
+      pendingDraft.current = null;
+    } catch {
+      setMessage("This draft is only available while Notch is open.");
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    const clearRecovery = () => {
+      if (pendingDraft.current !== null || writtenRecord.current === null
+        || readRecoveryRecord() !== writtenRecord.current) return;
+      try {
+        localStorage.removeItem(DRAFT_RECOVERY_KEY);
+        writtenRecord.current = null;
+      } catch {}
+    };
+    const flushWhenHidden = () => {
+      if (document.hidden) flushDraft();
+    };
+    window.addEventListener("notch-storage-saved", clearRecovery);
+    window.addEventListener("pagehide", flushDraft);
+    document.addEventListener("visibilitychange", flushWhenHidden);
+
+    const record = readRecoveryRecord();
+    const recovery = recoverDraft(record);
+    if (recovery !== null) {
+      if (recovery === (notchStorage.getItem(DRAFT_KEY) ?? "")) {
+        writtenRecord.current = record;
+        if (!notchStorage.hasPendingWrites()) clearRecovery();
+      } else {
+        pendingDraft.current = { text: recovery, record };
+        flushDraft();
+      }
+    }
+
+    return () => {
+      window.removeEventListener("notch-storage-saved", clearRecovery);
+      window.removeEventListener("pagehide", flushDraft);
+      document.removeEventListener("visibilitychange", flushWhenHidden);
+      flushDraft();
+    };
+  }, [flushDraft]);
+
+  const writeDraft = (text: string, saved?: Capture) => {
+    pendingDraft.current = { text, record: null };
+    if (!isTauri()) {
+      flushDraft();
+      return;
+    }
+    const record = JSON.stringify({ text: saved?.text ?? text, savedId: saved?.id } satisfies DraftRecovery);
+    // Keep the latest draft recoverable even if the WebView closes before IPC finishes.
+    try {
+      localStorage.setItem(DRAFT_RECOVERY_KEY, record);
+      pendingDraft.current.record = record;
+    } catch {
+      flushDraft();
+      return;
+    }
+    if (saved) {
+      flushDraft();
+      return;
+    }
+    window.clearTimeout(draftTimer.current);
+    const now = performance.now();
+    firstEdit.current ??= now;
+    draftTimer.current = window.setTimeout(flushDraft,
+      Math.min(DRAFT_WRITE_DELAY_MS, DRAFT_MAX_DELAY_MS - (now - firstEdit.current)));
+  };
 
   const storeNotes = (next: Capture[]) => {
     try {
@@ -54,10 +164,11 @@ export function useQuickCapture() {
 
   const addTextNote = (rawText: string, savedMessage: string) => {
     const { text, clipped } = clipCaptureText(rawText);
-    if (!text) return false;
-    if (!storeNotes([{ id: crypto.randomUUID(), text }, ...notes])) return false;
+    if (!text) return null;
+    const capture = { id: crypto.randomUUID(), text };
+    if (!storeNotes([capture, ...notes])) return null;
     setMessage(clipped ? `Saved first ${CAPTURE_MAX_LENGTH} chars.` : savedMessage);
-    return true;
+    return capture;
   };
 
   return {
@@ -65,15 +176,15 @@ export function useQuickCapture() {
     edit: (text: string) => {
       setDraft(text);
       setMessage("");
-      try { if (text) notchStorage.setItem(DRAFT_KEY, text); else notchStorage.removeItem(DRAFT_KEY); }
-      catch { setMessage("This draft is only available while Notch is open."); }
+      writeDraft(text);
     },
     save: () => {
-      if (!addTextNote(draft, "Saved on this PC.")) return;
+      const saved = addTextNote(draft, "Saved on this PC.");
+      if (!saved) return;
       setDraft("");
-      try { notchStorage.removeItem(DRAFT_KEY); } catch {}
+      writeDraft("", saved);
     },
-    saveText: (rawText: string) => addTextNote(rawText, "Saved dropped text."),
+    saveText: (rawText: string) => Boolean(addTextNote(rawText, "Saved dropped text.")),
     copy: async (text: string) => {
       try {
         await navigator.clipboard.writeText(text);

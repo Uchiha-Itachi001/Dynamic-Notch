@@ -9,9 +9,33 @@ fn data_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(app.path().app_local_data_dir().map_err(|e| e.to_string())?.join("notch-data.json"))
 }
 
+fn quarantine_corrupt_file(path: &Path) -> io::Result<()> {
+    let corrupt = path.with_extension("corrupt.json");
+    unsafe {
+        MoveFileExW(
+            &HSTRING::from(path.as_os_str()),
+            &HSTRING::from(corrupt.as_os_str()),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+    }?;
+    Ok(())
+}
+
 fn read(path: &Path) -> io::Result<Data> {
     match fs::read(path) {
-        Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+        Ok(bytes) if bytes.iter().all(|b| b.is_ascii_whitespace()) => {
+            let _ = fs::remove_file(path);
+            Ok(Data::new())
+        }
+        Ok(bytes) => match serde_json::from_slice(&bytes) {
+            Ok(data) => Ok(data),
+            Err(error) => {
+                // Quarantine torn JSON from an abrupt shutdown so startup still recovers cleanly.
+                eprintln!("[notch] Recovering from corrupt storage file: {error}");
+                let _ = quarantine_corrupt_file(path);
+                Ok(Data::new())
+            }
+        },
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Data::new()),
         Err(e) => Err(e),
     }
@@ -98,6 +122,25 @@ mod tests {
         write(&path, &Data::new()).unwrap();
         assert!(!path.exists());
         assert!(!path.with_extension("tmp").exists());
+        fs::remove_dir(folder).unwrap();
+    }
+
+    #[test]
+    fn recovers_when_storage_file_is_empty_or_corrupt() {
+        let folder = std::env::temp_dir().join(format!("notch-storage-corrupt-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("notch-data.json");
+
+        fs::write(&path, b"").unwrap();
+        assert_eq!(read(&path).unwrap(), Data::new());
+        assert!(!path.exists());
+
+        fs::write(&path, b"{\"partial\":").unwrap();
+        assert_eq!(read(&path).unwrap(), Data::new());
+        assert!(!path.exists());
+        assert!(path.with_extension("corrupt.json").exists());
+
+        let _ = fs::remove_file(path.with_extension("corrupt.json"));
         fs::remove_dir(folder).unwrap();
     }
 }

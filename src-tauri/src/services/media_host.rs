@@ -1,4 +1,4 @@
-use crate::models::types::MediaSessionInfo;
+use crate::models::types::{MediaArtwork, MediaSessionInfo};
 use super::vlc;
 use windows::core::BOOL;
 use windows::Win32::Foundation::{HWND, LPARAM};
@@ -17,6 +17,26 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 static REFRESH: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
 static FETCH_LOCK: Mutex<()> = Mutex::new(());
+
+// A WinRT media provider can delay an operation indefinitely. Only poll an
+// outstanding operation, then cancel it so the next refresh can recover.
+macro_rules! media_result_within {
+    ($operation:expr, $timeout:expr) => {
+        $operation.ok().and_then(|operation| {
+            const WINRT_ASYNC_STARTED: i32 = 0;
+            let deadline = Instant::now() + $timeout;
+            while operation.Status().ok()?.0 == WINRT_ASYNC_STARTED {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    let _ = operation.Cancel();
+                    return None;
+                }
+                std::thread::sleep(remaining.min(Duration::from_millis(20)));
+            }
+            operation.GetResults().ok()
+        })
+    };
+}
 
 fn sampled_at_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64
@@ -42,6 +62,7 @@ fn init_media_apartment() {
 struct MediaCache {
     manager: Option<GlobalSystemMediaTransportControlsSessionManager>,
     last_fetch: Option<Instant>,
+    generation: u64,
     cached_session: Option<MediaSessionInfo>,
     target: Option<MediaTarget>,
     active_app_id: String,
@@ -52,6 +73,7 @@ struct MediaCache {
 static MEDIA_CACHE: Mutex<MediaCache> = Mutex::new(MediaCache {
     manager: None,
     last_fetch: None,
+    generation: 0,
     cached_session: None,
     target: None,
     active_app_id: String::new(),
@@ -98,14 +120,14 @@ impl SendThumb {
 struct ArtCacheEntry {
     title: String,
     artist: String,
-    art_base64: Option<String>,
-    fallback_art_base64: Option<String>,
+    art_base64: Option<MediaArtwork>,
+    fallback_art_base64: Option<MediaArtwork>,
     attempts: u8,
     retry_after: Instant,
 }
 
 static ART_CACHE: Mutex<Option<ArtCacheEntry>> = Mutex::new(None);
-static ART_FETCHING_KEY: Mutex<Option<(String, String)>> = Mutex::new(None);
+static ART_FETCHING: Mutex<bool> = Mutex::new(false);
 static LAST_VALID_TRACK: Mutex<Option<MediaSessionInfo>> = Mutex::new(None);
 
 pub fn is_genuine_track(title: &str, artist: &str, app_id: &str) -> bool {
@@ -313,15 +335,14 @@ fn extract_thumbnail_base64(thumb_ref: &windows::Storage::Streams::IRandomAccess
     use base64::Engine;
     use windows::Storage::Streams::DataReader;
 
-    let stream = thumb_ref.OpenReadAsync().ok()?.get().ok()?;
+    let stream = media_result_within!(thumb_ref.OpenReadAsync(), Duration::from_secs(2))?;
     let size = stream.Size().ok()? as usize;
     if size == 0 || size > 4 * 1024 * 1024 {
         return None;
     }
 
     let reader = DataReader::CreateDataReader(&stream).ok()?;
-    let load_op = reader.LoadAsync(size as u32).ok()?;
-    let loaded = load_op.get().ok()?;
+    let loaded = media_result_within!(reader.LoadAsync(size as u32), Duration::from_secs(2))?;
     if (loaded as usize) < size {
         return None;
     }
@@ -701,9 +722,10 @@ fn acquire_session_manager() -> Option<GlobalSystemMediaTransportControlsSession
             return Some(mgr.clone());
         }
     }
-    let mgr = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
-        .ok()
-        .and_then(|op| op.get().ok())?;
+    let mgr = media_result_within!(
+        GlobalSystemMediaTransportControlsSessionManager::RequestAsync(),
+        Duration::from_secs(2)
+    )?;
     if let Ok(mut guard) = MEDIA_CACHE.lock() {
         guard.manager = Some(mgr.clone());
     }
@@ -823,6 +845,42 @@ mod transport_tests {
     }
 
     #[test]
+    fn watcher_publishes_late_artwork_on_the_same_playing_session() {
+        let previous = MediaSessionInfo {
+            session_id: "test-player".to_owned(),
+            title: "Song".to_owned(),
+            artist: "Artist".to_owned(),
+            album_title: None,
+            is_playing: true,
+            playback_state_known: true,
+            can_toggle_play_pause: true,
+            can_seek: true,
+            playback_rate: 1.0,
+            sampled_at_ms: 1_000,
+            duration_sec: 100,
+            current_sec: 5,
+            album_art_base64: None,
+            fallback_art_base64: None,
+            position_ms: Some(5_000),
+            duration_ms: Some(100_000),
+        };
+        let mut next = previous.clone();
+        next.sampled_at_ms = 2_000;
+        next.position_ms = Some(6_000);
+        assert!(!changed(&previous, &next));
+
+        next.fallback_art_base64 = Some("data:image/png;base64,app".to_owned().into());
+        assert!(changed(&previous, &next));
+        let with_fallback = next.clone();
+
+        next.album_art_base64 = Some("data:image/png;base64,cover".to_owned().into());
+        assert!(changed(&with_fallback, &next));
+        assert!(!changed(&next, &next.clone()));
+        let serialized = serde_json::to_value(&next).unwrap();
+        assert_eq!(serialized["album_art_base64"], "data:image/png;base64,cover");
+    }
+
+    #[test]
     #[ignore = "requires a playing test video and NOTCH_TEST_MEDIA_TITLE"]
     fn live_video_transport() {
         let title = std::env::var("NOTCH_TEST_MEDIA_TITLE").expect("set the exact test video title");
@@ -862,13 +920,15 @@ pub fn get_current_media_session() -> Option<MediaSessionInfo> {
     let now = Instant::now();
 
     // 1. Check TTL cache snapshot to serve concurrent UI widgets without COM churn
-    if let Ok(guard) = MEDIA_CACHE.lock() {
+    let generation = {
+        let guard = MEDIA_CACHE.lock().ok()?;
         if let Some(last_time) = guard.last_fetch {
             if now.duration_since(last_time) < Duration::from_millis(750) {
                 return guard.cached_session.clone();
             }
         }
-    }
+        guard.generation
+    };
 
     init_media_apartment();
 
@@ -902,7 +962,7 @@ pub fn get_current_media_session() -> Option<MediaSessionInfo> {
                 .and_then(|rate| rate.Value().ok()).filter(|rate| rate.is_finite()).unwrap_or(1.0);
 
             let app_id = session.SourceAppUserModelId().map(|s| s.to_string()).unwrap_or_default();
-            let props = session.TryGetMediaPropertiesAsync().ok().and_then(|op| op.get().ok());
+            let props = media_result_within!(session.TryGetMediaPropertiesAsync(), Duration::from_secs(2));
 
             let (raw_title, raw_artist, mut album_title, send_thumb_opt) = if let Some(ref p) = props {
                 let t = p.Title().map(|s| s.to_string()).unwrap_or_default();
@@ -1031,7 +1091,7 @@ pub fn get_current_media_session() -> Option<MediaSessionInfo> {
                 }
 
                 // Asynchronous, non-blocking thumbnail extraction on background thread without stalling UI
-                let mut album_art_base64: Option<String> = None;
+                let mut album_art_base64 = None;
                 let mut fallback_art_base64 = None;
                 let mut needs_spawn = false;
 
@@ -1062,17 +1122,12 @@ pub fn get_current_media_session() -> Option<MediaSessionInfo> {
                     }
                 }
 
-                // Spawn background extractor strictly once per new track
+                // Keep only one extraction in flight. A subsequent snapshot will pick up the latest track.
                 if needs_spawn {
                     if let Some(send_thumb) = send_thumb_opt {
-                        let key = (title.clone(), artist.clone());
-                        let mut should_spawn = false;
-                        if let Ok(mut fetch_guard) = ART_FETCHING_KEY.lock() {
-                            if *fetch_guard != Some(key.clone()) {
-                                *fetch_guard = Some(key);
-                                should_spawn = true;
-                            }
-                        }
+                        let should_spawn = ART_FETCHING.lock().is_ok_and(|mut fetching| {
+                            !std::mem::replace(&mut *fetching, true)
+                        });
 
                         if should_spawn {
                             let t_clone = title.clone();
@@ -1084,7 +1139,7 @@ pub fn get_current_media_session() -> Option<MediaSessionInfo> {
                                     .map(|entry| entry.attempts.saturating_add(1)))
                                 .unwrap_or(1);
                             // Small stack: art extraction is I/O-bound, not recursion-heavy
-                            let _ = std::thread::Builder::new()
+                            let spawn = std::thread::Builder::new()
                                 .stack_size(256 * 1024)
                                 .spawn(move || {
                                 init_media_apartment();
@@ -1093,8 +1148,8 @@ pub fn get_current_media_session() -> Option<MediaSessionInfo> {
                                     // Keep ambiguous images eligible as a fallback while looking for track art.
                                     Some(image) if image.is_app_icon || (is_browser_session
                                         && image.width > 0 && image.width == image.height
-                                        && image.width <= 256) => (None, Some(image.base64)),
-                                    Some(image) => (Some(image.base64), None),
+                                        && image.width <= 256) => (None, Some(image.base64.into())),
+                                    Some(image) => (Some(image.base64.into()), None),
                                     None => (None, ART_CACHE.lock().ok().and_then(|guard| {
                                         guard.as_ref()
                                             .filter(|entry| entry.title == t_clone && entry.artist == a_clone)
@@ -1108,7 +1163,13 @@ pub fn get_current_media_session() -> Option<MediaSessionInfo> {
                                     } else {
                                         Duration::from_secs(3600)
                                     };
+                                let mut artwork_changed = false;
                                 if let Ok(mut art_guard) = ART_CACHE.lock() {
+                                    artwork_changed = art_guard.as_ref()
+                                        .filter(|entry| entry.title == t_clone && entry.artist == a_clone)
+                                        .map_or(art_val.is_some() || fallback_art.is_some(), |entry| {
+                                            entry.art_base64 != art_val || entry.fallback_art_base64 != fallback_art
+                                        });
                                     *art_guard = Some(ArtCacheEntry {
                                         title: t_clone.clone(),
                                         artist: a_clone.clone(),
@@ -1119,26 +1180,27 @@ pub fn get_current_media_session() -> Option<MediaSessionInfo> {
                                     });
                                 }
 
-                                if let Ok(mut fetch_guard) = ART_FETCHING_KEY.lock() {
-                                    let matches = fetch_guard.as_ref()
-                                        .map(|key| key.0 == t_clone && key.1 == a_clone)
-                                        .unwrap_or(false);
-                                    if matches {
-                                        *fetch_guard = None;
-                                    }
-                                }
-
-                                if art_val.is_some() || fallback_art.is_some() {
+                                if art_val.is_some() {
                                     if let Ok(mut last_guard) = LAST_VALID_TRACK.lock() {
                                         if let Some(ref mut last) = *last_guard {
                                             if last.title == t_clone && last.artist == a_clone {
-                                                if art_val.is_some() { last.album_art_base64 = art_val; }
+                                                last.album_art_base64 = art_val;
                                             }
                                         }
                                     }
+                                }
+                                if let Ok(mut fetching) = ART_FETCHING.lock() {
+                                    *fetching = false;
+                                }
+                                if artwork_changed {
                                     notify_media_changed();
                                 }
                             });
+                            if spawn.is_err() {
+                                if let Ok(mut fetching) = ART_FETCHING.lock() {
+                                    *fetching = false;
+                                }
+                            }
                         }
                     }
                 }
@@ -1156,7 +1218,7 @@ pub fn get_current_media_session() -> Option<MediaSessionInfo> {
                     can_seek,
                     playback_rate,
                     sampled_at_ms,
-                    album_art_base64: album_art_base64.clone(),
+                    album_art_base64,
                     fallback_art_base64,
                     position_ms,
                     duration_ms,
@@ -1237,22 +1299,25 @@ pub fn get_current_media_session() -> Option<MediaSessionInfo> {
         if let Ok(mut guard) = ART_CACHE.lock() {
             *guard = None;
         }
-        if let Ok(mut guard) = ART_FETCHING_KEY.lock() {
-            *guard = None;
-        }
     }
     cache.target = target;
     cache.active_app_id = resolved_app_id;
     cache.active_title = resolved_title;
-    cache.last_fetch = Some(now);
+    // Commands and the artwork worker can request a refresh while the native scan is running.
+    cache.last_fetch = (cache.generation == generation).then_some(now);
     cache.cached_session = final_session.clone();
 
     final_session
 }
 
+pub fn cached_media_session() -> Option<MediaSessionInfo> {
+    MEDIA_CACHE.lock().ok()?.cached_session.clone()
+}
+
 pub fn notify_media_changed() {
     if let Ok(mut cache) = MEDIA_CACHE.lock() {
         cache.last_fetch = None;
+        cache.generation = cache.generation.wrapping_add(1);
     }
     if let Ok(mut pending) = REFRESH.0.lock() {
         *pending = true;
@@ -1265,6 +1330,10 @@ fn changed(previous: &MediaSessionInfo, next: &MediaSessionInfo) -> bool {
     let predicted = previous.position_ms.unwrap_or(0) as f64
         + if previous.is_playing { elapsed as f64 * previous.playback_rate } else { 0.0 };
     previous.session_id != next.session_id || previous.is_playing != next.is_playing
+        || previous.title != next.title || previous.artist != next.artist
+        || previous.album_title != next.album_title
+        || previous.album_art_base64 != next.album_art_base64
+        || previous.fallback_art_base64 != next.fallback_art_base64
         || previous.duration_ms != next.duration_ms || previous.playback_rate != next.playback_rate
         || previous.position_ms.is_some() != next.position_ms.is_some()
         || previous.can_seek != next.can_seek || previous.can_toggle_play_pause != next.can_toggle_play_pause
@@ -1423,7 +1492,7 @@ pub fn focus_media_app() {
                 if let Ok(src) = session.SourceAppUserModelId() {
                     app_id = src.to_string().to_lowercase();
                 }
-                if let Ok(media_props) = session.TryGetMediaPropertiesAsync().and_then(|op| op.get()) {
+                if let Some(media_props) = media_result_within!(session.TryGetMediaPropertiesAsync(), Duration::from_secs(2)) {
                     if let Ok(t) = media_props.Title() {
                         session_title = t.to_string().to_lowercase();
                     }

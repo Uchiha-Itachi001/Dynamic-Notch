@@ -77,8 +77,13 @@ pub fn exit_app(app_handle: tauri::AppHandle) {
 }
 
 #[tauri::command]
-pub fn open_settings_window(app_handle: tauri::AppHandle) -> Result<(), String> {
-    window_manager::open_settings_window(&app_handle)
+pub async fn open_settings_window(app_handle: tauri::AppHandle) -> Result<(), String> {
+    // Run creation off WebView2's WebMessageReceived thread so WebView2 initializes cleanly.
+    tauri::async_runtime::spawn_blocking(move || {
+        window_manager::open_settings_window_blocking(&app_handle)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]

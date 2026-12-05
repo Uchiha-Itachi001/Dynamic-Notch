@@ -11,8 +11,9 @@ const MAX_DATA_ART_LENGTH = 6_000_000;
 const ART_REQUEST_TIMEOUT_MS = 5_500;
 
 const artCache = new Map<string, string>();
+const restoredUrls = new Map<string, string>();
 const colorCache = new Map<string, TrackColorTheme>();
-const inFlightRequests = new Map<string, Promise<string | null>>();
+const inFlightRequests = new Map<string, { promise: Promise<string | null>; signal?: AbortSignal }>();
 const failedRequestsUntil = new Map<string, number>();
 const GENERIC_ARTISTS = new Set([
   "", "local media", "chrome", "google chrome", "edge", "microsoft edge",
@@ -113,8 +114,9 @@ try {
         && now - item.time < STORAGE_TTL_MS
         && isAllowedArtworkUrl(item.url)
       ) {
-        artCache.set(key, item.url);
-        trimCache(artCache, MAX_MEM_CACHE);
+        // A persisted URL can outlive the browser's image cache.
+        restoredUrls.set(key, item.url);
+        trimCache(restoredUrls, MAX_PERSISTED_ENTRIES);
       }
     }
   }
@@ -298,6 +300,10 @@ export function getFallbackTrackTheme(title: string, artist: string): TrackColor
 }
 
 export const albumArtService = {
+  clearFailedLookups(): void {
+    failedRequestsUntil.clear();
+  },
+
   getCached(title: string, artist: string): string | null {
     if (!title && !artist) return null;
     const key = makeCacheKey(title, artist);
@@ -328,9 +334,15 @@ export const albumArtService = {
     if (retryAt && retryAt > Date.now()) return null;
 
     const inFlight = inFlightRequests.get(cacheKey);
-    if (inFlight) return inFlight;
+    if (inFlight && !inFlight.signal?.aborted) return inFlight.promise;
 
     const request = (async () => {
+      const restored = restoredUrls.get(cacheKey);
+      if (restored && await preloadImage(restored, signal)) {
+        cacheArtwork(cacheKey, restored);
+        restoredUrls.delete(cacheKey);
+        return restored;
+      }
       let artwork = await queryItunesArtwork(cleanTitle, cleanArtist, signal);
       if (!artwork && !signal?.aborted) {
         artwork = await queryDeezerArtwork(cleanTitle, cleanArtist, signal);
@@ -353,11 +365,12 @@ export const albumArtService = {
       return null;
     })();
 
-    inFlightRequests.set(cacheKey, request);
+    const entry = { promise: request, signal };
+    inFlightRequests.set(cacheKey, entry);
     try {
       return await request;
     } finally {
-      inFlightRequests.delete(cacheKey);
+      if (inFlightRequests.get(cacheKey) === entry) inFlightRequests.delete(cacheKey);
     }
   },
 

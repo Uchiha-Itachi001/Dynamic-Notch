@@ -13,6 +13,7 @@ import { DashboardPanel } from "./DashboardPanel";
 import { useMinuteClock } from "../hooks/useMinuteClock";
 import { NotchOsd } from "./NotchOsd";
 import { NotchContent, type PageSlide } from "./NotchContent";
+import { MediaTimelineWave } from "./MediaTimelineWave";
 import { useNotchRegion } from "../hooks/useNotchRegion";
 import { useAudioLevels } from "../hooks/useAudioLevels";
 import { IdleCompanion } from "./IdleCompanion";
@@ -77,21 +78,34 @@ const MediaScrubber: React.FC<{
   const paintProgress = useCallback(() => {
     const position = preview ?? getMediaPlaybackPosition();
     const ratio = duration > 0 ? Math.min(1, Math.max(0, position / duration)) : 0;
-    trackRef.current?.style.setProperty("--media-progress", String(ratio));
+    const value = String(ratio);
+    const style = trackRef.current?.style;
+    if (style && style.getPropertyValue("--media-progress") !== value) style.setProperty("--media-progress", value);
+    return ratio;
   }, [duration, preview]);
 
   // Paint seeks/pauses before the browser displays the next frame.
-  useLayoutEffect(() => { if (active) paintProgress(); }, [paintProgress, progress.progressPercent, progress.isPlaying, active]);
+  useLayoutEffect(() => { if (active && !document.hidden) paintProgress(); }, [paintProgress, progress.progressPercent, progress.isPlaying, active]);
+  const clockRunning = active && progress.isPlaying && progress.hasPosition &&
+    duration > 0 && progress.progressPercent < 100 && preview === null;
   useEffect(() => {
-    if (!active || !progress.isPlaying || duration <= 0 || preview !== null) return;
+    if (!active) return;
     let frame = 0;
     const tick = () => {
-      paintProgress();
-      frame = requestAnimationFrame(tick);
+      frame = paintProgress() < 1 ? requestAnimationFrame(tick) : 0;
     };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
-  }, [active, progress.isPlaying, duration, paintProgress, preview]);
+    const syncVisibility = () => {
+      cancelAnimationFrame(frame);
+      if (document.hidden) frame = 0;
+      else frame = paintProgress() < 1 && clockRunning ? requestAnimationFrame(tick) : 0;
+    };
+    syncVisibility();
+    document.addEventListener("visibilitychange", syncVisibility);
+    return () => {
+      document.removeEventListener("visibilitychange", syncVisibility);
+      cancelAnimationFrame(frame);
+    };
+  }, [active, clockRunning, paintProgress]);
 
   const endDrag = () => {
     dragging.current = false;
@@ -115,6 +129,7 @@ const MediaScrubber: React.FC<{
       <span className="notch-time-label">{positionVisible ? formatTime(currentSec) : "—"}</span>
       <div ref={trackRef} className="notch-scrubber-track notch-scrubber-track--continuous" data-seekable={enabled}
         data-position-known={positionVisible}>
+        {active && positionVisible && <MediaTimelineWave playing={progress.isPlaying} />}
         <div className="notch-scrubber-fill" />
         <div className="notch-scrubber-marker">
           <div className="notch-scrubber-thumb" />
@@ -1241,8 +1256,8 @@ export const DynamicNotch: React.FC = () => {
                 </button>
                 <button type="button" className="notch-btn-icon notch-btn-icon--play" onClick={handleTogglePlay}
                   disabled={liveMedia?.can_toggle_play_pause === false}
-                  aria-label={liveMedia?.playback_state_known === false ? "Play or pause" : activeIsPlaying ? "Pause" : "Play"}>
-                  {liveMedia?.playback_state_known === false ? (
+                  aria-label={activeIsPlaying ? "Pause" : liveMedia?.playback_state_known === false ? "Play or pause" : "Play"}>
+                  {!activeIsPlaying && liveMedia?.playback_state_known === false ? (
                     <svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor" aria-hidden="true">
                       <path d="M3 4.5v15l10-7.5zM15 5h2.5v14H15zm4.5 0H22v14h-2.5z" />
                     </svg>
@@ -1282,7 +1297,12 @@ export const DynamicNotch: React.FC = () => {
 
         {expandedType === "settings" && (
           <DashboardPanel metrics={systemMetrics} powerStatus={powerStatus} expandOnHover={expandOnHover}
-            onToggleHover={() => setExpandOnHover((enabled) => !enabled)}
+            onToggleHover={() => setExpandOnHover((enabled) => {
+              const nextVal = !enabled;
+              notchStorage.setItem("notch_expand_on_hover", JSON.stringify(nextVal));
+              void tauriBridge.broadcastSettingChange("expandOnHover", nextVal);
+              return nextVal;
+            })}
             onSettings={handleOpenSettingsWindow}
             onExit={() => void tauriBridge.exitApp()} />
         )}

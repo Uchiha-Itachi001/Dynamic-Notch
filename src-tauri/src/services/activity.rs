@@ -77,7 +77,7 @@ pub fn start(app: AppHandle) {
         use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
         use windows::Win32::Storage::FileSystem::{
             FindCloseChangeNotification, FindFirstChangeNotificationW, FindNextChangeNotification,
-            FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_CHANGE_SIZE,
+            FILE_NOTIFY_CHANGE_FILE_NAME,
         };
         use windows::Win32::System::Threading::WaitForSingleObject;
 
@@ -90,8 +90,9 @@ pub fn start(app: AppHandle) {
 
         let open_watch = || downloads_dir().and_then(|dir| {
             let wide: Vec<u16> = dir.as_os_str().encode_wide().chain(Some(0)).collect();
-            let flags = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE;
-            unsafe { FindFirstChangeNotificationW(PCWSTR(wide.as_ptr()), false, flags).ok() }.map(DirWatch)
+            // Idle detection only needs creation and renames. Active downloads already sample size.
+            unsafe { FindFirstChangeNotificationW(PCWSTR(wide.as_ptr()), false, FILE_NOTIFY_CHANGE_FILE_NAME).ok() }
+                .map(DirWatch)
         });
 
         let mut dir_watch = open_watch();
@@ -102,6 +103,8 @@ pub fn start(app: AppHandle) {
             let now = Instant::now();
 
             if let Some(sample) = newest_partial_download() {
+                // Keep only recent samples when multiple partial files take turns being newest.
+                prior_sizes.retain(|_, (_, at)| now.duration_since(*at) < Duration::from_secs(5));
                 let (previous_size, previous_at) = prior_sizes
                     .get(&sample.path)
                     .copied()

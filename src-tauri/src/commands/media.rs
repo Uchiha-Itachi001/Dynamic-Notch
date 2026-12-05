@@ -37,11 +37,13 @@ pub fn media_seek(position_sec: f64, session_id: Option<String>) -> Result<(), S
 }
 
 #[tauri::command]
-pub fn media_focus_app() {
-    media_host::focus_media_app();
+pub async fn media_focus_app() -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(media_host::focus_media_app)
+        .await
+        .map_err(|error| error.to_string())
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 pub fn get_media_session_info() -> Option<MediaSessionInfo> {
-    media_host::get_current_media_session()
+    media_host::cached_media_session()
 }

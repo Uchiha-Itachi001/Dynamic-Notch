@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SystemMetrics {
@@ -24,6 +25,35 @@ pub struct SystemMetrics {
     pub uptime_seconds: u64,
 }
 
+// Several native snapshots may reference the same artwork. Share its bytes while
+// keeping the same string shape on the frontend IPC boundary.
+#[derive(Debug, Clone)]
+pub struct MediaArtwork(Arc<String>);
+
+impl From<String> for MediaArtwork {
+    fn from(value: String) -> Self {
+        Self(Arc::new(value))
+    }
+}
+
+impl PartialEq for MediaArtwork {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) || self.0 == other.0
+    }
+}
+
+impl Serialize for MediaArtwork {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.0.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for MediaArtwork {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer).map(Self::from)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MediaSessionInfo {
     pub session_id: String,
@@ -38,9 +68,9 @@ pub struct MediaSessionInfo {
     pub sampled_at_ms: u64,
     pub duration_sec: u64,
     pub current_sec: u64,
-    pub album_art_base64: Option<String>,
+    pub album_art_base64: Option<MediaArtwork>,
     #[serde(default)]
-    pub fallback_art_base64: Option<String>,
+    pub fallback_art_base64: Option<MediaArtwork>,
     #[serde(default)]
     pub position_ms: Option<u64>,
     #[serde(default)]

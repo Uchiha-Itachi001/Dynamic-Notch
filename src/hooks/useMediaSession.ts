@@ -42,7 +42,8 @@ let lastReportedPosition: number | undefined;
 let optimisticPlayState: OptimisticPlayState | null = null;
 let pendingSeek: { expiresAt: number } | null = null;
 let confirmationTimer: number | null = null;
-const COMMAND_SETTLE_MS = 1200;
+// The Windows watcher may wait 1.5 seconds after a paused snapshot.
+const COMMAND_SETTLE_MS = 1800;
 const SEEK_SETTLE_MS = 2000;
 
 let disconnectGraceTimer: number | null = null;
@@ -50,22 +51,27 @@ const DISCONNECT_GRACE_MS = 3200;
 
 let lastKnownTrack: MediaSessionInfo | null = null;
 let lastKnownArt: { key: string; url: string } | null = null;
-let activeArtFetchKey = "";
-let artFetchAbortCtrl: AbortController | null = null;
-let mediaFetchInFlight = false;
+let activeArtFetch: { key: string; controller: AbortController } | null = null;
+let mediaFetchRevision: number | null = null;
+let refreshAfterFetch = false;
 let mediaRevision = 0;
 let subscribing = false;
 let latestSampleTime = 0;
 
 // Only labels/state use this timer. The scrubber reads the playback clock on
 // each animation frame without rendering the whole island.
-const PROGRESS_TICK_MS = 250;
+const MEDIA_RECOVERY_MS = 30_000;
+const MEDIA_FALLBACK_MS = 6_000;
 
 export function getMediaPlaybackPosition(): number {
-  const rate = currentState.liveMedia?.playback_rate ?? 1;
-  const elapsed = currentState.isPlaying && currentState.hasPosition ? (performance.now() - anchorTimestamp) * rate / 1000 : 0;
+  const elapsed = currentState.isPlaying && currentState.hasPosition
+    ? (performance.now() - anchorTimestamp) * playbackClockRate() / 1000 : 0;
   const position = Math.max(0, anchorPositionSec + elapsed);
   return currentState.durationSec > 0 ? Math.min(currentState.durationSec, position) : position;
+}
+
+function playbackClockRate(rate = currentState.liveMedia?.playback_rate ?? 1) {
+  return rate === 0 && optimisticPlayState?.target ? 1 : rate;
 }
 
 const GENERIC_NAMES = new Set([
@@ -92,17 +98,18 @@ function trackKey(title: string, artist: string): string {
   return normaliseTrackPart(title) + "__" + normaliseTrackPart(artist);
 }
 
-function triggerBackgroundArtFetch(title: string, artist: string) {
-  if (!title || isGenericTitle(title)) return;
-  const key = trackKey(title, artist);
-  if (activeArtFetchKey === key) return;
+function cancelArtFetch() {
+  activeArtFetch?.controller.abort();
+  activeArtFetch = null;
+}
 
-  activeArtFetchKey = key;
-  if (artFetchAbortCtrl) {
-    artFetchAbortCtrl.abort();
-  }
-  artFetchAbortCtrl = new AbortController();
-  const signal = artFetchAbortCtrl.signal;
+function triggerBackgroundArtFetch(title: string, artist: string, key: string) {
+  if (activeArtFetch?.key === key) return;
+
+  cancelArtFetch();
+  const request = { key, controller: new AbortController() };
+  activeArtFetch = request;
+  const { signal } = request.controller;
 
   albumArtService.fetchAlbumArt(title, artist, signal)
     .then((fetchedArt) => {
@@ -136,9 +143,7 @@ function triggerBackgroundArtFetch(title: string, artist: string) {
     .finally(() => {
       // Keep the request deduplicated while it is active, but let the service's
       // bounded negative cache decide when a failed lookup may be retried.
-      if (activeArtFetchKey === key) {
-        activeArtFetchKey = "";
-      }
+      if (activeArtFetch === request) activeArtFetch = null;
     });
 }
 
@@ -158,38 +163,44 @@ function notifyProgressListeners() {
   progressListeners.forEach((fn) => fn(progress));
 }
 
+function showPlaybackState(isPlaying: boolean) {
+  if (currentState.isPlaying === isPlaying) return;
+  const position = getMediaPlaybackPosition();
+  anchorPositionSec = position;
+  anchorTimestamp = performance.now();
+  currentState = {
+    ...currentState,
+    isPlaying,
+    currentSec: position,
+    progressPercent: currentState.durationSec > 0 ? position / currentState.durationSec * 100 : 0,
+  };
+  notifyProgressListeners();
+  notifyListeners();
+  updatePlaybackTicker();
+}
+
 function updatePlaybackTicker() {
-  if (progressListeners.size > 0 && currentState.isPlaying && currentState.hasPosition) {
-    if (progressTimer === null) {
-      progressTimer = window.setInterval(() => {
-        if (!currentState.isPlaying || !currentState.hasPosition) {
-          if (progressTimer !== null) {
-            clearInterval(progressTimer);
-            progressTimer = null;
-          }
-          return;
-        }
+  if (progressTimer !== null) window.clearTimeout(progressTimer);
+  progressTimer = null;
+  if (!progressListeners.size || document.hidden || !currentState.isPlaying || !currentState.hasPosition) return;
 
-        const duration = currentState.durationSec;
-        const exactSec = getMediaPlaybackPosition();
-        const pct = duration > 0 ? Math.min(100, Math.max(0, (exactSec / duration) * 100)) : 0;
-
-        if (Math.floor(exactSec) === currentState.currentSec) return;
-        currentState = {
-          ...currentState,
-          currentSec: Math.floor(exactSec),
-          progressPercent: pct,
-        };
-        notifyProgressListeners();
-
-      }, PROGRESS_TICK_MS);
-    }
-  } else {
-    if (progressTimer !== null) {
-      clearInterval(progressTimer);
-      progressTimer = null;
-    }
+  const duration = currentState.durationSec;
+  const rate = playbackClockRate();
+  const position = getMediaPlaybackPosition();
+  const second = Math.floor(position);
+  const ended = duration > 0 && position >= duration;
+  if (second !== currentState.currentSec || (ended && currentState.progressPercent < 100)) {
+    currentState = {
+      ...currentState,
+      currentSec: second,
+      progressPercent: duration > 0 ? position / duration * 100 : 0,
+    };
+    notifyProgressListeners();
   }
+  if (ended || !Number.isFinite(rate) || rate <= 0) return;
+
+  const nextSecond = duration > 0 ? Math.min(duration, second + 1) : second + 1;
+  progressTimer = window.setTimeout(updatePlaybackTicker, Math.max(16, Math.ceil((nextSecond - position) / rate * 1000)));
 }
 
 function processIncomingSession(session: MediaSessionInfo | null) {
@@ -249,17 +260,20 @@ function processIncomingSession(session: MediaSessionInfo | null) {
     // Check high-speed albumArtService cache if still missing
     if (!art && title) {
       const cached = albumArtService.getCached(title, artist);
-      if (cached) {
+      // The persistent cache stores remote URLs. Embedded covers work offline.
+      if (cached && (navigator.onLine || !cached.startsWith("https://"))) {
         art = cached;
       }
     }
 
+    const key = trackKey(title, artist);
+    if (art || activeArtFetch?.key !== key) cancelArtFetch();
     if (art) {
-      lastKnownArt = { key: trackKey(title, artist), url: art };
+      lastKnownArt = { key, url: art };
       albumArtService.setCached(title, artist, art);
-    } else if (!isGenericTitle(title) && !session.session_id?.startsWith("window:")) {
+    } else if (navigator.onLine && !document.hidden && !isGenericTitle(title) && !session.session_id?.startsWith("window:")) {
       // Window-only players supply a filename rather than verified album metadata.
-      triggerBackgroundArtFetch(title, artist);
+      triggerBackgroundArtFetch(title, artist, key);
     }
 
     const previous = currentState.liveMedia;
@@ -317,19 +331,22 @@ function processIncomingSession(session: MediaSessionInfo | null) {
       lastReportedPosition = undefined;
     }
     const now = performance.now();
-    const resolvedPlay = resolveOptimisticPlaying(session.is_playing, optimisticPlayState, now);
+    const nativePlaying = session.playback_state_known === false ? undefined : session.is_playing;
+    const resolvedPlay = resolveOptimisticPlaying(nativePlaying, optimisticPlayState, now);
     optimisticPlayState = resolvedPlay.nextOptimistic;
-    const isPlaying = session.playback_state_known !== false && resolvedPlay.isPlaying;
+    const isPlaying = resolvedPlay.isPlaying;
+    const holdingPlayback = optimisticPlayState !== null && nativePlaying !== isPlaying;
+    if (holdingPlayback) mergedSession.playback_rate = previous?.playback_rate;
 
     const playbackChanged = isPlaying !== currentState.isPlaying;
-    const rateChanged = previous?.playback_rate !== session.playback_rate;
+    const rateChanged = playbackClockRate(previous?.playback_rate ?? 1) !== playbackClockRate(mergedSession.playback_rate ?? 1);
     const reportedNewPosition = reportedPosition && currentSec !== lastReportedPosition;
     if (reportedPosition) lastReportedPosition = currentSec;
     const seekExpired = pendingSeek !== null && reportedPosition && now >= pendingSeek.expiresAt;
     const seekConfirmed = pendingSeek !== null && Number.isFinite(pendingSeek.expiresAt) && reportedPosition
       && Math.abs(currentSec - predictedPosition) < 1;
     if (seekExpired || seekConfirmed) pendingSeek = null;
-    if (optimisticPlayState || pendingSeek || seekConfirmed) currentSec = predictedPosition;
+    if (holdingPlayback || pendingSeek || seekConfirmed) currentSec = predictedPosition;
     // Compare reports to the running clock, not its old starting position.
     // Whole-second metadata must not rewind the cursor on every native poll.
     if (!sameClockTrack || playbackChanged || rateChanged || seekExpired || hasPosition !== currentState.hasPosition
@@ -349,7 +366,7 @@ function processIncomingSession(session: MediaSessionInfo | null) {
       || previous?.playback_state_known !== session.playback_state_known
       || previous?.album_title !== session.album_title
       || currentState.durationSec !== duration || hasPosition !== currentState.hasPosition || playbackChanged || rateChanged;
-    if (!mediaChanged && currentState.currentSec === currentSec) return;
+    if (!mediaChanged && currentState.currentSec === currentSec && previous?.is_playing === session.is_playing) return;
 
     currentState = {
       liveMedia: mergedSession,
@@ -376,9 +393,7 @@ function processIncomingSession(session: MediaSessionInfo | null) {
         disconnectGraceTimer = null;
         lastKnownTrack = null;
         lastKnownArt = null;
-        activeArtFetchKey = "";
-        artFetchAbortCtrl?.abort();
-        artFetchAbortCtrl = null;
+        cancelArtFetch();
         if (currentState.hasLiveMedia) {
           anchorPositionSec = 0;
           anchorTimestamp = performance.now();
@@ -401,63 +416,97 @@ function processIncomingSession(session: MediaSessionInfo | null) {
 }
 
 async function fetchAndUpdate() {
-  if (listeners.size === 0 || mediaFetchInFlight) return;
+  if (listeners.size === 0) return;
+  if (mediaFetchRevision !== null) {
+    refreshAfterFetch ||= mediaFetchRevision !== mediaRevision;
+    return;
+  }
 
   const revision = mediaRevision;
-  mediaFetchInFlight = true;
+  mediaFetchRevision = revision;
   try {
     const session = await tauriBridge.getMediaSessionInfo();
     if (listeners.size > 0 && revision === mediaRevision) processIncomingSession(session);
   } catch (err) {
     console.error("Error polling media session:", err);
   } finally {
-    mediaFetchInFlight = false;
+    mediaFetchRevision = null;
+    if (refreshAfterFetch) {
+      refreshAfterFetch = false;
+      void fetchAndUpdate();
+    }
   }
 }
 
-async function startPolling() {
-  if (listeners.size === 0 || subscribing || pollTimer !== null) return;
-  subscribing = true;
+function scheduleMediaPoll() {
+  if (pollTimer !== null) window.clearTimeout(pollTimer);
+  pollTimer = null;
+  if (!listeners.size || document.hidden) return;
+  // Windows publishes media changes. This read is for recovery after missed events.
+  pollTimer = window.setTimeout(() => {
+    void fetchAndUpdate();
+    void subscribeMediaEvents();
+    scheduleMediaPoll();
+  }, unlistenMediaEvents ? MEDIA_RECOVERY_MS : MEDIA_FALLBACK_MS);
+}
 
-  if (!unlistenMediaEvents) {
-    try {
-      const unlisten = await tauriBridge.onMediaSessionUpdated((session) => {
+async function subscribeMediaEvents() {
+  if (listeners.size === 0 || subscribing || unlistenMediaEvents) return;
+  subscribing = true;
+  try {
+    const unlisten = await tauriBridge.onMediaSessionUpdated((session) => {
+      if (listeners.size > 0) {
         mediaRevision++;
         processIncomingSession(session);
-      });
-      if (listeners.size === 0) {
-        unlisten();
-        return;
       }
-      unlistenMediaEvents = unlisten;
-    } catch (err) {
-      console.error("Failed to subscribe to media events:", err);
-    } finally {
-      subscribing = false;
+    });
+    if (listeners.size === 0) {
+      unlisten();
+      return;
     }
+    unlistenMediaEvents = unlisten;
+  } catch (err) {
+    console.error("Failed to subscribe to media events:", err);
+  } finally {
+    subscribing = false;
   }
+  void fetchAndUpdate();
+  scheduleMediaPoll();
+}
 
-  if (listeners.size === 0) return;
-  fetchAndUpdate();
-
-  if (pollTimer === null) {
-    pollTimer = window.setInterval(fetchAndUpdate, 6000);
+function onMediaVisibilityChange() {
+  scheduleMediaPoll();
+  updatePlaybackTicker();
+  if (document.hidden) {
+    cancelArtFetch();
+    return;
   }
+  if (unlistenMediaEvents) void fetchAndUpdate();
+  else void subscribeMediaEvents();
+}
+
+function onMediaOnline() {
+  albumArtService.clearFailedLookups();
+  if (!document.hidden) void fetchAndUpdate();
 }
 
 function stopPolling() {
   if (listeners.size === 0) {
     mediaRevision++;
+    document.removeEventListener("visibilitychange", onMediaVisibilityChange);
+    window.removeEventListener("offline", cancelArtFetch);
+    window.removeEventListener("online", onMediaOnline);
+    cancelArtFetch();
     if (confirmationTimer !== null) {
       clearTimeout(confirmationTimer);
       confirmationTimer = null;
     }
     if (pollTimer !== null) {
-      clearInterval(pollTimer);
+      window.clearTimeout(pollTimer);
       pollTimer = null;
     }
     if (progressTimer !== null) {
-      clearInterval(progressTimer);
+      window.clearTimeout(progressTimer);
       progressTimer = null;
     }
     if (unlistenMediaEvents) {
@@ -504,7 +553,13 @@ export function useMediaSession(enabled: boolean = true) {
 
     listeners.add(setState);
     setState(currentState);
-    startPolling();
+    if (listeners.size === 1) {
+      document.addEventListener("visibilitychange", onMediaVisibilityChange);
+      window.addEventListener("offline", cancelArtFetch);
+      window.addEventListener("online", onMediaOnline);
+      scheduleMediaPoll();
+      void subscribeMediaEvents();
+    }
 
     return () => {
       listeners.delete(setState);
@@ -516,23 +571,28 @@ export function useMediaSession(enabled: boolean = true) {
     e?.stopPropagation();
     if (currentState.liveMedia?.can_toggle_play_pause === false) return;
     runTransportCommand(async (isCurrent) => {
-      if (currentState.liveMedia?.can_toggle_play_pause === false) return;
-      const nextPlaying = !currentState.isPlaying;
-      await tauriBridge.toggleMediaPlayPause(currentState.liveMedia?.session_id);
-      if (!isCurrent() || currentState.liveMedia?.playback_state_known === false || currentState.isPlaying === nextPlaying) return;
-      const position = getMediaPlaybackPosition();
-      anchorPositionSec = position;
-      anchorTimestamp = performance.now();
-      optimisticPlayState = { target: nextPlaying, expiresAt: anchorTimestamp + COMMAND_SETTLE_MS };
-      currentState = {
-        ...currentState,
-        isPlaying: nextPlaying,
-        currentSec: position,
-        progressPercent: currentState.durationSec > 0 ? position / currentState.durationSec * 100 : 0,
-      };
-      notifyProgressListeners();
-      notifyListeners();
-      updatePlaybackTicker();
+      const media = currentState.liveMedia;
+      if (!media || media.can_toggle_play_pause === false) return;
+      const request = media.playback_state_known !== false
+        ? { target: !currentState.isPlaying, expiresAt: performance.now() + COMMAND_SETTLE_MS }
+        : null;
+      if (request) {
+        optimisticPlayState = request;
+        showPlaybackState(request.target);
+      }
+      try {
+        await tauriBridge.toggleMediaPlayPause(media.session_id);
+      } catch (error) {
+        if (request && optimisticPlayState === request && isCurrent()) {
+          optimisticPlayState = null;
+          const latest = currentState.liveMedia;
+          showPlaybackState(latest?.playback_state_known !== false && latest?.is_playing === true);
+        }
+        throw error;
+      }
+      if (request && optimisticPlayState === request && isCurrent()) {
+        request.expiresAt = performance.now() + COMMAND_SETTLE_MS;
+      }
     });
   }, []);
 

@@ -16,14 +16,14 @@ export interface OptimisticPlayState {
 }
 
 export function resolveOptimisticPlaying(
-  sessionPlaying: boolean,
+  sessionPlaying: boolean | undefined,
   optimistic: OptimisticPlayState | null,
   nowMs: number,
 ): { isPlaying: boolean; nextOptimistic: OptimisticPlayState | null } {
-  if (!optimistic) return { isPlaying: sessionPlaying, nextOptimistic: null };
-  if (sessionPlaying === optimistic.target || nowMs > optimistic.expiresAt) {
-    return { isPlaying: sessionPlaying, nextOptimistic: null };
+  if (!optimistic || nowMs >= optimistic.expiresAt || (!optimistic.target && sessionPlaying === false)) {
+    return { isPlaying: sessionPlaying ?? false, nextOptimistic: null };
   }
+  // A player can report Playing before buffering briefly returns a paused status.
   return { isPlaying: optimistic.target, nextOptimistic: optimistic };
 }
 
