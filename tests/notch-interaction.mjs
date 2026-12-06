@@ -224,7 +224,7 @@ async function openToolsFromHome(page) {
   if (await mediaControls.isVisible()) {
     assert.deepEqual(await mediaControls.getByRole("button").evaluateAll(
       (buttons) => buttons.map((button) => button.getAttribute("aria-label")),
-    ), ["Open Playing App", "Previous", "Pause", "Next", "Mute"]);
+    ), ["Open Playing App", "Previous", "Pause", "Next", "Show lyrics"]);
     await verifyPageSlide(page, ".notch-expanded-settings-card", nextPage);
   }
   await verifyPageSlide(page, ".calendar-panel", nextPage);
@@ -1182,10 +1182,10 @@ async function testResourceUse() {
   await page.waitForFunction(() => window.__equalizerChanges.at(-1) === false);
   await page.getByRole("button", { name: "Play", exact: true }).click();
   await page.waitForFunction(() => window.__equalizerChanges.at(-1) === true);
-  await page.getByRole("button", { name: "Mute", exact: true }).click();
+  await page.keyboard.press("m");
   await page.waitForFunction(() => window.__equalizerChanges.at(-1) === false);
   assert.equal(await page.locator(".notch-scrubber-wave-back").evaluate((path) => path.getAnimations()[0].playState), "running");
-  await page.getByRole("button", { name: "Unmute", exact: true }).click();
+  await page.keyboard.press("m");
   await page.waitForFunction(() => window.__equalizerChanges.at(-1) === true);
   const crest = page.locator(".notch-scrubber-wave-back");
   const clock = page.locator(".notch-scrubber-track");
@@ -1581,6 +1581,51 @@ try {
     assert.deepEqual(clock.errors, []);
     await clock.context.close();
     console.log(`media timeline (${reducedMotion}): continuous clock, pause, seek and resume passed`);
+  }
+
+  // Lyrics toggle widens expanded notch, syncs active line, seeks on click, and restores compact width.
+  {
+    const lyricsSetup = await setup({
+      media: true,
+      mediaBg: "tint",
+      beforeNavigate: async (_context, page) => {
+        await page.route("https://lrclib.net/**", async (route) => {
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({
+              id: 42,
+              trackName: "A very long track title to check the compact player",
+              artistName: "Test Artist",
+              albumName: "Test Album",
+              duration: 240,
+              instrumental: false,
+              plainLyrics: "Opening verse\nActive chorus line\nClosing bridge",
+              syncedLyrics: "[00:30.00] Opening verse\n[01:25.00] Active chorus line\n[02:10.00] Closing bridge",
+            }),
+          });
+        });
+      },
+    });
+    const { page, context, errors } = lyricsSetup;
+    await page.locator(".notch-surface").click();
+    const baseBounds = await bounds(page);
+    await page.getByRole("button", { name: "Show lyrics", exact: true }).click();
+    await page.locator(".notch-lyrics-panel").waitFor();
+    await page.waitForTimeout(600);
+    const wideBounds = await bounds(page);
+    assert(wideBounds.width > baseBounds.width + 150, `expected notch to widen for lyrics, got ${baseBounds.width} -> ${wideBounds.width}`);
+    await page.getByText("Active chorus line", { exact: true }).waitFor();
+    await page.locator(".notch-lyrics-line--active", { hasText: "Active chorus line" }).waitFor();
+    await page.getByRole("button", { name: "Closing bridge", exact: true }).click();
+    await page.waitForFunction(() => window.__seeks.some((seek) => seek.positionSec === 130));
+    await page.getByRole("button", { name: "Hide lyrics", exact: true }).click();
+    await page.waitForTimeout(600);
+    const restoredBounds = await bounds(page);
+    assert(Math.abs(restoredBounds.width - baseBounds.width) <= 2, `expected notch width to restore, got ${restoredBounds.width} vs ${baseBounds.width}`);
+    assert.deepEqual(errors, []);
+    await context.close();
+    console.log("Lyrics toggle, wide expansion, synced line highlight, and line seek passed");
   }
 } finally {
   await browser.close();

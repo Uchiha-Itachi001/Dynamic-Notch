@@ -32,6 +32,13 @@ export interface DownloadActivity {
   paused: boolean;
 }
 
+export interface YtmLyricsPayload {
+  track_name: string;
+  artist_name: string;
+  plain_lyrics: string;
+  synced_lines: Array<{ time_sec: number; text: string }>;
+}
+
 export const tauriBridge = {
   getPipAttention: (includeCaret: boolean): Promise<PipAttentionSample | null> =>
     invoke<PipAttentionSample | null>("get_pip_attention", { includeCaret }),
@@ -89,6 +96,15 @@ export const tauriBridge = {
       await invoke("media_focus_app");
     } catch (e) {
       console.error("focusMediaApp error:", e);
+    }
+  },
+
+  fetchYtmLyrics: async (title: string, artist: string): Promise<YtmLyricsPayload | null> => {
+    if (!isTauri()) return null;
+    try {
+      return await invoke<YtmLyricsPayload | null>("fetch_ytm_lyrics", { title, artist });
+    } catch {
+      return null;
     }
   },
 

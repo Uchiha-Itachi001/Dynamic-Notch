@@ -1,5 +1,8 @@
 import { notchStorage } from "./notchStorage.ts";
+import { cleanTrackTitleForSearch, isGenericArtist, normaliseSearchText } from "./mediaMetadata.ts";
 import { TrackColorTheme } from "../types";
+
+export { cleanTrackTitleForSearch };
 
 const MAX_MEM_CACHE = 80;
 const MAX_ART_CHARACTERS = 12_000_000;
@@ -15,21 +18,8 @@ const restoredUrls = new Map<string, string>();
 const colorCache = new Map<string, TrackColorTheme>();
 const inFlightRequests = new Map<string, { promise: Promise<string | null>; signal?: AbortSignal }>();
 const failedRequestsUntil = new Map<string, number>();
-const GENERIC_ARTISTS = new Set([
-  "", "local media", "chrome", "google chrome", "edge", "microsoft edge",
-  "brave", "firefox", "opera", "vivaldi", "arc", "youtube",
-]);
-
 function makeCacheKey(title: string, artist: string): string {
   return `${normaliseSearchText(cleanTrackTitleForSearch(title))}__${normaliseSearchText(artist)}`;
-}
-
-function normaliseSearchText(value: string): string {
-  return value.normalize("NFKC").toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, "").trim();
-}
-
-function isGenericArtist(value: string): boolean {
-  return GENERIC_ARTISTS.has(value.trim().toLocaleLowerCase());
 }
 
 function isAllowedArtworkUrl(value: string): boolean {
@@ -124,17 +114,7 @@ try {
   // Start with an empty cache if a previous version left invalid storage behind.
 }
 
-export function cleanTrackTitleForSearch(title: string): string {
-  let cleaned = title.trim();
-  cleaned = cleaned.replace(/\.(mp3|mp4|mkv|wav|flac|avi|mov|webm|m4a|aac|opus|ogg|wma)$/i, "");
-  cleaned = cleaned.replace(
-    /\s*[\(\[]\s*(official\s*(music\s*)?video|video|mv|official\s*audio|audio|lyrics?|lyric\s*video|hd|4k|remastered|visualizer|live|acoustic|instrumental|sped\s*up|slowed(\s*\+\s*reverb)?)\s*[\)\]]/gi,
-    "",
-  );
-  cleaned = cleaned.replace(/\s*\|\s*.*$/g, "");
-  cleaned = cleaned.replace(/\s*-\s*YouTube$/gi, "");
-  return cleaned.replace(/\s{2,}/g, " ").trim();
-}
+// Track title cleaning is shared via ./mediaMetadata.ts
 
 interface ItunesResult {
   artworkUrl100?: unknown;

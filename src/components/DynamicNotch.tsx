@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { Volume2, VolumeX } from "lucide-react";
 import { usePowerStatus, useSystemMetrics } from "../hooks/useSystemMetrics";
 import { getMediaPlaybackPosition, useMediaProgress, useMediaSession } from "../hooks/useMediaSession";
+import { useLyrics } from "../hooks/useLyrics";
 import { useBluetooth } from "../hooks/useBluetooth";
 import { useOSDEvents } from "../hooks/useOSDEvents";
 import { useSystemEvents } from "../hooks/useSystemEvents";
@@ -13,6 +14,7 @@ import { DashboardPanel } from "./DashboardPanel";
 import { useMinuteClock } from "../hooks/useMinuteClock";
 import { NotchOsd } from "./NotchOsd";
 import { NotchContent, type PageSlide } from "./NotchContent";
+import { NotchLyricsPanel } from "./NotchLyricsPanel";
 import { MediaTimelineWave } from "./MediaTimelineWave";
 import { useNotchRegion } from "../hooks/useNotchRegion";
 import { useAudioLevels } from "../hooks/useAudioLevels";
@@ -280,6 +282,7 @@ export const DynamicNotch: React.FC = () => {
 
   // Core expanded-card state (persistent, user-invoked)
   const [expandedType, setExpandedType] = useState<ExpandedCard | null>(null);
+  const [lyricsOpen, setLyricsOpen] = useState(false);
   const systemMetrics = useSystemMetrics(expandedType === "settings");
   const powerStatus = usePowerStatus();
   const batteryPercent = powerStatus?.battery_percent ?? 100;
@@ -307,7 +310,6 @@ export const DynamicNotch: React.FC = () => {
   const {
     osd,
     showVolume,
-    toggleVolumeMuteState,
     setVolumeMuted,
     setMicMuted,
     dismissCall,
@@ -531,6 +533,7 @@ export const DynamicNotch: React.FC = () => {
     setPageSlide(null);
     setIsHoverExpanded(false);
     setIsPeekActive(false);
+    setLyricsOpen(false);
     setExpandedType(null);
     tauriBridge.setNotchExpanded(false);
     tauriBridge.setNotchPeek(false);
@@ -552,6 +555,12 @@ export const DynamicNotch: React.FC = () => {
       collapseTimeoutRef.current = null;
     }
   }, [isPeekActive]);
+
+  useEffect(() => {
+    if (expandedType !== "media") {
+      setLyricsOpen(false);
+    }
+  }, [expandedType]);
 
   useEffect(() => {
     if (
@@ -1036,13 +1045,16 @@ export const DynamicNotch: React.FC = () => {
     }
   }, [showMediaBackdrop, retainMediaBackdrop]);
   const mediaExpanded = expandedType === "media";
+  const lyricsVisible = mediaExpanded && lyricsOpen;
+  const lyricsState = useLyrics(liveMedia, mediaExpanded && hasLiveMedia, lyricsVisible && hasLiveMedia);
   const sharedTool: CompactTool | null = expandedType === "calendar" || expandedType === "focus" || expandedType === "capture" || expandedType === "files"
     ? expandedType
     : compactTool;
   const toolExpanded = expandedType === "calendar" || expandedType === "focus" || expandedType === "capture" || expandedType === "files";
 
   const surfaceKey = expandedType ?? (showingOSD ? `osd-${activeOSD}` : compactTool ? `compact-${compactTool}` : showMultiSplit ? `split-${splitViewMode}` : showDualSplit ? "split-idle" : showMediaCompact ? "activity" : "compact");
-  const surfaceClass = dropReceipt ? "dynamic-notch--osd dynamic-notch--notification notch-drop-active" : expandedType === "media" ? "dynamic-notch--expanded"
+  const surfaceClass = dropReceipt ? "dynamic-notch--osd dynamic-notch--notification notch-drop-active"
+    : expandedType === "media" ? (lyricsVisible ? "dynamic-notch--expanded dynamic-notch--expanded-lyrics" : "dynamic-notch--expanded")
     : expandedType === "calendar" ? "dynamic-notch--ios-active dynamic-notch--calendar"
     : expandedType === "settings" ? "dynamic-notch--ios-active dynamic-notch--dashboard"
     : expandedType === "bluetooth" ? "dynamic-notch--bluetooth-expanded"
@@ -1057,7 +1069,7 @@ export const DynamicNotch: React.FC = () => {
     : showMediaCompact ? "dynamic-notch--activity" : "dynamic-notch--compact";
   const equalizerRef = useRef<HTMLDivElement>(null);
   useAudioLevels(equalizerRef, showMediaSurface && hasLiveMedia && activeIsPlaying && !osd.isVolumeMuted);
-  useNotchRegion(wrapperRef, `${surfaceKey}-${displayStyle}-${islandTheme}-${volumeFeedbackVisible}-${stylePhase}-${showDetachedBluetooth}-${showPrivacyPill}-${privacyCount}`);
+  useNotchRegion(wrapperRef, `${surfaceKey}-${displayStyle}-${islandTheme}-${volumeFeedbackVisible}-${stylePhase}-${showDetachedBluetooth}-${showPrivacyPill}-${privacyCount}-${lyricsVisible}`);
 
   return (
     <>
@@ -1249,7 +1261,7 @@ export const DynamicNotch: React.FC = () => {
         {showMediaSurface && (
           <>
             <div
-              className={`notch-media-layout ${mediaExpanded ? "notch-media-layout--expanded" : volumeFeedbackVisible ? "notch-media-layout--volume" : ""}`}
+              className={`notch-media-layout ${mediaExpanded ? "notch-media-layout--expanded" : volumeFeedbackVisible ? "notch-media-layout--volume" : ""} ${lyricsVisible ? "notch-media-layout--lyrics" : ""}`}
               aria-label={activeTitle}
             >
               <div className="notch-card-top-row">
@@ -1322,19 +1334,49 @@ export const DynamicNotch: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  className={`notch-btn-icon notch-btn-icon--mute ${osd.isVolumeMuted ? "notch-btn-icon--muted" : ""}`}
+                  className={`notch-btn-icon notch-btn-icon--lyrics ${lyricsVisible ? "notch-btn-icon--lyrics-active" : ""}`}
                   onClick={(e) => {
                     e.stopPropagation();
-                    toggleMute(e);
-                    toggleVolumeMuteState();
+                    setIsHoverExpanded(false);
+                    setLyricsOpen((open) => !open);
                   }}
-                  aria-label={osd.isVolumeMuted ? "Unmute" : "Mute"}
-                  aria-pressed={osd.isVolumeMuted}
+                  aria-label={lyricsVisible ? "Hide lyrics" : "Show lyrics"}
+                  aria-pressed={lyricsVisible}
                 >
-                  {osd.isVolumeMuted ? <VolumeX size={18} strokeWidth={2.2} /> : <Volume2 size={18} strokeWidth={2.2} />}
+                  {lyricsVisible ? (
+                    <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true">
+                      <defs>
+                        <mask id="notch-lyrics-bubble-cutout">
+                          <rect width="24" height="24" fill="#fff" />
+                          <path d="M9.6 8.6v2.1c0 .9-.4 1.6-1.1 2M14.6 8.6v2.1c0 .9-.4 1.6-1.1 2" fill="none" stroke="#000" strokeWidth="2.1" strokeLinecap="round" />
+                        </mask>
+                      </defs>
+                      <path
+                        d="M20 14.2a2.2 2.2 0 0 1-2.2 2.2H8.6L4.5 20.2V5.8A2.2 2.2 0 0 1 6.7 3.6h11.1A2.2 2.2 0 0 1 20 5.8z"
+                        fill="currentColor"
+                        mask="url(#notch-lyrics-bubble-cutout)"
+                      />
+                    </svg>
+                  ) : (
+                    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M20 14.2a2.2 2.2 0 0 1-2.2 2.2H8.6L4.5 20.2V5.8A2.2 2.2 0 0 1 6.7 3.6h11.1A2.2 2.2 0 0 1 20 5.8z" />
+                      <path d="M9.6 8.6v2.1c0 .9-.4 1.6-1.1 2" />
+                      <path d="M14.6 8.6v2.1c0 .9-.4 1.6-1.1 2" />
+                    </svg>
+                  )}
                 </button>
               </div>
               </div>
+              {lyricsVisible && (
+                <NotchLyricsPanel
+                  status={lyricsState.status}
+                  lyrics={lyricsState.lyrics}
+                  activeIndex={lyricsState.activeIndex}
+                  canSeek={liveMedia?.can_seek !== false}
+                  onSeek={seekTrack}
+                  onRetry={lyricsState.retry}
+                />
+              )}
             </div>
           </>
         )}

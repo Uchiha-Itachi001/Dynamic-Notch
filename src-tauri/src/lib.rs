@@ -53,6 +53,7 @@ pub fn run() {
             commands::media::media_seek,
             commands::media::media_focus_app,
             commands::media::get_media_session_info,
+            commands::media::fetch_ytm_lyrics,
             commands::metrics::get_system_metrics,
             commands::metrics::get_power_status,
             commands::bluetooth::get_bluetooth_devices,

@@ -1,5 +1,5 @@
 use crate::models::types::MediaSessionInfo;
-use crate::services::media_host;
+use crate::services::{media_host, ytm_lyrics};
 
 #[tauri::command(async)]
 pub fn media_toggle_play_pause(session_id: Option<String>) -> Result<(), String> {
@@ -46,4 +46,14 @@ pub async fn media_focus_app() -> Result<(), String> {
 #[tauri::command]
 pub fn get_media_session_info() -> Option<MediaSessionInfo> {
     media_host::cached_media_session()
+}
+
+#[tauri::command]
+pub async fn fetch_ytm_lyrics(
+    title: String,
+    artist: String,
+) -> Result<Option<ytm_lyrics::YtmLyricsResult>, String> {
+    tauri::async_runtime::spawn_blocking(move || ytm_lyrics::fetch_ytm_lyrics(&title, &artist))
+        .await
+        .map_err(|error| error.to_string())?
 }
