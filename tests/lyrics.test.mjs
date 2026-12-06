@@ -12,6 +12,7 @@ import {
   findActiveLyricIndex,
   parseLrc,
   parsePlainLyrics,
+  resolveLineWordTimings,
   selectBestLyricsMatch,
 } from "../src/services/lyricsParser.ts";
 
@@ -173,4 +174,49 @@ test("selectBestLyricsMatch prefers synced lyrics and matching duration/artist",
     207,
   );
   assert.equal(wrongArtist, null);
+});
+
+test("parseLrc extracts Enhanced LRC inline word timestamps cleanly", () => {
+  const enhanced = "[00:12.00] <00:12.00> I'll <00:12.40> leave <00:12.80> my <00:13.20> heart";
+  const lines = parseLrc(enhanced);
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].text, "I'll leave my heart");
+  assert.deepEqual(lines[0].words, [
+    { timeSec: 12, endSec: 12.4, text: "I'll" },
+    { timeSec: 12.4, endSec: 12.8, text: "leave" },
+    { timeSec: 12.8, endSec: 13.2, text: "my" },
+    { timeSec: 13.2, endSec: 13.8, text: "heart" },
+  ]);
+});
+
+test("resolveLineWordTimings distributes words smoothly and caps instrumental gaps", () => {
+  const lines = [
+    { timeSec: 10, text: "So let me fly" },
+    { timeSec: 14, text: "Away" },
+    { timeSec: 44, text: "Next verse" },
+  ];
+
+  const firstWords = resolveLineWordTimings(lines, 0, 120);
+  assert.equal(firstWords.length, 4);
+  assert.equal(firstWords[0].text, "So");
+  assert.equal(firstWords[0].timeSec, 10);
+  assert(firstWords[3].endSec <= 14 && firstWords[3].endSec >= 12.5);
+  for (let i = 1; i < firstWords.length; i += 1) {
+    assert(firstWords[i].timeSec >= firstWords[i - 1].endSec - 0.001);
+  }
+
+  // Long 30s gap after a 1-word line must finish quickly instead of stretching 30 seconds.
+  const singleWordBeforeSolo = resolveLineWordTimings(lines, 1, 120);
+  assert.equal(singleWordBeforeSolo.length, 1);
+  assert(singleWordBeforeSolo[0].endSec < 18, `expected natural vocal duration cap, got ${singleWordBeforeSolo[0].endSec}`);
+
+  // Short vs long words must maintain steady pace without >2.5x duration spikes.
+  const mixedWords = resolveLineWordTimings(
+    [{ timeSec: 0, text: "I remember everything" }, { timeSec: 2.4, text: "Next" }],
+    0,
+    60,
+  );
+  const durs = mixedWords.map((w) => w.endSec - w.timeSec);
+  const ratio = Math.max(...durs) / Math.min(...durs);
+  assert(ratio <= 2.2, `expected balanced word durations, got ratio ${ratio.toFixed(2)}`);
 });

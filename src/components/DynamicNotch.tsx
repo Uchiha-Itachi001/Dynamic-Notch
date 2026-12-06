@@ -1372,6 +1372,8 @@ export const DynamicNotch: React.FC = () => {
                   status={lyricsState.status}
                   lyrics={lyricsState.lyrics}
                   activeIndex={lyricsState.activeIndex}
+                  isPlaying={activeIsPlaying}
+                  durationSec={activeDuration}
                   canSeek={liveMedia?.can_seek !== false}
                   onSeek={seekTrack}
                   onRetry={lyricsState.retry}

@@ -1,11 +1,14 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { LyricsStatus } from "../hooks/useLyrics";
-import { LyricsTrackResult } from "../services/lyricsParser";
+import { getMediaPlaybackPosition, useMediaProgress } from "../hooks/useMediaSession";
+import { LyricsTrackResult, resolveLineWordTimings } from "../services/lyricsParser";
 
 interface NotchLyricsPanelProps {
   status: LyricsStatus;
   lyrics: LyricsTrackResult | null;
   activeIndex: number;
+  isPlaying: boolean;
+  durationSec: number;
   canSeek: boolean;
   onSeek: (seconds: number) => void;
   onRetry: () => void;
@@ -22,6 +25,8 @@ export const NotchLyricsPanel: React.FC<NotchLyricsPanelProps> = ({
   status,
   lyrics,
   activeIndex,
+  isPlaying,
+  durationSec,
   canSeek,
   onSeek,
   onRetry,
@@ -29,12 +34,14 @@ export const NotchLyricsPanel: React.FC<NotchLyricsPanelProps> = ({
   const scrollRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const lineRefs = useRef<(HTMLButtonElement | HTMLDivElement | null)[]>([]);
+  const wordRefs = useRef<(HTMLSpanElement | null)[]>([]);
   const manualScrollUntilRef = useRef(0);
   const settleUntilRef = useRef(performance.now() + INITIAL_SETTLE_MS);
   const scrollRafRef = useRef(0);
   const scrollTargetRef = useRef(0);
   const lastTrackRef = useRef("");
   const lastCenteredIndexRef = useRef(-1);
+  const maxWordPosRef = useRef<{ index: number; pos: number }>({ index: -1, pos: 0 });
 
   const syncedLines = lyrics?.syncedLines ?? [];
   const plainLines = lyrics?.plainLines ?? [];
@@ -42,6 +49,42 @@ export const NotchLyricsPanel: React.FC<NotchLyricsPanelProps> = ({
   const hasPlain = !hasSynced && plainLines.length > 0;
   const trackSignature = lyrics ? `${lyrics.trackName}__${lyrics.artistName}` : "";
   lineRefs.current.length = syncedLines.length;
+
+  const pausedProgress = useMediaProgress(hasSynced && activeIndex >= 0 && !isPlaying);
+
+  const activeWords = useMemo(() => {
+    if (!hasSynced || activeIndex < 0) return [];
+    const line = syncedLines[activeIndex];
+    if (!line || isInterludeLine(line.text)) return [];
+    return resolveLineWordTimings(syncedLines, activeIndex, durationSec || lyrics?.durationSec);
+  }, [hasSynced, activeIndex, syncedLines, durationSec, lyrics?.durationSec]);
+  wordRefs.current.length = activeWords.length;
+
+  const paintWords = useCallback((positionSec: number) => {
+    let effectivePos = positionSec;
+    if (
+      !isPlaying
+      || maxWordPosRef.current.index !== activeIndex
+      || Math.abs(positionSec - maxWordPosRef.current.pos) > 0.6
+    ) {
+      maxWordPosRef.current = { index: activeIndex, pos: positionSec };
+    } else {
+      effectivePos = Math.max(positionSec, maxWordPosRef.current.pos);
+      maxWordPosRef.current.pos = effectivePos;
+    }
+
+    for (let i = 0; i < activeWords.length; i += 1) {
+      const node = wordRefs.current[i];
+      if (!node) continue;
+      const word = activeWords[i];
+      const span = Math.max(0.08, word.endSec - word.timeSec);
+      const clamped = Math.min(1, Math.max(0, (effectivePos - word.timeSec) / span));
+      const nextValue = clamped <= 0 ? "0" : clamped >= 1 ? "1" : clamped.toFixed(3);
+      if (node.style.getPropertyValue("--word-p") !== nextValue) {
+        node.style.setProperty("--word-p", nextValue);
+      }
+    }
+  }, [activeWords, activeIndex, isPlaying]);
 
   const stopScrollAnimation = useCallback(() => {
     if (scrollRafRef.current) {
@@ -132,6 +175,37 @@ export const NotchLyricsPanel: React.FC<NotchLyricsPanelProps> = ({
     centerActiveLine(isInitialPosition || isExpanding);
   }, [hasSynced, activeIndex, trackSignature, centerActiveLine]);
 
+  // Paint current word fill immediately on line switch, pause, or seek.
+  useLayoutEffect(() => {
+    if (!activeWords.length) return;
+    paintWords(getMediaPlaybackPosition());
+  }, [activeWords, activeIndex, isPlaying, pausedProgress.currentSec, paintWords]);
+
+  // 60/120fps word-by-word fill driven via CSS custom properties with zero React re-renders.
+  useEffect(() => {
+    if (!isPlaying || !activeWords.length) return;
+    let frame = 0;
+    const tick = () => {
+      if (!document.hidden) {
+        paintWords(getMediaPlaybackPosition());
+      }
+      frame = requestAnimationFrame(tick);
+    };
+    const syncVisibility = () => {
+      cancelAnimationFrame(frame);
+      if (!document.hidden) {
+        paintWords(getMediaPlaybackPosition());
+        frame = requestAnimationFrame(tick);
+      }
+    };
+    syncVisibility();
+    document.addEventListener("visibilitychange", syncVisibility);
+    return () => {
+      document.removeEventListener("visibilitychange", syncVisibility);
+      cancelAnimationFrame(frame);
+    };
+  }, [isPlaying, activeWords, paintWords]);
+
   // Re-pin the active line whenever the widening notch changes line-wrapping heights.
   useEffect(() => {
     const container = scrollRef.current;
@@ -207,9 +281,10 @@ export const NotchLyricsPanel: React.FC<NotchLyricsPanelProps> = ({
           <div ref={listRef} className="notch-lyrics-list notch-lyrics-list--synced" role="list">
             {syncedLines.map((line, index) => {
               const distance = activeIndex < 0 ? 1 : Math.abs(index - activeIndex);
+              const isActive = index === activeIndex;
               const stateClass = activeIndex < 0
                 ? "notch-lyrics-line--upcoming"
-                : index === activeIndex
+                : isActive
                   ? "notch-lyrics-line--active"
                   : index < activeIndex
                     ? (distance === 1 ? "notch-lyrics-line--past notch-lyrics-line--near" : "notch-lyrics-line--past")
@@ -220,6 +295,18 @@ export const NotchLyricsPanel: React.FC<NotchLyricsPanelProps> = ({
                 <span className="notch-lyrics-interlude" aria-label="Instrumental interlude">
                   <i /><i /><i />
                 </span>
+              ) : isActive && activeWords.length > 0 ? (
+                activeWords.map((word, wi) => (
+                  <React.Fragment key={wi}>
+                    {wi > 0 ? " " : ""}
+                    <span
+                      ref={(node) => { wordRefs.current[wi] = node; }}
+                      className="notch-lyric-word"
+                    >
+                      {word.text}
+                    </span>
+                  </React.Fragment>
+                ))
               ) : line.text;
 
               return canSeek ? (
