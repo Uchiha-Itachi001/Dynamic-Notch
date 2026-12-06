@@ -51,6 +51,24 @@ fn ytm_context() -> Value {
     })
 }
 
+fn query_status_code(request: *mut c_void) -> Option<u32> {
+    let mut status: u32 = 0;
+    let mut status_len: u32 = std::mem::size_of::<u32>() as u32;
+    let status_ptr: *mut c_void = std::ptr::addr_of_mut!(status).cast();
+    unsafe {
+        WinHttpQueryHeaders::<PCWSTR>(
+            request,
+            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+            PCWSTR::null(),
+            Some(status_ptr),
+            &mut status_len,
+            std::ptr::null_mut(),
+        )
+        .ok()
+        .map(|_| status)
+    }
+}
+
 fn winhttp_post_json(path: &str, payload: &Value) -> Result<Value, String> {
     let body = serde_json::to_vec(payload).map_err(|e| e.to_string())?;
     let agent = HSTRING::from("Notch/1.0");
@@ -109,21 +127,10 @@ fn winhttp_post_json(path: &str, payload: &Value) -> Result<Value, String> {
         WinHttpReceiveResponse(request, std::ptr::null_mut())
             .map_err(|e| format!("WinHttpReceiveResponse failed: {e}"))?;
 
-        let mut status: u32 = 0;
-        let mut status_len: u32 = std::mem::size_of::<u32>() as u32;
-        let status_ptr: *mut c_void = std::ptr::addr_of_mut!(status).cast();
-        if WinHttpQueryHeaders(
-            request,
-            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-            PCWSTR::null(),
-            Some(status_ptr),
-            &mut status_len,
-            std::ptr::null_mut(),
-        )
-        .is_ok()
-            && !(200..300).contains(&status)
-        {
-            return Err(format!("YTM HTTP status {status}"));
+        if let Some(status) = query_status_code(request) {
+            if !(200..300).contains(&status) {
+                return Err(format!("YTM HTTP status {status}"));
+            }
         }
 
         let mut response_bytes = Vec::new();

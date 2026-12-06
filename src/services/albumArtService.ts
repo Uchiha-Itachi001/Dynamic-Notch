@@ -1,5 +1,6 @@
 import { notchStorage } from "./notchStorage.ts";
 import { cleanTrackTitleForSearch, isGenericArtist, normaliseSearchText } from "./mediaMetadata.ts";
+import { pickDominantThemeFromRgba } from "./coverColor.ts";
 import { TrackColorTheme } from "../types";
 
 export { cleanTrackTitleForSearch };
@@ -16,6 +17,8 @@ const ART_REQUEST_TIMEOUT_MS = 5_500;
 const artCache = new Map<string, string>();
 const restoredUrls = new Map<string, string>();
 const colorCache = new Map<string, TrackColorTheme>();
+const extractedArtworkColorCache = new Map<string, TrackColorTheme>();
+const inFlightColorRequests = new Map<string, Promise<TrackColorTheme | null>>();
 const inFlightRequests = new Map<string, { promise: Promise<string | null>; signal?: AbortSignal }>();
 const failedRequestsUntil = new Map<string, number>();
 function makeCacheKey(title: string, artist: string): string {
@@ -354,8 +357,15 @@ export const albumArtService = {
     }
   },
 
-  getColorTheme(title: string, artist: string, _artwork?: string): TrackColorTheme {
+  getColorTheme(title: string, artist: string, artwork?: string): TrackColorTheme {
     const key = makeCacheKey(title, artist);
+    if (artwork) {
+      const extracted = extractedArtworkColorCache.get(artwork);
+      if (extracted) {
+        colorCache.set(key, extracted);
+        return extracted;
+      }
+    }
     const cached = colorCache.get(key);
     if (cached) return cached;
 
@@ -363,5 +373,69 @@ export const albumArtService = {
     colorCache.set(key, theme);
     trimCache(colorCache, MAX_MEM_CACHE);
     return theme;
+  },
+
+  async resolveColorTheme(title: string, artist: string, artwork?: string): Promise<TrackColorTheme | null> {
+    if (!artwork || artwork.startsWith("data:image/svg")) return null;
+    const key = makeCacheKey(title, artist);
+    const cachedArt = extractedArtworkColorCache.get(artwork);
+    if (cachedArt) {
+      colorCache.set(key, cachedArt);
+      return cachedArt;
+    }
+
+    const existing = inFlightColorRequests.get(artwork);
+    if (existing) return existing;
+
+    const promise = (async (): Promise<TrackColorTheme | null> => {
+      if (typeof document === "undefined" || typeof Image === "undefined") return null;
+      return new Promise((resolve) => {
+        const image = new Image();
+        let settled = false;
+        const finish = (theme: TrackColorTheme | null) => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(timer);
+          if (theme) {
+            extractedArtworkColorCache.set(artwork, theme);
+            trimCache(extractedArtworkColorCache, MAX_MEM_CACHE);
+            colorCache.set(key, theme);
+            trimCache(colorCache, MAX_MEM_CACHE);
+          }
+          resolve(theme);
+        };
+        const timer = window.setTimeout(() => finish(null), 2_500);
+        if (!artwork.startsWith("data:")) {
+          image.crossOrigin = "anonymous";
+        }
+        image.decoding = "async";
+        image.referrerPolicy = "no-referrer";
+        image.onload = () => {
+          try {
+            const canvas = document.createElement("canvas");
+            canvas.width = 24;
+            canvas.height = 24;
+            const ctx = canvas.getContext("2d", { willReadFrequently: true });
+            if (!ctx) return finish(null);
+            ctx.drawImage(image, 0, 0, 24, 24);
+            const data = ctx.getImageData(0, 0, 24, 24).data;
+            finish(pickDominantThemeFromRgba(data));
+          } catch {
+            finish(null);
+          }
+        };
+        image.onerror = () => finish(null);
+        image.src = artwork;
+      });
+    })();
+
+    inFlightColorRequests.set(artwork, promise);
+    try {
+      return await promise;
+    } finally {
+      if (inFlightColorRequests.get(artwork) === promise) {
+        inFlightColorRequests.delete(artwork);
+      }
+    }
   },
 };

@@ -103,6 +103,20 @@ function cancelArtFetch() {
   activeArtFetch = null;
 }
 
+function triggerCoverColorExtraction(title: string, artist: string, artwork: string | undefined, key: string) {
+  if (!artwork) return;
+  albumArtService.resolveColorTheme(title, artist, artwork)
+    .then((theme) => {
+      if (!theme || !currentState.liveMedia) return;
+      const liveKey = trackKey(currentState.liveMedia.title, currentState.liveMedia.artist);
+      if (liveKey !== key) return;
+      if (currentState.dynamicTheme?.waveColor === theme.waveColor) return;
+      currentState = { ...currentState, dynamicTheme: theme };
+      notifyListeners();
+    })
+    .catch(() => undefined);
+}
+
 function triggerBackgroundArtFetch(title: string, artist: string, key: string) {
   if (activeArtFetch?.key === key) return;
 
@@ -137,6 +151,7 @@ function triggerBackgroundArtFetch(title: string, artist: string, key: string) {
           dynamicTheme: albumArtService.getColorTheme(title, artist, fetchedArt),
         };
         notifyListeners();
+        triggerCoverColorExtraction(title, artist, fetchedArt, key);
       }
     })
     .catch(() => undefined)
@@ -368,9 +383,10 @@ function processIncomingSession(session: MediaSessionInfo | null) {
       || currentState.durationSec !== duration || hasPosition !== currentState.hasPosition || playbackChanged || rateChanged;
     if (!mediaChanged && currentState.currentSec === currentSec && previous?.is_playing === session.is_playing) return;
 
+    const themeArt = art || session.fallback_art_base64;
     currentState = {
       liveMedia: mergedSession,
-      dynamicTheme: mediaChanged ? albumArtService.getColorTheme(title, artist, art) : currentState.dynamicTheme,
+      dynamicTheme: mediaChanged ? albumArtService.getColorTheme(title, artist, themeArt) : currentState.dynamicTheme,
       isPlaying,
       currentSec,
       durationSec: duration,
@@ -380,7 +396,10 @@ function processIncomingSession(session: MediaSessionInfo | null) {
     };
 
     notifyProgressListeners();
-    if (mediaChanged) notifyListeners();
+    if (mediaChanged) {
+      notifyListeners();
+      triggerCoverColorExtraction(title, artist, themeArt, key);
+    }
     updatePlaybackTicker();
     return;
   }
