@@ -1,8 +1,21 @@
-use crate::services::{startup, system_events};
+use crate::models::types::PrivacyAccessState;
+use crate::services::{privacy, startup, system_events};
 
 #[tauri::command]
 pub async fn is_speaker_muted() -> bool {
     tauri::async_runtime::spawn_blocking(system_events::is_speaker_muted).await.unwrap_or(false)
+}
+
+#[tauri::command]
+pub async fn is_microphone_muted() -> bool {
+    tauri::async_runtime::spawn_blocking(system_events::is_microphone_muted).await.unwrap_or(false)
+}
+
+#[tauri::command]
+pub async fn get_privacy_access_state() -> PrivacyAccessState {
+    tauri::async_runtime::spawn_blocking(privacy::read_privacy_access_state)
+        .await
+        .unwrap_or_default()
 }
 
 #[tauri::command]

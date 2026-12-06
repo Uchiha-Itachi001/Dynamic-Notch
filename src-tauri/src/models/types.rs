@@ -86,3 +86,13 @@ pub struct BluetoothDevice {
     pub device_type: String,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PrivacyAccessState {
+    pub camera_active: bool,
+    pub mic_active: bool,
+    pub location_active: bool,
+    pub camera_apps: Vec<String>,
+    pub mic_apps: Vec<String>,
+    pub location_apps: Vec<String>,
+}
+

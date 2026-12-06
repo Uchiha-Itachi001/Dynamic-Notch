@@ -1,5 +1,8 @@
 import React from "react";
+import { Mic, MicOff } from "lucide-react";
 import type { OSDState } from "../hooks/useOSDEvents";
+import { formatPrivacyAlertCopy } from "../services/privacyMonitor";
+import { PrivacyBadgeStack } from "./PrivacyBadge";
 
 interface NotchOsdProps {
   osd: OSDState;
@@ -13,6 +16,8 @@ interface NotchOsdProps {
   cancelTimer: () => void;
   dismissDownload: () => void;
   onNotificationClick?: () => void;
+  onPrivacyClick?: () => void;
+  onToggleMicMute?: () => void;
 }
 
 export const NotchOsd: React.FC<NotchOsdProps> = ({
@@ -27,6 +32,8 @@ export const NotchOsd: React.FC<NotchOsdProps> = ({
   cancelTimer,
   dismissDownload,
   onNotificationClick,
+  onPrivacyClick,
+  onToggleMicMute,
 }) => {
   if (!showing) return null;
 
@@ -99,6 +106,47 @@ export const NotchOsd: React.FC<NotchOsdProps> = ({
         <div className="osd-dl-actions"><button className="osd-rec-btn" onClick={dismissDownload} aria-label="Dismiss" data-tooltip="Dismiss"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg></button></div>
       </div>
     ));
+  }
+
+  if (osd.type === "privacy" && osd.privacy) {
+    const copy = formatPrivacyAlertCopy(osd.privacy.state, osd.privacy.sensors, osd.isMicMuted);
+    return shell(
+      "dynamic-notch--privacy",
+      <div
+        className="notch-privacy-banner"
+        onClick={onPrivacyClick ? (e) => { e.stopPropagation(); onPrivacyClick(); } : undefined}
+        style={onPrivacyClick ? { cursor: "pointer" } : undefined}
+      >
+        <div className="notch-privacy-banner-icons">
+          <PrivacyBadgeStack
+            privacy={osd.privacy.state}
+            micMuted={osd.isMicMuted}
+            size="lg"
+          />
+        </div>
+        <div className="notch-privacy-banner-copy">
+          <span className="notch-privacy-banner-title">{copy.title}</span>
+          <span className="notch-privacy-banner-sub">{copy.subtitle}</span>
+        </div>
+        {osd.privacy.state.mic_active && onToggleMicMute && (
+          <div className="notch-privacy-banner-actions">
+            <button
+              type="button"
+              className={`osd-rec-btn notch-privacy-banner-mute ${osd.isMicMuted ? "notch-privacy-banner-mute--muted" : ""}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleMicMute();
+              }}
+              aria-label={osd.isMicMuted ? "Unmute microphone" : "Mute microphone"}
+              data-tooltip={osd.isMicMuted ? "Unmute mic" : "Mute mic"}
+            >
+              {osd.isMicMuted ? <MicOff size={12} /> : <Mic size={12} />}
+            </button>
+          </div>
+        )}
+      </div>,
+      false,
+    );
   }
 
   if (osd.type === "notification" && osd.notification) {

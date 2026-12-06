@@ -52,3 +52,12 @@ export interface BluetoothDevice {
   device_type?: "audio" | "peripheral" | "phone" | "other" | string;
 }
 
+export interface PrivacyAccessState {
+  camera_active: boolean;
+  mic_active: boolean;
+  location_active: boolean;
+  camera_apps: string[];
+  mic_apps: string[];
+  location_apps: string[];
+}
+

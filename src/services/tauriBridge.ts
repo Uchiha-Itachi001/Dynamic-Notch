@@ -1,6 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
-import { SystemMetrics, MediaSessionInfo, BluetoothDevice } from "../types";
+import { SystemMetrics, MediaSessionInfo, BluetoothDevice, PrivacyAccessState } from "../types";
 
 export interface NotchRegion {
   x: number;
@@ -138,6 +138,32 @@ export const tauriBridge = {
       return false;
     }
   },
+
+  isMicrophoneMuted: async (): Promise<boolean> => {
+    try {
+      return await invoke<boolean>("is_microphone_muted");
+    } catch {
+      return false;
+    }
+  },
+
+  getPrivacyAccessState: async (): Promise<PrivacyAccessState> => {
+    try {
+      return await invoke<PrivacyAccessState>("get_privacy_access_state");
+    } catch {
+      return {
+        camera_active: false,
+        mic_active: false,
+        location_active: false,
+        camera_apps: [],
+        mic_apps: [],
+        location_apps: [],
+      };
+    }
+  },
+
+  onPrivacyAccessChanged: (callback: (state: PrivacyAccessState) => void): Promise<UnlistenFn> =>
+    listen<PrivacyAccessState>("privacy-access-changed", (event) => callback(event.payload)),
 
   setMicrophoneMuted: async (muted: boolean): Promise<boolean> => {
     try {

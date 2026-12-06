@@ -18,8 +18,11 @@ import { useNotchRegion } from "../hooks/useNotchRegion";
 import { useAudioLevels } from "../hooks/useAudioLevels";
 import { IdleCompanion } from "./IdleCompanion";
 import { SharedToolShell, ToolNav, CalendarCard, CaptureCard, FocusCard, TOOL_PAGES, type CompactTool, type ToolPage } from "./NotchTools";
+import { PrivacyBadgeStack, PrivacyExpandedCard } from "./PrivacyBadge";
 import { useFocusTimer } from "../hooks/useFocusTimer";
 import { useQuickCapture } from "../hooks/useQuickCapture";
+import { usePrivacyAccess } from "../hooks/usePrivacyAccess";
+import { activePrivacySensors, summarizePrivacyLabel } from "../services/privacyMonitor";
 import {
   COMPACT_AUTO_RETURN_MS,
   resolveCompactAutoReturnTarget,
@@ -34,7 +37,7 @@ import "../styles/island.css";
 import "../styles/notch-surface.css";
 
 const ART_PLACEHOLDER = "/albumcover-placeholder.png";
-type HomeCard = "media" | "settings" | "calendar" | "bluetooth";
+type HomeCard = "media" | "settings" | "calendar" | "bluetooth" | "privacy";
 type ExpandedCard = HomeCard | CompactTool;
 
 function handleArtworkError(event: React.SyntheticEvent<HTMLImageElement>, fallback?: string) {
@@ -312,6 +315,8 @@ export const DynamicNotch: React.FC = () => {
     cancelTimer,
     showDownload,
     dismissDownload,
+    showPrivacyAlert,
+    syncPrivacyOSD,
     dismissOSD,
     formatTimer,
   } = useOSDEvents();
@@ -324,6 +329,18 @@ export const DynamicNotch: React.FC = () => {
     showDownload,
     dismissDownload,
   });
+
+  const privacy = usePrivacyAccess(
+    (sensors, state) => showPrivacyAlert({ sensors, state }),
+    syncPrivacyOSD,
+  );
+
+  const handleToggleMicMute = useCallback(async () => {
+    const nextMuted = !osd.isMicMuted;
+    if (await tauriBridge.setMicrophoneMuted(nextMuted)) {
+      setMicMuted(nextMuted, false);
+    }
+  }, [osd.isMicMuted, setMicMuted]);
 
   const [compactPage, setCompactPage] = useState<CompactSwipePage>("home");
   const [pageSlide, setPageSlide] = useState<PageSlide | null>(null);
@@ -537,11 +554,15 @@ export const DynamicNotch: React.FC = () => {
   }, [isPeekActive]);
 
   useEffect(() => {
-    if ((!hasMediaSession && expandedType === "media") || (!isBtConnected && expandedType === "bluetooth")) {
+    if (
+      (!hasMediaSession && expandedType === "media")
+      || (!isBtConnected && expandedType === "bluetooth")
+      || (!(privacy.camera_active || privacy.mic_active || privacy.location_active) && expandedType === "privacy")
+    ) {
       handleCollapse();
     }
     if (!isBtConnected) setSplitViewMode("media_main");
-  }, [hasMediaSession, isBtConnected, expandedType]);
+  }, [hasMediaSession, isBtConnected, privacy.camera_active, privacy.mic_active, privacy.location_active, expandedType]);
 
   const hoverTargetRef = useRef<ExpandedCard | null>(null);
 
@@ -967,6 +988,18 @@ export const DynamicNotch: React.FC = () => {
   const showMediaCompact = showHomeCompact && !isMultiActivity && hasMediaSession;
   const showDualSplit = showHomeCompact && !isMultiActivity && !hasMediaSession && isBtConnected && activeBtDevice !== null;
   const showMultiSplit = showHomeCompact && isMultiActivity;
+  const activeSensors = activePrivacySensors(privacy);
+  const privacyCount = activeSensors.length;
+  const privacyActive = privacyCount > 0;
+  const openPrivacyCard = () => {
+    clearSurfaceTimers();
+    dismissOSD();
+    setPageSlide(null);
+    setIsHoverExpanded(false);
+    tauriBridge.setNotchExpanded(true);
+    setExpandedType("privacy");
+  };
+  const showPrivacyPill = privacyActive && expandedType === null && activeOSD !== "privacy" && !isPeekActive;
   const showDetachedBluetooth = !showMultiSplit && isBtConnected && activeBtDevice !== null
     && (showDualSplit || (compactTool !== null && !showingOSD && expandedType === null));
   const companionEligible = (showIdleCompact || showDualSplit) && !volumeFeedbackVisible && !isPeekActive && companionDelay > 0;
@@ -1013,6 +1046,7 @@ export const DynamicNotch: React.FC = () => {
     : expandedType === "calendar" ? "dynamic-notch--ios-active dynamic-notch--calendar"
     : expandedType === "settings" ? "dynamic-notch--ios-active dynamic-notch--dashboard"
     : expandedType === "bluetooth" ? "dynamic-notch--bluetooth-expanded"
+    : expandedType === "privacy" ? `dynamic-notch--ios-active dynamic-notch--privacy-expanded dynamic-notch--privacy-${privacyCount >= 3 ? "triple" : privacyCount === 2 ? "dual" : "single"}`
     : expandedType === "files" ? "dynamic-notch--ios-active dynamic-notch--tool dynamic-notch--files"
     : expandedType === "capture" ? "dynamic-notch--ios-active dynamic-notch--tool dynamic-notch--capture"
     : expandedType === "focus" ? "dynamic-notch--ios-active dynamic-notch--tool"
@@ -1023,7 +1057,7 @@ export const DynamicNotch: React.FC = () => {
     : showMediaCompact ? "dynamic-notch--activity" : "dynamic-notch--compact";
   const equalizerRef = useRef<HTMLDivElement>(null);
   useAudioLevels(equalizerRef, showMediaSurface && hasLiveMedia && activeIsPlaying && !osd.isVolumeMuted);
-  useNotchRegion(wrapperRef, `${surfaceKey}-${displayStyle}-${islandTheme}-${volumeFeedbackVisible}-${stylePhase}-${showDetachedBluetooth}`);
+  useNotchRegion(wrapperRef, `${surfaceKey}-${displayStyle}-${islandTheme}-${volumeFeedbackVisible}-${stylePhase}-${showDetachedBluetooth}-${showPrivacyPill}-${privacyCount}`);
 
   return (
     <>
@@ -1098,6 +1132,11 @@ export const DynamicNotch: React.FC = () => {
             openCompactTool(compactTool);
           }}
           onClick={(event) => {
+            if (showingOSD && activeOSD === "privacy") {
+              event.stopPropagation();
+              openPrivacyCard();
+              return;
+            }
             if (showingOSD && activeOSD === "notification") {
               event.stopPropagation();
               const isQuickCapture = osd.notification?.app === "Quick Capture";
@@ -1198,6 +1237,8 @@ export const DynamicNotch: React.FC = () => {
             dismissOSD();
             if (isQuickCapture) openCompactTool("capture");
           }}
+          onPrivacyClick={openPrivacyCard}
+          onToggleMicMute={() => void handleToggleMicMute()}
         />
 
         {/* ════════════════════════════════════════════════════════════════════
@@ -1207,7 +1248,10 @@ export const DynamicNotch: React.FC = () => {
         {/* One media header persists through compact, split and expanded layouts. */}
         {showMediaSurface && (
           <>
-            <div className={`notch-media-layout ${mediaExpanded ? "notch-media-layout--expanded" : volumeFeedbackVisible ? "notch-media-layout--volume" : ""}`} aria-label={activeTitle}>
+            <div
+              className={`notch-media-layout ${mediaExpanded ? "notch-media-layout--expanded" : volumeFeedbackVisible ? "notch-media-layout--volume" : ""}`}
+              aria-label={activeTitle}
+            >
               <div className="notch-card-top-row">
                 <div className="notch-card-media-left">
                   <div className="notch-card-art">
@@ -1305,6 +1349,14 @@ export const DynamicNotch: React.FC = () => {
             })}
             onSettings={handleOpenSettingsWindow}
             onExit={() => void tauriBridge.exitApp()} />
+        )}
+
+        {expandedType === "privacy" && privacyActive && (
+          <PrivacyExpandedCard
+            privacy={privacy}
+            micMuted={osd.isMicMuted}
+            onToggleMicMute={() => void handleToggleMicMute()}
+          />
         )}
 
         {/* ── CASE 3: Expanded Bluetooth Card ── */}
@@ -1409,6 +1461,24 @@ export const DynamicNotch: React.FC = () => {
 
           </NotchContent>
         </div>
+        {showPrivacyPill && (
+          <div
+            data-notch-surface
+            className={`dynamic-notch notch-split-secondary notch-split-secondary--privacy notch-split-secondary--privacy-${Math.min(3, privacyCount)}`}
+            onClick={(event) => {
+              event.stopPropagation();
+              openPrivacyCard();
+            }}
+            onMouseEnter={() => scheduleHoverExpand("privacy")}
+            style={{ cursor: "pointer" }}
+            aria-label={summarizePrivacyLabel(privacy, osd.isMicMuted)}
+          >
+            <div className="notch-ear notch-ear--left" /><div className="notch-ear notch-ear--right" />
+            <div className="notch-privacy-pill-content">
+              <PrivacyBadgeStack privacy={privacy} micMuted={osd.isMicMuted} size="pill" />
+            </div>
+          </div>
+        )}
         {showMultiSplit && (<div data-notch-surface className="dynamic-notch notch-split-secondary" onClick={handleSecondaryPillClick}
               onMouseEnter={() => scheduleHoverExpand(splitViewMode === "media_main" ? "bluetooth" : "media")}
               style={{

@@ -12,3 +12,4 @@ pub mod notch_geometry;
 pub mod fullscreen;
 pub mod performance;
 pub mod tray;
+pub mod privacy;

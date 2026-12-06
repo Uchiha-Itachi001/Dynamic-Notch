@@ -4,7 +4,7 @@ import { DownloadActivity, tauriBridge } from "../services/tauriBridge";
 interface SystemEventActions {
   showVolume: (pct: number, muted?: boolean) => void;
   setVolumeMuted: (muted: boolean) => void;
-  setMicMuted: (muted: boolean) => void;
+  setMicMuted: (muted: boolean, announce?: boolean) => void;
   showDownload: (data: {
     filename: string;
     downloadedBytes: number;
@@ -43,9 +43,15 @@ export function useSystemEvents({
     void tauriBridge.isSpeakerMuted().then((muted) => {
       if (active && !receivedVolumeEvent) setVolumeMuted(muted);
     });
+    let receivedMicEvent = false;
     add(tauriBridge.onMicStatusChanged(({ muted }) => {
-      if (active) setMicMuted(muted);
+      if (!active) return;
+      receivedMicEvent = true;
+      setMicMuted(muted);
     }));
+    void tauriBridge.isMicrophoneMuted().then((muted) => {
+      if (active && !receivedMicEvent) setMicMuted(muted, false);
+    });
     add(tauriBridge.onDownloadUpdated((download: DownloadActivity) => {
       if (!active) return;
       if (!download.active) {

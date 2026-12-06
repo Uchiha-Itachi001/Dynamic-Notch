@@ -280,7 +280,7 @@ pub fn set_expanded(expanded: bool) {
 }
 
 pub fn set_regions(regions: Vec<NotchRegion>, scale_factor: f64) -> Result<(), String> {
-    if regions.len() > 2 || regions.iter().any(|region| !region.is_valid())
+    if regions.len() > 3 || regions.iter().any(|region| !region.is_valid())
         || !scale_factor.is_finite() || !(0.5..=8.0).contains(&scale_factor) {
         return Err("Invalid notch geometry".into());
     }
@@ -613,6 +613,12 @@ mod tests {
             assert!(PtInRegion(snapshot, (715.0 * 1.25_f64).round() as i32, (8.2 * 1.25_f64).round() as i32).as_bool());
             assert!(PtInRegion(snapshot, (715.0 * 1.25_f64).round() as i32, (39.8 * 1.25_f64).round() as i32).as_bool());
             assert!(!PtInRegion(snapshot, (695.0 * 1.25_f64).round() as i32, (24.0 * 1.25_f64).round() as i32).as_bool());
+
+            // More than 3 surfaces (Left privacy + Main + Right companion/Bluetooth) are rejected.
+            let extra = NotchRegion { x: 440.0, y: 0.0, width: 32.0, height: 26.0,
+                top_radius: 0.0, bottom_radius: 13.0, ear_size: 8.0 };
+            assert!(set_regions(vec![extra.clone(), extra.clone(), extra.clone()], 1.0).is_ok());
+            assert!(set_regions(vec![extra.clone(), extra.clone(), extra.clone(), extra], 1.0).is_err());
 
             fit_primary_display(hwnd, 1600, 900);
             let mut rect = windows::Win32::Foundation::RECT::default();

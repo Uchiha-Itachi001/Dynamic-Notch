@@ -1,4 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from "react";
+import type { PrivacyAccessState } from "../types";
+import { activePrivacySensors, type PrivacySensor } from "../services/privacyMonitor";
 
 export type OSDType =
   | "volume"
@@ -6,6 +8,7 @@ export type OSDType =
   | "dnd"
   | "recording"
   | "mic_muted"
+  | "privacy"
   | "call_incoming"
   | "timer"
   | "download"
@@ -39,6 +42,11 @@ export interface CallData {
   callerInitial: string;
 }
 
+export interface PrivacyAlertData {
+  sensors: PrivacySensor[];
+  state: PrivacyAccessState;
+}
+
 export interface OSDState {
   type: OSDType;
   volumePct: number;
@@ -48,6 +56,7 @@ export interface OSDState {
   isRecording: boolean;
   recordingSec: number;
   isMicMuted: boolean;
+  privacy: PrivacyAlertData | null;
   call: CallData | null;
   timer: TimerData | null;
   download: DownloadData | null;
@@ -67,6 +76,7 @@ export function useOSDEvents() {
     isRecording: false,
     recordingSec: 0,
     isMicMuted: false,
+    privacy: null,
     call: null,
     timer: null,
     download: null,
@@ -224,6 +234,28 @@ export function useOSDEvents() {
     scheduleAutoDismiss(durationMs);
   }, [scheduleAutoDismiss]);
 
+  const showPrivacyAlert = useCallback((data: PrivacyAlertData, durationMs = 3200) => {
+    cancelAutoDismiss();
+    setOSD((prev) => ({ ...prev, type: "privacy", privacy: data }));
+    scheduleAutoDismiss(durationMs);
+  }, [cancelAutoDismiss, scheduleAutoDismiss]);
+
+  const syncPrivacyOSD = useCallback((state: PrivacyAccessState) => {
+    const sensors = activePrivacySensors(state);
+    if (sensors.length === 0) {
+      setOSD((prev) => ({
+        ...prev,
+        privacy: null,
+        type: prev.type === "privacy" ? null : prev.type,
+      }));
+      return;
+    }
+    setOSD((prev) => {
+      if (prev.type !== "privacy" || !prev.privacy) return prev;
+      return { ...prev, privacy: { sensors, state } };
+    });
+  }, []);
+
   const dismissOSD = useCallback(() => {
     cancelAutoDismiss();
     setOSD((prev) => ({ ...prev, type: null }));
@@ -273,6 +305,8 @@ export function useOSDEvents() {
     updateDownload,
     dismissDownload,
     showNotification,
+    showPrivacyAlert,
+    syncPrivacyOSD,
     dismissOSD,
     formatTimer,
     formatRecording,

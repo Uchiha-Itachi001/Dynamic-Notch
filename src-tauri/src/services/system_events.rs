@@ -97,6 +97,18 @@ pub fn is_speaker_muted() -> bool {
     false
 }
 
+#[cfg(target_os = "windows")]
+pub fn is_microphone_muted() -> bool {
+    with_default_endpoint_volume(windows::Win32::Media::Audio::eCapture, |endpoint| {
+        Ok(read_mic_muted(endpoint).unwrap_or(false))
+    }).unwrap_or(false)
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn is_microphone_muted() -> bool {
+    false
+}
+
 /// Sets the default capture endpoint's mute state without shelling out. The
 /// IPC surface is boolean-only, avoiding device names or command strings.
 #[cfg(target_os = "windows")]

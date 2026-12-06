@@ -5,7 +5,7 @@ const DRAG_CONTROLS = "input, select, [contenteditable], .notch-scrubber-track";
 const THRESHOLD = 40;
 
 export type CompactSwipePage = "home" | "idle" | "calendar" | "focus" | "capture" | "files";
-export type ExpandedSwipeCard = "media" | "settings" | "calendar" | "bluetooth" | "focus" | "capture" | "files";
+export type ExpandedSwipeCard = "media" | "settings" | "calendar" | "bluetooth" | "privacy" | "focus" | "capture" | "files";
 
 const EXPANDED_MEDIA_SWIPE_PAGES: readonly ("media" | "settings" | "calendar" | "focus" | "capture" | "files")[] = [
   "media",

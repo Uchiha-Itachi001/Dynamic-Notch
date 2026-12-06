@@ -230,9 +230,32 @@
 .notch-continuous .notch-surface.dynamic-notch--call,
 .notch-continuous .notch-surface.dynamic-notch--download,
 .notch-continuous .notch-surface.dynamic-notch--notification {
-  --surface-width: 310px;
+  --surface-width: 326px;
   --surface-height: 56px;
   --surface-radius: 20px;
+}
+.notch-continuous .notch-surface.dynamic-notch--privacy {
+  --surface-width: 304px;
+  --surface-height: 54px;
+  --surface-radius: 20px;
+}
+
+.notch-continuous .notch-surface.dynamic-notch--privacy-expanded {
+  --surface-width: 316px;
+  --surface-radius: 22px;
+  --surface-pad-x: 11px;
+  --surface-pad-y: 10px;
+}
+.notch-continuous .notch-surface.dynamic-notch--privacy-single {
+  --surface-height: 66px;
+}
+.notch-continuous .notch-surface.dynamic-notch--privacy-dual {
+  --surface-height: 114px;
+  --surface-radius: 24px;
+}
+.notch-continuous .notch-surface.dynamic-notch--privacy-triple {
+  --surface-height: 162px;
+  --surface-radius: 26px;
 }
 
 .notch-continuous .notch-surface.dynamic-notch--notification.notch-drop-active {
@@ -344,6 +367,80 @@
   border-radius: 15px !important;
 }
 
+/* Detached Left Privacy Pill (Camera / Mic / Location), zero GPU border spinner */
+.notch-continuous .notch-split-secondary.notch-split-secondary--privacy {
+  left: auto;
+  right: calc(100% + 14px);
+  height: 26px !important;
+  padding: 0 !important;
+  border-radius: 0 0 13px 13px !important;
+  animation: notch-secondary-left-in 160ms var(--surface-ease) backwards;
+  transition: width 180ms var(--surface-ease), opacity 160ms ease, filter 140ms ease;
+}
+.notch-continuous .notch-split-secondary.notch-split-secondary--privacy-1 {
+  width: 30px !important;
+  min-width: 30px !important;
+}
+.notch-continuous .notch-split-secondary.notch-split-secondary--privacy-2 {
+  width: 52px !important;
+  min-width: 52px !important;
+}
+.notch-continuous .notch-split-secondary.notch-split-secondary--privacy-3 {
+  width: 74px !important;
+  min-width: 74px !important;
+}
+.notch-continuous .notch-split-secondary.notch-split-secondary--privacy:hover {
+  height: 26px !important;
+  padding-bottom: 0 !important;
+  filter: brightness(1.08);
+}
+
+@keyframes notch-secondary-left-in {
+  from { opacity: 0; transform: translateX(5px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+.notch-continuous.dynamic-notch-wrapper--island .notch-split-secondary.notch-split-secondary--privacy {
+  left: auto;
+  right: calc(100% + 8px);
+  height: 30px !important;
+}
+.notch-continuous.dynamic-notch-wrapper--island .notch-split-secondary.notch-split-secondary--privacy-1 {
+  width: 30px !important;
+  min-width: 30px !important;
+  border-radius: 50% !important;
+}
+.notch-continuous.dynamic-notch-wrapper--island .notch-split-secondary.notch-split-secondary--privacy-2 {
+  width: 54px !important;
+  min-width: 54px !important;
+  border-radius: 15px !important;
+}
+.notch-continuous.dynamic-notch-wrapper--island .notch-split-secondary.notch-split-secondary--privacy-3 {
+  width: 78px !important;
+  min-width: 78px !important;
+  border-radius: 15px !important;
+}
+.notch-continuous.dynamic-notch-wrapper--island .notch-split-secondary.notch-split-secondary--privacy:hover {
+  height: 30px !important;
+  padding-bottom: 0 !important;
+}
+
+.notch-continuous.dynamic-notch-wrapper--island.dynamic-notch-wrapper--oneui .notch-split-secondary.notch-split-secondary--privacy-1 {
+  width: 32px !important;
+  min-width: 32px !important;
+  border-radius: 10px !important;
+}
+.notch-continuous.dynamic-notch-wrapper--island.dynamic-notch-wrapper--oneui .notch-split-secondary.notch-split-secondary--privacy-2 {
+  width: 56px !important;
+  min-width: 56px !important;
+  border-radius: 10px !important;
+}
+.notch-continuous.dynamic-notch-wrapper--island.dynamic-notch-wrapper--oneui .notch-split-secondary.notch-split-secondary--privacy-3 {
+  width: 80px !important;
+  min-width: 80px !important;
+  border-radius: 10px !important;
+}
+
 /* Samsung One UI island: softer squircle corners instead of full circular pills */
 .notch-continuous.dynamic-notch-wrapper--island.dynamic-notch-wrapper--oneui .notch-surface {
   --surface-radius: 10px;
@@ -364,8 +461,11 @@
 .notch-continuous.dynamic-notch-wrapper--island.dynamic-notch-wrapper--oneui .notch-surface.dynamic-notch--osd {
   --surface-radius: 11px;
 }
-.notch-continuous.dynamic-notch-wrapper--island.dynamic-notch-wrapper--oneui .notch-surface:is(.dynamic-notch--call, .dynamic-notch--download, .dynamic-notch--notification) {
+.notch-continuous.dynamic-notch-wrapper--island.dynamic-notch-wrapper--oneui .notch-surface:is(.dynamic-notch--call, .dynamic-notch--download, .dynamic-notch--notification, .dynamic-notch--privacy) {
   --surface-radius: 14px;
+}
+.notch-continuous.dynamic-notch-wrapper--island.dynamic-notch-wrapper--oneui .notch-surface.dynamic-notch--privacy-expanded {
+  --surface-radius: 18px;
 }
 .notch-continuous.dynamic-notch-wrapper--island.dynamic-notch-wrapper--oneui .notch-split-secondary,
 .notch-continuous.dynamic-notch-wrapper--island.dynamic-notch-wrapper--oneui .notch-split-secondary--volume {

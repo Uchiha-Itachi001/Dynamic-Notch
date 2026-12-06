@@ -57,6 +57,8 @@ pub fn run() {
             commands::metrics::get_power_status,
             commands::bluetooth::get_bluetooth_devices,
             commands::system::is_speaker_muted,
+            commands::system::is_microphone_muted,
+            commands::system::get_privacy_access_state,
             commands::system::set_microphone_muted,
             commands::system::get_auto_start_status,
             commands::system::set_auto_start,
@@ -145,6 +147,7 @@ pub fn run() {
             services::system_events::start(app.handle().clone());
             services::activity::start(app.handle().clone());
             services::fullscreen::start(app.handle().clone());
+            services::privacy::start(app.handle().clone());
 
             Ok(())
         })
