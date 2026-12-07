@@ -1,15 +1,20 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { LyricsStatus } from "../hooks/useLyrics";
-import { getMediaPlaybackPosition, useMediaProgress } from "../hooks/useMediaSession";
+import { getMediaPlaybackPosition, subscribePlaybackAnchor, useMediaProgress } from "../hooks/useMediaSession";
 import { LyricsTrackResult, resolveLineWordTimings } from "../services/lyricsParser";
+import { applyVocalFrameToWordNodes, type VocalSyncFrame, VocalSyncEngine } from "../services/vocalSyncEngine";
 
 interface NotchLyricsPanelProps {
   status: LyricsStatus;
   lyrics: LyricsTrackResult | null;
   activeIndex: number;
   isPlaying: boolean;
+  playbackRate?: number;
   durationSec: number;
   canSeek: boolean;
+  trackKey?: string;
+  vocalSync?: VocalSyncEngine;
+  audioEnabled?: boolean;
   onSeek: (seconds: number) => void;
   onRetry: () => void;
 }
@@ -26,8 +31,12 @@ export const NotchLyricsPanel: React.FC<NotchLyricsPanelProps> = ({
   lyrics,
   activeIndex,
   isPlaying,
+  playbackRate = 1,
   durationSec,
   canSeek,
+  trackKey,
+  vocalSync,
+  audioEnabled = false,
   onSeek,
   onRetry,
 }) => {
@@ -41,50 +50,53 @@ export const NotchLyricsPanel: React.FC<NotchLyricsPanelProps> = ({
   const scrollTargetRef = useRef(0);
   const lastTrackRef = useRef("");
   const lastCenteredIndexRef = useRef(-1);
-  const maxWordPosRef = useRef<{ index: number; pos: number }>({ index: -1, pos: 0 });
+  const activeIndexRef = useRef(activeIndex);
+  activeIndexRef.current = activeIndex;
+  const [fallbackSync] = useState(() => new VocalSyncEngine());
+  const syncEngine = vocalSync ?? fallbackSync;
+  const wordFrameRef = useRef<VocalSyncFrame>({
+    activeWordIndex: -1,
+    activeWordProgress: 0,
+    vocalActive: false,
+    usingAudioSync: false,
+  });
 
   const syncedLines = lyrics?.syncedLines ?? [];
   const plainLines = lyrics?.plainLines ?? [];
   const hasSynced = syncedLines.length > 0;
   const hasPlain = !hasSynced && plainLines.length > 0;
-  const trackSignature = lyrics ? `${lyrics.trackName}__${lyrics.artistName}` : "";
+  const trackSignature = trackKey || (lyrics ? `${lyrics.trackName}__${lyrics.artistName}` : "");
   lineRefs.current.length = syncedLines.length;
 
   const pausedProgress = useMediaProgress(hasSynced && activeIndex >= 0 && !isPlaying);
+  const activeLine = hasSynced && activeIndex >= 0 ? syncedLines[activeIndex] : undefined;
+  const hasExplicitWordTimings = Boolean(activeLine?.words && activeLine.words.length > 0);
 
   const activeWords = useMemo(() => {
-    if (!hasSynced || activeIndex < 0) return [];
-    const line = syncedLines[activeIndex];
-    if (!line || isInterludeLine(line.text)) return [];
+    if (!activeLine || isInterludeLine(activeLine.text)) return [];
     return resolveLineWordTimings(syncedLines, activeIndex, durationSec || lyrics?.durationSec);
-  }, [hasSynced, activeIndex, syncedLines, durationSec, lyrics?.durationSec]);
+  }, [activeLine, activeIndex, syncedLines, durationSec, lyrics?.durationSec]);
   wordRefs.current.length = activeWords.length;
 
-  const paintWords = useCallback((positionSec: number) => {
-    let effectivePos = positionSec;
-    if (
-      !isPlaying
-      || maxWordPosRef.current.index !== activeIndex
-      || Math.abs(positionSec - maxWordPosRef.current.pos) > 0.6
-    ) {
-      maxWordPosRef.current = { index: activeIndex, pos: positionSec };
-    } else {
-      effectivePos = Math.max(positionSec, maxWordPosRef.current.pos);
-      maxWordPosRef.current.pos = effectivePos;
+  const paintWords = useCallback((positionSec: number, nowMs = performance.now()): VocalSyncFrame => {
+    if (!activeWords.length) {
+      wordFrameRef.current.activeWordIndex = -1;
+      wordFrameRef.current.activeWordProgress = 0;
+      return wordFrameRef.current;
     }
-
-    for (let i = 0; i < activeWords.length; i += 1) {
-      const node = wordRefs.current[i];
-      if (!node) continue;
-      const word = activeWords[i];
-      const span = Math.max(0.08, word.endSec - word.timeSec);
-      const clamped = Math.min(1, Math.max(0, (effectivePos - word.timeSec) / span));
-      const nextValue = clamped <= 0 ? "0" : clamped >= 1 ? "1" : clamped.toFixed(3);
-      if (node.style.getPropertyValue("--word-p") !== nextValue) {
-        node.style.setProperty("--word-p", nextValue);
-      }
-    }
-  }, [activeWords, activeIndex, isPlaying]);
+    const frame = syncEngine.evaluateLineInto({
+      trackKey: trackSignature,
+      lineKey: `${trackSignature}__${activeIndex}`,
+      words: activeWords,
+      hasExplicitWordTimings,
+      posSec: positionSec,
+      nowMs,
+      isPlaying,
+      audioEnabled,
+    }, wordFrameRef.current);
+    applyVocalFrameToWordNodes(wordRefs.current, activeWords.length, frame);
+    return frame;
+  }, [activeWords, activeIndex, trackSignature, hasExplicitWordTimings, isPlaying, audioEnabled, syncEngine]);
 
   const stopScrollAnimation = useCallback(() => {
     if (scrollRafRef.current) {
@@ -94,10 +106,11 @@ export const NotchLyricsPanel: React.FC<NotchLyricsPanelProps> = ({
   }, []);
 
   const centerActiveLine = useCallback((immediate: boolean) => {
-    if (!hasSynced || activeIndex < 0) return;
+    const idx = activeIndexRef.current;
+    if (!hasSynced || idx < 0) return;
     if (!immediate && performance.now() < manualScrollUntilRef.current) return;
     const container = scrollRef.current;
-    const activeNode = lineRefs.current[activeIndex];
+    const activeNode = lineRefs.current[idx];
     if (!container || !activeNode || container.clientHeight <= 0) return;
 
     const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
@@ -145,7 +158,7 @@ export const NotchLyricsPanel: React.FC<NotchLyricsPanelProps> = ({
       scrollRafRef.current = requestAnimationFrame(step);
     };
     scrollRafRef.current = requestAnimationFrame(step);
-  }, [hasSynced, activeIndex, stopScrollAnimation]);
+  }, [hasSynced, stopScrollAnimation]);
 
   useEffect(() => {
     settleUntilRef.current = performance.now() + INITIAL_SETTLE_MS;
@@ -181,30 +194,84 @@ export const NotchLyricsPanel: React.FC<NotchLyricsPanelProps> = ({
     paintWords(getMediaPlaybackPosition());
   }, [activeWords, activeIndex, isPlaying, pausedProgress.currentSec, paintWords]);
 
-  // 60/120fps word-by-word fill driven via CSS custom properties with zero React re-renders.
+  // 60fps-capped word-by-word fill via CSS vars; idles on solo tails and reduced-motion.
   useEffect(() => {
     if (!isPlaying || !activeWords.length) return;
     let frame = 0;
-    const tick = () => {
-      if (!document.hidden) {
-        paintWords(getMediaPlaybackPosition());
+    let idleTimer = 0;
+    let lastPaintMs = 0;
+    const rate = Number.isFinite(playbackRate) && playbackRate > 0 ? playbackRate : 1;
+    const reduceMotion = typeof window !== "undefined"
+      && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+
+    const scheduleReducedStep = () => {
+      window.clearTimeout(idleTimer);
+      if (document.hidden) return;
+      const pos = getMediaPlaybackPosition();
+      const painted = paintWords(pos, performance.now());
+      const nextIdx = painted.activeWordIndex + 1;
+      if (nextIdx >= 0 && nextIdx < activeWords.length) {
+        const deltaSec = activeWords[nextIdx].timeSec - pos;
+        const delay = deltaSec > 0
+          ? Math.min(10_000, Math.max(16, Math.ceil((deltaSec / rate) * 1000)))
+          : 160;
+        idleTimer = window.setTimeout(scheduleReducedStep, delay);
+      } else {
+        idleTimer = window.setTimeout(scheduleReducedStep, 220);
+      }
+    };
+
+    const pollIdleTail = () => {
+      idleTimer = window.setTimeout(() => {
+        if (document.hidden) return;
+        const check = paintWords(getMediaPlaybackPosition(), performance.now());
+        if (check.activeWordIndex < activeWords.length) {
+          lastPaintMs = 0;
+          frame = requestAnimationFrame(tick);
+        } else {
+          pollIdleTail();
+        }
+      }, 160);
+    };
+
+    const tick = (now: number) => {
+      if (document.hidden) return;
+      // Gate below 16.6ms so 60Hz displays never skip jittery frames while 120Hz+ halves writes.
+      if (lastPaintMs === 0 || now - lastPaintMs >= 12) {
+        lastPaintMs = now;
+        const painted = paintWords(getMediaPlaybackPosition(), now);
+        if (painted.activeWordIndex >= activeWords.length) {
+          frame = 0;
+          pollIdleTail();
+          return;
+        }
       }
       frame = requestAnimationFrame(tick);
     };
+
     const syncVisibility = () => {
       cancelAnimationFrame(frame);
-      if (!document.hidden) {
-        paintWords(getMediaPlaybackPosition());
+      window.clearTimeout(idleTimer);
+      frame = 0;
+      if (document.hidden) return;
+      if (reduceMotion) {
+        scheduleReducedStep();
+      } else {
+        lastPaintMs = 0;
+        paintWords(getMediaPlaybackPosition(), performance.now());
         frame = requestAnimationFrame(tick);
       }
     };
+    const unsubAnchor = reduceMotion ? subscribePlaybackAnchor(scheduleReducedStep) : undefined;
     syncVisibility();
     document.addEventListener("visibilitychange", syncVisibility);
     return () => {
+      unsubAnchor?.();
       document.removeEventListener("visibilitychange", syncVisibility);
       cancelAnimationFrame(frame);
+      window.clearTimeout(idleTimer);
     };
-  }, [isPlaying, activeWords, paintWords]);
+  }, [isPlaying, playbackRate, activeWords, paintWords]);
 
   // Re-pin the active line whenever the widening notch changes line-wrapping heights.
   useEffect(() => {

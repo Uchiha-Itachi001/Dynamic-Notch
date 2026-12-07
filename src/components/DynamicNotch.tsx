@@ -18,6 +18,7 @@ import { NotchLyricsPanel } from "./NotchLyricsPanel";
 import { MediaTimelineWave } from "./MediaTimelineWave";
 import { useNotchRegion } from "../hooks/useNotchRegion";
 import { useAudioLevels } from "../hooks/useAudioLevels";
+import { VocalSyncEngine } from "../services/vocalSyncEngine";
 import { IdleCompanion } from "./IdleCompanion";
 import { SharedToolShell, ToolNav, CalendarCard, CaptureCard, FocusCard, TOOL_PAGES, type CompactTool, type ToolPage } from "./NotchTools";
 import { PrivacyBadgeStack, PrivacyExpandedCard } from "./PrivacyBadge";
@@ -1068,7 +1069,21 @@ export const DynamicNotch: React.FC = () => {
     : compactTool ? "dynamic-notch--compact dynamic-notch--compact-tool"
     : showMediaCompact ? "dynamic-notch--activity" : "dynamic-notch--compact";
   const equalizerRef = useRef<HTMLDivElement>(null);
-  useAudioLevels(equalizerRef, showMediaSurface && hasLiveMedia && activeIsPlaying && !osd.isVolumeMuted);
+  const [vocalSync] = useState(() => new VocalSyncEngine());
+  const audioEnabled = showMediaSurface && hasLiveMedia && !osd.isVolumeMuted;
+  const audioReactive = audioEnabled && activeIsPlaying;
+  const mediaSyncKey = `${liveMedia?.title?.trim() ?? ""}__${liveMedia?.artist?.trim() ?? ""}`;
+  const mediaExpandedRef = useRef(mediaExpanded);
+  useLayoutEffect(() => {
+    mediaExpandedRef.current = mediaExpanded;
+  }, [mediaExpanded]);
+  // Skip vocal DSP work while collapsed to the tiny compact pill.
+  const handleAudioBands = useCallback((bands: readonly number[], nowMs: number) => {
+    if (mediaExpandedRef.current) {
+      vocalSync.ingestBands(bands, nowMs);
+    }
+  }, [vocalSync]);
+  useAudioLevels(equalizerRef, audioReactive, handleAudioBands);
   useNotchRegion(wrapperRef, `${surfaceKey}-${displayStyle}-${islandTheme}-${volumeFeedbackVisible}-${stylePhase}-${showDetachedBluetooth}-${showPrivacyPill}-${privacyCount}-${lyricsVisible}`);
 
   return (
@@ -1373,8 +1388,12 @@ export const DynamicNotch: React.FC = () => {
                   lyrics={lyricsState.lyrics}
                   activeIndex={lyricsState.activeIndex}
                   isPlaying={activeIsPlaying}
+                  playbackRate={liveMedia?.playback_rate}
                   durationSec={activeDuration}
                   canSeek={liveMedia?.can_seek !== false}
+                  trackKey={mediaSyncKey}
+                  vocalSync={vocalSync}
+                  audioEnabled={audioEnabled}
                   onSeek={seekTrack}
                   onRetry={lyricsState.retry}
                 />

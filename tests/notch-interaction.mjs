@@ -1600,8 +1600,8 @@ try {
               albumName: "Test Album",
               duration: 240,
               instrumental: false,
-              plainLyrics: "Opening verse\nActive chorus line\nClosing bridge",
-              syncedLyrics: "[00:30.00] Opening verse\n[01:25.00] Active chorus line\n[02:10.00] Closing bridge",
+              plainLyrics: "Opening verse\nHello I am here\nClosing bridge",
+              syncedLyrics: "[00:30.00] Opening verse\n[01:29.00] Hello I am here\n[01:35.00] Closing bridge",
             }),
           });
         });
@@ -1615,10 +1615,38 @@ try {
     await page.waitForTimeout(600);
     const wideBounds = await bounds(page);
     assert(wideBounds.width > baseBounds.width + 150, `expected notch to widen for lyrics, got ${baseBounds.width} -> ${wideBounds.width}`);
-    await page.getByText("Active chorus line", { exact: true }).waitFor();
-    await page.locator(".notch-lyrics-line--active", { hasText: "Active chorus line" }).waitFor();
+    await page.locator(".notch-lyrics-line--active", { hasText: "Hello I am here" }).waitFor();
+    const lyricSizes = await page.evaluate(() => {
+      const active = document.querySelector(".notch-lyrics-line--active");
+      const upcoming = document.querySelector(".notch-lyrics-line--upcoming");
+      return {
+        activeSize: active ? parseFloat(getComputedStyle(active).fontSize) : 0,
+        activeTransitions: active ? getComputedStyle(active).transitionProperty : "",
+        upcomingSize: upcoming ? parseFloat(getComputedStyle(upcoming).fontSize) : 0,
+        words: [...document.querySelectorAll(".notch-lyric-word")].map((el) => ({
+          text: el.textContent,
+          state: el.dataset.wordState,
+          progress: parseFloat(el.style.getPropertyValue("--word-p") || "0"),
+        })),
+      };
+    });
+    assert(lyricSizes.activeSize > lyricSizes.upcomingSize + 1.5,
+      `expected active lyric line font size (${lyricSizes.activeSize}) to exceed upcoming (${lyricSizes.upcomingSize})`);
+    assert(lyricSizes.activeTransitions.includes("font-size"),
+      `expected active line transitionProperty to include font-size, got "${lyricSizes.activeTransitions}"`);
+    assert.deepEqual(lyricSizes.words.map((w) => w.text), ["Hello", "I", "am", "here"]);
+    assert(lyricSizes.words.some((w) => w.state === "active"), "expected an active focused word");
+    await page.evaluate(() => {
+      window.__emit("audio-output-bands", [0.2, 0.25, 0.45, 0.72, 0.62, 0.25]);
+    });
+    await page.waitForTimeout(160);
+    const activeWordCount = await page.locator('.notch-lyric-word[data-word-state="active"]').count();
+    assert.equal(activeWordCount, 1, "expected exactly one focused word while singing");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    assert.equal(await page.locator('.notch-lyric-word[data-word-state="active"]').count(), 1, "reduced-motion must keep active word focus");
+    await page.emulateMedia({ reducedMotion: "no-preference" });
     await page.getByRole("button", { name: "Closing bridge", exact: true }).click();
-    await page.waitForFunction(() => window.__seeks.some((seek) => seek.positionSec === 130));
+    await page.waitForFunction(() => window.__seeks.some((seek) => seek.positionSec === 95));
     await page.getByRole("button", { name: "Hide lyrics", exact: true }).click();
     await page.waitForTimeout(600);
     const restoredBounds = await bounds(page);

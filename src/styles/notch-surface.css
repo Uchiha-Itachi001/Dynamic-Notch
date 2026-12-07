@@ -813,6 +813,7 @@
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
   overflow: hidden;
   min-width: 0;
+  contain: layout style;
   animation: notch-lyrics-reveal 240ms var(--surface-ease) 75ms both !important;
 }
 .dynamic-notch-wrapper--oneui .notch-lyrics-panel {
@@ -875,22 +876,30 @@
   letter-spacing: -0.005em;
   text-align: left;
   color: rgba(244, 247, 252, 0.36);
-  transition: color 220ms ease, opacity 220ms ease, font-size 220ms var(--surface-ease);
+  transition: color 220ms ease, opacity 220ms ease, font-size 240ms var(--surface-ease),
+    line-height 240ms var(--surface-ease), letter-spacing 240ms var(--surface-ease);
 }
 button.notch-lyrics-line {
   cursor: pointer;
+}
+.notch-continuous button.notch-lyrics-line {
+  transition-property: color, opacity, font-size, line-height, letter-spacing;
 }
 .notch-lyrics-line--past {
   color: rgba(244, 247, 252, 0.28);
 }
 .notch-lyrics-line--near {
-  color: rgba(244, 247, 252, 0.56);
+  color: rgba(244, 247, 252, 0.48);
 }
 .notch-lyrics-line--upcoming.notch-lyrics-line--near {
-  color: color-mix(in srgb, var(--wave-gradient-top, #bae6fd) 22%, rgba(244, 247, 252, 0.62));
+  color: color-mix(in srgb, var(--wave-gradient-top, #bae6fd) 18%, rgba(244, 247, 252, 0.50));
 }
 button.notch-lyrics-line:hover {
   color: color-mix(in srgb, var(--wave-gradient-top, #bae6fd) 78%, #ffffff);
+}
+button.notch-lyrics-line--active:hover .notch-lyric-word {
+  --lyric-cover-color: color-mix(in srgb, var(--wave-gradient-top, #bae6fd) 54%, #ffffff);
+  --lyric-focus-color: #ffffff;
 }
 button.notch-lyrics-line:focus-visible {
   outline: 1px solid var(--wave-color, rgba(255, 255, 255, 0.45));
@@ -898,26 +907,49 @@ button.notch-lyrics-line:focus-visible {
   border-radius: 4px;
 }
 .notch-lyrics-line--active {
-  font-size: 14px;
+  font-size: 15.5px;
+  line-height: 1.34;
   font-weight: 700;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.018em;
   color: color-mix(in srgb, var(--wave-gradient-top, #bae6fd) 86%, #ffffff);
 }
 .notch-lyric-word {
   --word-p: 0;
-  --lyric-cover-color: color-mix(in srgb, var(--wave-gradient-top, #bae6fd) 88%, #ffffff);
-  display: inline;
-  color: rgba(244, 247, 252, 0.36);
+  --lyric-cover-color: color-mix(in srgb, var(--wave-gradient-top, #bae6fd) 74%, #ffffff);
+  --lyric-focus-color: color-mix(in srgb, var(--wave-gradient-top, #bae6fd) 22%, #ffffff);
+  display: inline-block;
+  transform-origin: center 68%;
+  color: rgba(244, 247, 252, 0.56);
   background-image: linear-gradient(
     90deg,
     var(--lyric-cover-color) 0%,
     var(--lyric-cover-color) calc(var(--word-p) * 116% - 16%),
-    rgba(244, 247, 252, 0.36) calc(var(--word-p) * 116%),
-    rgba(244, 247, 252, 0.36) 100%
+    rgba(244, 247, 252, 0.56) calc(var(--word-p) * 116%),
+    rgba(244, 247, 252, 0.56) 100%
   );
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
+  transition: transform 180ms var(--surface-ease), opacity 180ms ease;
+}
+.notch-lyric-word[data-word-state="active"] {
+  opacity: 1;
+  background-image: linear-gradient(
+    90deg,
+    var(--lyric-focus-color) 0%,
+    var(--lyric-focus-color) calc(var(--word-p) * 116% - 16%),
+    rgba(244, 247, 252, 0.64) calc(var(--word-p) * 116%),
+    rgba(244, 247, 252, 0.64) 100%
+  );
+  transform: scale(1.06);
+}
+.notch-lyric-word[data-word-state="past"] {
+  opacity: 0.84;
+  transform: scale(1);
+}
+.notch-lyric-word[data-word-state="upcoming"] {
+  opacity: 0.90;
+  transform: scale(1);
 }
 .notch-lyrics-line--plain {
   font-size: 12.5px;
@@ -1131,5 +1163,13 @@ button.notch-lyrics-line:focus-visible {
     -webkit-text-fill-color: currentColor !important;
     filter: none !important;
     transform: none !important;
+  }
+  .notch-continuous .notch-lyric-word[data-word-state="upcoming"] {
+    color: rgba(244, 247, 252, 0.62) !important;
+    opacity: 1 !important;
+  }
+  .notch-continuous .notch-lyric-word[data-word-state="active"] {
+    color: #ffffff !important;
+    opacity: 1 !important;
   }
 }

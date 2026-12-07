@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { MediaSessionInfo } from "../types";
-import { getMediaPlaybackPosition, useMediaProgress } from "./useMediaSession";
+import { getMediaPlaybackPosition, isMediaPlaying, subscribePlaybackAnchor } from "./useMediaSession";
 import { findActiveLyricIndex, LyricsTrackResult } from "../services/lyricsParser";
 import { lyricsService, makeLyricsCacheKey } from "../services/lyricsService";
 
@@ -65,7 +65,6 @@ export function useLyrics(
   const [retryToken, setRetryToken] = useState(0);
   const [activeIndex, setActiveIndex] = useState(-1);
   const activeIndexRef = useRef(-1);
-  const progress = useMediaProgress(activeSync);
 
   const retry = useCallback(() => {
     if (!validTrack) return;
@@ -147,31 +146,42 @@ export function useLyrics(
 
   useLayoutEffect(() => {
     updateIndex();
-  }, [updateIndex, progress.currentSec, progress.isPlaying, trackKey]);
+  }, [updateIndex, trackKey]);
 
+  // Sleep until the exact next lyric boundary and re-arm only on anchor jumps (seek/play/pause/rate).
   useEffect(() => {
-    if (!activeSync || syncedLines.length === 0 || !progress.isPlaying) return;
-    let frame = 0;
-    const tick = () => {
-      if (!document.hidden) {
-        updateIndex();
-      }
-      frame = requestAnimationFrame(tick);
+    if (!activeSync || syncedLines.length === 0) return;
+    let timer = 0;
+
+    const armNextLine = () => {
+      window.clearTimeout(timer);
+      if (document.hidden) return;
+      updateIndex();
+      if (!isMediaPlaying()) return;
+      const nextIdx = activeIndexRef.current + 1;
+      if (nextIdx >= syncedLines.length) return;
+      const rawRate = liveMedia?.playback_rate ?? 1;
+      const rate = Number.isFinite(rawRate) && rawRate > 0 ? rawRate : 1;
+      const pos = getMediaPlaybackPosition();
+      const delayMs = Math.min(60_000, Math.max(8, Math.ceil(((syncedLines[nextIdx].timeSec - pos) / rate) * 1000)));
+      timer = window.setTimeout(armNextLine, delayMs);
     };
+
     const syncVisibility = () => {
-      cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
       if (!document.hidden) {
-        updateIndex();
-        frame = requestAnimationFrame(tick);
+        armNextLine();
       }
     };
+    const unsubscribeAnchor = subscribePlaybackAnchor(syncVisibility);
     syncVisibility();
     document.addEventListener("visibilitychange", syncVisibility);
     return () => {
+      unsubscribeAnchor();
       document.removeEventListener("visibilitychange", syncVisibility);
-      cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
     };
-  }, [activeSync, syncedLines, progress.isPlaying, updateIndex]);
+  }, [activeSync, syncedLines, liveMedia?.playback_rate, updateIndex]);
 
   return {
     status: state.key === trackKey ? state.status : validTrack && prefetchEnabled ? "loading" : "idle",
