@@ -1,6 +1,6 @@
 [package]
 name = "notch"
-version = "0.2.13"
+version = "0.2.14"
 description = "Dynamic Notch — Standalone Windows Dynamic Island"
 authors = ["Pankoj Roy"]
 edition = "2021"
