@@ -10,6 +10,7 @@ import {
 } from "../src/services/mediaMetadata.ts";
 import {
   findActiveLyricIndex,
+  getLyricLineDepth,
   parseLrc,
   parsePlainLyrics,
   resolveLineWordTimings,
@@ -219,4 +220,18 @@ test("resolveLineWordTimings distributes words smoothly and caps instrumental ga
   const durs = mixedWords.map((w) => w.endSec - w.timeSec);
   const ratio = Math.max(...durs) / Math.min(...durs);
   assert(ratio <= 2.2, `expected balanced word durations, got ratio ${ratio.toFixed(2)}`);
+});
+
+test("getLyricLineDepth computes distance-clamped blur tiers and intro framing", () => {
+  assert.deepEqual(getLyricLineDepth(0, -1), { role: "upcoming", distance: 0 });
+  assert.deepEqual(getLyricLineDepth(1, -1), { role: "upcoming", distance: 1 });
+  assert.deepEqual(getLyricLineDepth(6, -1), { role: "upcoming", distance: 4 });
+
+  assert.deepEqual(getLyricLineDepth(0, 2), { role: "past", distance: 2 });
+  assert.deepEqual(getLyricLineDepth(1, 2), { role: "past", distance: 1 });
+  assert.deepEqual(getLyricLineDepth(2, 2), { role: "active", distance: 0 });
+  assert.deepEqual(getLyricLineDepth(3, 2), { role: "upcoming", distance: 1 });
+  assert.deepEqual(getLyricLineDepth(4, 2), { role: "upcoming", distance: 2 });
+  assert.deepEqual(getLyricLineDepth(5, 2), { role: "upcoming", distance: 3 });
+  assert.deepEqual(getLyricLineDepth(9, 2), { role: "upcoming", distance: 4 });
 });

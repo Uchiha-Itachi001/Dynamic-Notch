@@ -808,9 +808,13 @@
   display: flex;
   flex-direction: column;
   border-radius: 20px;
-  background: linear-gradient(165deg, rgba(16, 20, 28, 0.42) 0%, rgba(8, 10, 16, 0.56) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  background: linear-gradient(
+    165deg,
+    color-mix(in srgb, var(--wave-color, #1e293b) 14%, rgba(12, 14, 20, 0.32)) 0%,
+    rgba(8, 10, 15, 0.46) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
   overflow: hidden;
   min-width: 0;
   contain: layout style;
@@ -847,17 +851,17 @@
   overflow-x: hidden;
   scrollbar-width: none;
   padding: 0 14px;
-  -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 18%, #000 82%, transparent 100%);
-  mask-image: linear-gradient(180deg, transparent 0%, #000 18%, #000 82%, transparent 100%);
+  -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 16%, #000 84%, transparent 100%);
+  mask-image: linear-gradient(180deg, transparent 0%, #000 16%, #000 84%, transparent 100%);
 }
 .notch-lyrics-viewport::-webkit-scrollbar { display: none; }
 .notch-lyrics-list {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 5px;
 }
 .notch-lyrics-list--synced {
-  padding: 50px 0;
+  padding: 54px 0;
 }
 .notch-lyrics-list--plain {
   padding: 16px 0 24px;
@@ -866,40 +870,81 @@
   display: block;
   width: 100%;
   margin: 0;
-  padding: 3.5px 0;
+  padding: 3px 0;
   border: 0;
   background: transparent;
   font-family: inherit;
-  font-size: 12.5px;
-  font-weight: 500;
-  line-height: 1.38;
-  letter-spacing: -0.005em;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.32;
+  letter-spacing: -0.012em;
   text-align: left;
-  color: rgba(244, 247, 252, 0.36);
-  transition: color 220ms ease, opacity 220ms ease, font-size 240ms var(--surface-ease),
-    line-height 240ms var(--surface-ease), letter-spacing 240ms var(--surface-ease);
+  transform-origin: left center;
+  color: rgba(255, 255, 255, 0.42);
+  transition: color 240ms ease, opacity 240ms ease, filter 300ms var(--surface-ease),
+    transform 300ms var(--surface-ease), font-size 220ms var(--surface-ease),
+    line-height 220ms var(--surface-ease), letter-spacing 220ms var(--surface-ease);
 }
 button.notch-lyrics-line {
   cursor: pointer;
 }
 .notch-continuous button.notch-lyrics-line {
-  transition-property: color, opacity, font-size, line-height, letter-spacing;
+  transition-property: color, opacity, filter, transform, font-size, line-height, letter-spacing;
 }
-.notch-lyrics-line--past {
-  color: rgba(244, 247, 252, 0.28);
+.notch-lyrics-line[data-distance="1"] {
+  color: rgba(255, 255, 255, 0.50);
+  filter: blur(0.65px);
+  transform: scale(0.99);
 }
-.notch-lyrics-line--near {
-  color: rgba(244, 247, 252, 0.48);
+.notch-lyrics-line[data-distance="2"] {
+  color: rgba(255, 255, 255, 0.34);
+  filter: blur(1.25px);
+  transform: scale(0.97);
 }
-.notch-lyrics-line--upcoming.notch-lyrics-line--near {
-  color: color-mix(in srgb, var(--wave-gradient-top, #bae6fd) 18%, rgba(244, 247, 252, 0.50));
+.notch-lyrics-line[data-distance="3"] {
+  color: rgba(255, 255, 255, 0.23);
+  filter: blur(1.9px);
+  transform: scale(0.955);
 }
-button.notch-lyrics-line:hover {
-  color: color-mix(in srgb, var(--wave-gradient-top, #bae6fd) 78%, #ffffff);
+.notch-lyrics-line[data-distance="4"] {
+  color: rgba(255, 255, 255, 0.15);
+  filter: blur(2.5px);
+  transform: scale(0.94);
+}
+.notch-lyrics-line--past[data-distance="1"] {
+  color: rgba(255, 255, 255, 0.42);
+}
+.notch-lyrics-line--past[data-distance="2"] {
+  color: rgba(255, 255, 255, 0.28);
+}
+.notch-lyrics-line--past[data-distance="3"] {
+  color: rgba(255, 255, 255, 0.18);
+}
+.notch-lyrics-line--past[data-distance="4"] {
+  color: rgba(255, 255, 255, 0.12);
+}
+.notch-lyrics-line--upcoming[data-distance="0"] {
+  color: rgba(255, 255, 255, 0.58);
+  filter: none;
+  transform: scale(1);
+}
+.notch-lyrics-list[data-browsing="true"] .notch-lyrics-line:not(.notch-lyrics-line--active) {
+  color: rgba(255, 255, 255, 0.72);
+  filter: blur(0px);
+  transform: scale(1);
+}
+.notch-lyrics-list button.notch-lyrics-line:not(.notch-lyrics-line--active):hover {
+  color: rgba(255, 255, 255, 0.94);
+  filter: blur(0px);
+  transform: scale(1);
+}
+.notch-lyrics-list button.notch-lyrics-line:active {
+  transform: scale(0.975);
+  transition-duration: 120ms;
 }
 button.notch-lyrics-line--active:hover .notch-lyric-word {
-  --lyric-cover-color: color-mix(in srgb, var(--wave-gradient-top, #bae6fd) 54%, #ffffff);
-  --lyric-focus-color: #ffffff;
+  --lyric-sung-color: #ffffff;
+  --lyric-unsung-color: rgba(255, 255, 255, 0.56);
 }
 button.notch-lyrics-line:focus-visible {
   outline: 1px solid var(--wave-color, rgba(255, 255, 255, 0.45));
@@ -907,54 +952,41 @@ button.notch-lyrics-line:focus-visible {
   border-radius: 4px;
 }
 .notch-lyrics-line--active {
-  font-size: 15.5px;
-  line-height: 1.34;
+  font-size: 16px;
   font-weight: 700;
-  letter-spacing: -0.018em;
-  color: color-mix(in srgb, var(--wave-gradient-top, #bae6fd) 86%, #ffffff);
+  line-height: 1.24;
+  letter-spacing: -0.022em;
+  color: rgba(255, 255, 255, 0.97);
+  filter: none;
+  transform: scale(1);
 }
 .notch-lyric-word {
   --word-p: 0;
-  --lyric-cover-color: color-mix(in srgb, var(--wave-gradient-top, #bae6fd) 74%, #ffffff);
-  --lyric-focus-color: color-mix(in srgb, var(--wave-gradient-top, #bae6fd) 22%, #ffffff);
+  --lyric-sung-color: rgba(255, 255, 255, 0.97);
+  --lyric-unsung-color: rgba(255, 255, 255, 0.42);
   display: inline-block;
-  transform-origin: center 68%;
-  color: rgba(244, 247, 252, 0.56);
+  color: var(--lyric-unsung-color);
   background-image: linear-gradient(
     90deg,
-    var(--lyric-cover-color) 0%,
-    var(--lyric-cover-color) calc(var(--word-p) * 116% - 16%),
-    rgba(244, 247, 252, 0.56) calc(var(--word-p) * 116%),
-    rgba(244, 247, 252, 0.56) 100%
+    var(--lyric-sung-color) 0%,
+    var(--lyric-sung-color) calc(var(--word-p) * 118% - 18%),
+    var(--lyric-unsung-color) calc(var(--word-p) * 118%),
+    var(--lyric-unsung-color) 100%
   );
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
-  transition: transform 180ms var(--surface-ease), opacity 180ms ease;
-}
-.notch-lyric-word[data-word-state="active"] {
   opacity: 1;
-  background-image: linear-gradient(
-    90deg,
-    var(--lyric-focus-color) 0%,
-    var(--lyric-focus-color) calc(var(--word-p) * 116% - 16%),
-    rgba(244, 247, 252, 0.64) calc(var(--word-p) * 116%),
-    rgba(244, 247, 252, 0.64) 100%
-  );
-  transform: scale(1.06);
-}
-.notch-lyric-word[data-word-state="past"] {
-  opacity: 0.84;
-  transform: scale(1);
-}
-.notch-lyric-word[data-word-state="upcoming"] {
-  opacity: 0.90;
-  transform: scale(1);
+  transform: none;
 }
 .notch-lyrics-line--plain {
-  font-size: 12.5px;
-  line-height: 1.44;
-  color: rgba(244, 247, 252, 0.88);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.38;
+  letter-spacing: -0.008em;
+  color: rgba(255, 255, 255, 0.86);
+  filter: none;
+  transform: none;
 }
 .notch-lyrics-interlude {
   display: inline-flex;
@@ -1158,14 +1190,14 @@ button.notch-lyrics-line:focus-visible {
     animation: none !important;
   }
   .notch-continuous .notch-lyric-word {
-    color: color-mix(in srgb, var(--wave-gradient-top, #bae6fd) 86%, #ffffff) !important;
+    color: rgba(255, 255, 255, 0.97) !important;
     background-image: none !important;
     -webkit-text-fill-color: currentColor !important;
     filter: none !important;
     transform: none !important;
   }
   .notch-continuous .notch-lyric-word[data-word-state="upcoming"] {
-    color: rgba(244, 247, 252, 0.62) !important;
+    color: rgba(255, 255, 255, 0.48) !important;
     opacity: 1 !important;
   }
   .notch-continuous .notch-lyric-word[data-word-state="active"] {

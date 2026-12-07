@@ -193,6 +193,33 @@ export function parsePlainLyrics(raw: string): string[] {
   return lines;
 }
 
+export type LyricLineRole = "past" | "active" | "upcoming";
+
+export interface LyricLineDepth {
+  role: LyricLineRole;
+  distance: number;
+}
+
+const MAX_LYRIC_BLUR_DISTANCE = 4;
+
+/** Classifies a lyric line's temporal role and clamped distance tier for depth-of-field blur. */
+export function getLyricLineDepth(index: number, activeIndex: number): LyricLineDepth {
+  if (activeIndex < 0) {
+    return {
+      role: "upcoming",
+      distance: Math.min(MAX_LYRIC_BLUR_DISTANCE, Math.max(0, index)),
+    };
+  }
+  const delta = index - activeIndex;
+  if (delta === 0) {
+    return { role: "active", distance: 0 };
+  }
+  return {
+    role: delta < 0 ? "past" : "upcoming",
+    distance: Math.min(MAX_LYRIC_BLUR_DISTANCE, Math.abs(delta)),
+  };
+}
+
 export function findActiveLyricIndex(lines: readonly LyricLine[], positionSec: number): number {
   if (lines.length === 0 || !Number.isFinite(positionSec) || positionSec < lines[0].timeSec) {
     return -1;

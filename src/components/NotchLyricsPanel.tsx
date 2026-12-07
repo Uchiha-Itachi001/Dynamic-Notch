@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { LyricsStatus } from "../hooks/useLyrics";
 import { getMediaPlaybackPosition, subscribePlaybackAnchor, useMediaProgress } from "../hooks/useMediaSession";
-import { LyricsTrackResult, resolveLineWordTimings } from "../services/lyricsParser";
+import { getLyricLineDepth, LyricsTrackResult, resolveLineWordTimings } from "../services/lyricsParser";
 import { applyVocalFrameToWordNodes, type VocalSyncFrame, VocalSyncEngine } from "../services/vocalSyncEngine";
 
 interface NotchLyricsPanelProps {
@@ -21,6 +21,7 @@ interface NotchLyricsPanelProps {
 
 const INTERLUDE_ONLY_PATTERN = /^[\s\u266A\u266B\u266C\u2669\u{1F3B5}\u{1F3B6}\u2022\u00B7]+$/u;
 const INITIAL_SETTLE_MS = 620;
+const BROWSE_HOLD_MS = 2600;
 
 function isInterludeLine(text: string): boolean {
   return INTERLUDE_ONLY_PATTERN.test(text);
@@ -45,6 +46,8 @@ export const NotchLyricsPanel: React.FC<NotchLyricsPanelProps> = ({
   const lineRefs = useRef<(HTMLButtonElement | HTMLDivElement | null)[]>([]);
   const wordRefs = useRef<(HTMLSpanElement | null)[]>([]);
   const manualScrollUntilRef = useRef(0);
+  const browseTimeoutRef = useRef(0);
+  const [isManualScrolling, setIsManualScrolling] = useState(false);
   const settleUntilRef = useRef(performance.now() + INITIAL_SETTLE_MS);
   const scrollRafRef = useRef(0);
   const scrollTargetRef = useRef(0);
@@ -160,23 +163,33 @@ export const NotchLyricsPanel: React.FC<NotchLyricsPanelProps> = ({
     scrollRafRef.current = requestAnimationFrame(step);
   }, [hasSynced, stopScrollAnimation]);
 
+  const clearManualBrowse = useCallback(() => {
+    manualScrollUntilRef.current = 0;
+    window.clearTimeout(browseTimeoutRef.current);
+    browseTimeoutRef.current = 0;
+    setIsManualScrolling(false);
+  }, []);
+
   useEffect(() => {
     settleUntilRef.current = performance.now() + INITIAL_SETTLE_MS;
     lastCenteredIndexRef.current = -1;
-    return stopScrollAnimation;
+    return () => {
+      stopScrollAnimation();
+      window.clearTimeout(browseTimeoutRef.current);
+    };
   }, [stopScrollAnimation]);
 
   useEffect(() => {
     if (lastTrackRef.current === trackSignature) return;
     lastTrackRef.current = trackSignature;
-    manualScrollUntilRef.current = 0;
+    clearManualBrowse();
     settleUntilRef.current = performance.now() + INITIAL_SETTLE_MS;
     lastCenteredIndexRef.current = -1;
     stopScrollAnimation();
     if (scrollRef.current) {
       scrollRef.current.scrollTop = 0;
     }
-  }, [trackSignature, stopScrollAnimation]);
+  }, [trackSignature, clearManualBrowse, stopScrollAnimation]);
 
   // Snap synchronously while the notch widens (348px -> 584px) or first positions a song,
   // then glide with damped spring motion on subsequent lyric line switches.
@@ -288,10 +301,18 @@ export const NotchLyricsPanel: React.FC<NotchLyricsPanelProps> = ({
     return () => observer.disconnect();
   }, [hasSynced, centerActiveLine]);
 
-  const pauseAutoScroll = () => {
-    manualScrollUntilRef.current = performance.now() + 2600;
+  const pauseAutoScroll = useCallback(() => {
+    manualScrollUntilRef.current = performance.now() + BROWSE_HOLD_MS;
     stopScrollAnimation();
-  };
+    setIsManualScrolling(true);
+    window.clearTimeout(browseTimeoutRef.current);
+    browseTimeoutRef.current = window.setTimeout(() => {
+      browseTimeoutRef.current = 0;
+      manualScrollUntilRef.current = 0;
+      setIsManualScrolling(false);
+      centerActiveLine(false);
+    }, BROWSE_HOLD_MS);
+  }, [stopScrollAnimation, centerActiveLine]);
 
   return (
     <div
@@ -345,17 +366,20 @@ export const NotchLyricsPanel: React.FC<NotchLyricsPanelProps> = ({
         )}
 
         {hasSynced && (
-          <div ref={listRef} className="notch-lyrics-list notch-lyrics-list--synced" role="list">
+          <div
+            ref={listRef}
+            className="notch-lyrics-list notch-lyrics-list--synced"
+            data-browsing={isManualScrolling ? "true" : undefined}
+            role="list"
+          >
             {syncedLines.map((line, index) => {
-              const distance = activeIndex < 0 ? 1 : Math.abs(index - activeIndex);
-              const isActive = index === activeIndex;
-              const stateClass = activeIndex < 0
-                ? "notch-lyrics-line--upcoming"
-                : isActive
-                  ? "notch-lyrics-line--active"
-                  : index < activeIndex
-                    ? (distance === 1 ? "notch-lyrics-line--past notch-lyrics-line--near" : "notch-lyrics-line--past")
-                    : (distance === 1 ? "notch-lyrics-line--upcoming notch-lyrics-line--near" : "notch-lyrics-line--upcoming");
+              const depth = getLyricLineDepth(index, activeIndex);
+              const isActive = depth.role === "active";
+              const stateClass = isActive
+                ? "notch-lyrics-line--active"
+                : depth.distance === 1
+                  ? `notch-lyrics-line--${depth.role} notch-lyrics-line--near`
+                  : `notch-lyrics-line--${depth.role}`;
 
               const interlude = isInterludeLine(line.text);
               const content = interlude ? (
@@ -381,11 +405,12 @@ export const NotchLyricsPanel: React.FC<NotchLyricsPanelProps> = ({
                   key={`${line.timeSec}-${index}`}
                   ref={(node) => { lineRefs.current[index] = node; }}
                   type="button"
+                  data-distance={depth.distance}
                   aria-label={interlude ? "Instrumental break" : undefined}
                   className={`notch-lyrics-line ${stateClass}`}
                   onClick={(event) => {
                     event.stopPropagation();
-                    manualScrollUntilRef.current = 0;
+                    clearManualBrowse();
                     onSeek(line.timeSec);
                   }}
                 >
@@ -395,6 +420,7 @@ export const NotchLyricsPanel: React.FC<NotchLyricsPanelProps> = ({
                 <div
                   key={`${line.timeSec}-${index}`}
                   ref={(node) => { lineRefs.current[index] = node; }}
+                  data-distance={depth.distance}
                   className={`notch-lyrics-line ${stateClass}`}
                 >
                   {content}
