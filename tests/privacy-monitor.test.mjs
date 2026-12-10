@@ -11,7 +11,7 @@ import {
   summarizePrivacyLabel,
 } from "../src/services/privacyMonitor.ts";
 
-test("normalizePrivacyState deduplicates apps and synchronizes active flags for camera, mic, and location", () => {
+test("normalizePrivacyState trusts the activity flags and clears stale app names", () => {
   const normalized = normalizePrivacyState({
     camera_active: false,
     mic_active: true,
@@ -21,14 +21,15 @@ test("normalizePrivacyState deduplicates apps and synchronizes active flags for 
     location_apps: [" Edge ", "Weather", "Edge"],
   });
   assert.deepEqual(normalized, {
-    camera_active: true,
+    camera_active: false,
     mic_active: true,
     location_active: true,
-    camera_apps: ["Chrome"],
+    camera_apps: [],
     mic_apps: ["Zoom", "Discord"],
     location_apps: ["Edge", "Weather"],
   });
-  assert.deepEqual(activePrivacySensors(normalized), ["camera", "mic", "location"]);
+  assert.deepEqual(activePrivacySensors(normalized), ["mic", "location"]);
+  assert.deepEqual(normalizePrivacyState({ camera_apps: ["Camera"], mic_apps: ["Zoom"], location_apps: ["Edge"] }), EMPTY_PRIVACY_STATE);
   assert.equal(isPrivacyEqual(normalizePrivacyState(null), EMPTY_PRIVACY_STATE), true);
 });
 

@@ -9,12 +9,9 @@ interface NotchOsdProps {
   showing: boolean;
   renderSliderBar: (pct: number, color: string) => React.ReactNode;
   formatTimer: (secs: number) => string;
-  formatBytes: (bytes: number) => string;
-  formatRate: (bytesPerSecond: number) => string;
   dismissCall: () => void;
   pauseResumeTimer: () => void;
   cancelTimer: () => void;
-  dismissDownload: () => void;
   onNotificationClick?: () => void;
   onPrivacyClick?: () => void;
   onToggleMicMute?: () => void;
@@ -25,12 +22,9 @@ export const NotchOsd: React.FC<NotchOsdProps> = ({
   showing,
   renderSliderBar,
   formatTimer,
-  formatBytes,
-  formatRate,
   dismissCall,
   pauseResumeTimer,
   cancelTimer,
-  dismissDownload,
   onNotificationClick,
   onPrivacyClick,
   onToggleMicMute,
@@ -95,39 +89,25 @@ export const NotchOsd: React.FC<NotchOsdProps> = ({
     ));
   }
 
-  if (osd.type === "download" && osd.download) {
-    const { download } = osd;
-    const percent = download.totalBytes && download.totalBytes > 0 ? Math.min(100, Math.round((download.downloadedBytes / download.totalBytes) * 100)) : null;
-    return shell("dynamic-notch--download", (
-      <div className="osd-download-layout">
-        <div className="osd-dl-icon"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#38bdf8" strokeWidth="2.2" strokeLinecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg></div>
-        <div className="osd-dl-info"><span className="osd-dl-filename">{download.filename}</span><div className="osd-dl-track">{percent !== null ? <div className="osd-dl-fill" style={{ width: `${percent}%` }} /> : <div className="osd-dl-fill osd-dl-fill--indeterminate" />}</div><span className="osd-dl-meta">{formatBytes(download.downloadedBytes)}{download.totalBytes ? ` / ${formatBytes(download.totalBytes)}` : ""}{" | "}{download.paused ? "Waiting for data" : formatRate(download.speedBps)}</span></div>
-        <div className="osd-dl-pct">{percent !== null ? `${percent}%` : "LIVE"}</div>
-        <div className="osd-dl-actions"><button className="osd-rec-btn" onClick={dismissDownload} aria-label="Dismiss" data-tooltip="Dismiss"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg></button></div>
-      </div>
-    ));
-  }
-
   if (osd.type === "privacy" && osd.privacy) {
     const copy = formatPrivacyAlertCopy(osd.privacy.state, osd.privacy.sensors, osd.isMicMuted);
     return shell(
       "dynamic-notch--privacy",
-      <div
-        className="notch-privacy-banner"
-        onClick={onPrivacyClick ? (e) => { e.stopPropagation(); onPrivacyClick(); } : undefined}
-        style={onPrivacyClick ? { cursor: "pointer" } : undefined}
-      >
-        <div className="notch-privacy-banner-icons">
+      <div className="notch-privacy-banner">
+        <button type="button" className="notch-privacy-banner-details" onClick={(event) => {
+          event.stopPropagation();
+          onPrivacyClick?.();
+        }}>
           <PrivacyBadgeStack
             privacy={osd.privacy.state}
             micMuted={osd.isMicMuted}
             size="lg"
           />
-        </div>
-        <div className="notch-privacy-banner-copy">
-          <span className="notch-privacy-banner-title">{copy.title}</span>
-          <span className="notch-privacy-banner-sub">{copy.subtitle}</span>
-        </div>
+          <span className="notch-privacy-banner-copy">
+            <span className="notch-privacy-banner-title">{copy.title}</span>
+            <span className="notch-privacy-banner-sub">{copy.subtitle}</span>
+          </span>
+        </button>
         {osd.privacy.state.mic_active && onToggleMicMute && (
           <div className="notch-privacy-banner-actions">
             <button

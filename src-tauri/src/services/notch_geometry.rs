@@ -1,4 +1,28 @@
 use serde::Deserialize;
+use std::sync::LazyLock;
+
+struct ArcSamples<const N: usize> {
+    corners: [[(f64, f64); N]; 4],
+    ear: [(f64, f64); N],
+}
+
+impl<const N: usize> ArcSamples<N> {
+    fn new() -> Self {
+        let steps = (N - 1) as f64;
+        let corners = [180., 270., 0., 90.].map(|start| std::array::from_fn(|i| {
+            let angle = (start + i as f64 * 90. / steps).to_radians();
+            (angle.cos(), angle.sin())
+        }));
+        let ear = std::array::from_fn(|i| {
+            let angle = i as f64 * std::f64::consts::FRAC_PI_2 / steps;
+            (1. - angle.sin(), 1. - angle.cos())
+        });
+        Self { corners, ear }
+    }
+}
+
+static HIT_ARCS: LazyLock<ArcSamples<17>> = LazyLock::new(ArcSamples::new);
+static CLIP_ARCS: LazyLock<ArcSamples<25>> = LazyLock::new(ArcSamples::new);
 
 /// Logical WebView coordinates, sampled from the animated surface each frame.
 #[derive(Clone, Debug, Deserialize)]
@@ -25,16 +49,16 @@ impl NotchRegion {
 
     /// Exact logical surface polygons used for tight pointer hit-testing.
     pub fn polygons(&self, scale: f64) -> Vec<Vec<(i32, i32)>> {
-        self.build_polygons(scale, 0.0, 16)
+        self.build_polygons(scale, 0.0, &HIT_ARCS)
     }
 
     /// Padded smooth polygons for Win32 SetWindowRgn so Chromium anti-aliased
     /// edge pixels are not hard-clipped while keeping outside gaps click-through.
     pub fn clip_polygons(&self, scale: f64) -> Vec<Vec<(i32, i32)>> {
-        self.build_polygons(scale, 2.0, 24)
+        self.build_polygons(scale, 2.0, &CLIP_ARCS)
     }
 
-    fn build_polygons(&self, scale: f64, aa_pad: f64, arc_steps: usize) -> Vec<Vec<(i32, i32)>> {
+    fn build_polygons<const N: usize>(&self, scale: f64, aa_pad: f64, arcs: &ArcSamples<N>) -> Vec<Vec<(i32, i32)>> {
         let radius_scale = 1.0_f64
             .min(self.width / (2.0 * self.top_radius.max(self.bottom_radius)).max(1.0))
             .min(self.height / (self.top_radius + self.bottom_radius).max(1.0));
@@ -49,20 +73,21 @@ impl NotchRegion {
         let top_ry = if top_base > 0.0 { top_base + top_pad } else { 0.0 };
         let bottom_r = if bottom_base > 0.0 { bottom_base + aa_pad } else { 0.0 };
 
-        let mut body = Vec::with_capacity((arc_steps + 1) * 4);
-        for (cx, cy, rx, ry, start) in [
-            (left + top_rx, top_y + top_ry, top_rx, top_ry, 180.0_f64),
-            (right - top_rx, top_y + top_ry, top_rx, top_ry, 270.0),
-            (right - bottom_r, lower - bottom_r, bottom_r, bottom_r, 0.0),
-            (left + bottom_r, lower - bottom_r, bottom_r, bottom_r, 90.0),
-        ] {
+        let pixel = |x: f64, y: f64| ((x * scale).round() as i32, (y * scale).round() as i32);
+        let mut body = Vec::with_capacity(N * 4);
+        let corners = [
+            (left + top_rx, top_y + top_ry, top_rx, top_ry),
+            (right - top_rx, top_y + top_ry, top_rx, top_ry),
+            (right - bottom_r, lower - bottom_r, bottom_r, bottom_r),
+            (left + bottom_r, lower - bottom_r, bottom_r, bottom_r),
+        ];
+        for ((cx, cy, rx, ry), arc) in corners.into_iter().zip(&arcs.corners) {
             if rx == 0.0 && ry == 0.0 {
-                body.push((cx * scale, cy * scale));
+                body.push(pixel(cx, cy));
                 continue;
             }
-            for step in 0..=arc_steps {
-                let angle = (start + step as f64 * 90.0 / arc_steps as f64).to_radians();
-                body.push(((cx + rx * angle.cos()) * scale, (cy + ry * angle.sin()) * scale));
+            for &(cos, sin) in arc {
+                body.push(pixel(cx + rx * cos, cy + ry * sin));
             }
         }
 
@@ -74,28 +99,25 @@ impl NotchRegion {
                 (self.x, left, -1.0),
                 (self.x + self.width, right, 1.0),
             ] {
-                let mut wing = Vec::with_capacity(arc_steps + 4);
-                wing.push((body_edge * scale, top_y * scale));
+                let mut wing = Vec::with_capacity(N + 3);
+                wing.push(pixel(body_edge, top_y));
                 if aa_pad > 0.0 {
-                    wing.push(((padded_edge + direction * ear) * scale, top_y * scale));
+                    wing.push(pixel(padded_edge + direction * ear, top_y));
                 }
-                for step in 0..=arc_steps {
-                    let angle = step as f64 * std::f64::consts::FRAC_PI_2 / arc_steps as f64;
-                    wing.push((
-                        (padded_edge + direction * ear * (1.0 - angle.sin())) * scale,
-                        (top_y + aa_pad + ear * (1.0 - angle.cos())) * scale,
+                for &(dx, dy) in &arcs.ear {
+                    wing.push(pixel(
+                        padded_edge + direction * ear * dx,
+                        top_y + aa_pad + ear * dy,
                     ));
                 }
                 if aa_pad > 0.0 {
-                    wing.push((body_edge * scale, (top_y + aa_pad + ear) * scale));
+                    wing.push(pixel(body_edge, top_y + aa_pad + ear));
                 }
                 polygons.push(wing);
             }
         }
 
-        polygons.into_iter().map(|polygon| {
-            polygon.into_iter().map(|(x, y)| (x.round() as i32, y.round() as i32)).collect()
-        }).collect()
+        polygons
     }
 }
 

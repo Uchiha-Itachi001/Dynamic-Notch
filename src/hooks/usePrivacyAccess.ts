@@ -22,6 +22,7 @@ export function usePrivacyAccess(
 
   useEffect(() => {
     let active = true;
+    let receivedEvent = false;
     let unlisten: (() => void) | null = null;
 
     const applyNext = (raw: PrivacyAccessState) => {
@@ -39,12 +40,17 @@ export function usePrivacyAccess(
       }
     };
 
-    void tauriBridge.onPrivacyAccessChanged(applyNext).then((fn) => {
+    void tauriBridge.onPrivacyAccessChanged((state) => {
+      receivedEvent = true;
+      applyNext(state);
+    }).then((fn) => {
       if (active) unlisten = fn;
       else fn();
-    });
+    }).catch(() => undefined);
 
-    void tauriBridge.getPrivacyAccessState().then(applyNext);
+    void tauriBridge.getPrivacyAccessState().then((state) => {
+      if (!receivedEvent) applyNext(state);
+    });
 
     return () => {
       active = false;

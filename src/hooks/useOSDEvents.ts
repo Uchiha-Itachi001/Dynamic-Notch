@@ -11,7 +11,6 @@ export type OSDType =
   | "privacy"
   | "call_incoming"
   | "timer"
-  | "download"
   | "notification"
   | "charging"
   | null;
@@ -22,14 +21,6 @@ export interface NotificationData {
   title: string;
   body: string;
   id: string;
-}
-
-export interface DownloadData {
-  filename: string;
-  downloadedBytes: number;
-  totalBytes?: number | null;
-  speedBps: number;
-  paused: boolean;
 }
 
 export interface TimerData {
@@ -59,7 +50,6 @@ export interface OSDState {
   privacy: PrivacyAlertData | null;
   call: CallData | null;
   timer: TimerData | null;
-  download: DownloadData | null;
   notification: NotificationData | null;
   chargingPct: number;
 }
@@ -79,7 +69,6 @@ export function useOSDEvents() {
     privacy: null,
     call: null,
     timer: null,
-    download: null,
     notification: null,
     chargingPct: 100,
   });
@@ -158,7 +147,7 @@ export function useOSDEvents() {
     setOSD((prev) => ({
       ...prev,
       isMicMuted: muted,
-      type: muted && announce ? "mic_muted" : (!muted && prev.type === "mic_muted" ? null : prev.type),
+      type: muted && announce && prev.type !== "privacy" ? "mic_muted" : (!muted && prev.type === "mic_muted" ? null : prev.type),
     }));
     if (muted && announce) scheduleAutoDismiss();
   }, [scheduleAutoDismiss]);
@@ -211,22 +200,6 @@ export function useOSDEvents() {
   const cancelTimer = useCallback(() => {
     if (timerTickRef.current) window.clearInterval(timerTickRef.current);
     setOSD((prev) => ({ ...prev, timer: null, type: null }));
-  }, []);
-
-  const showDownload = useCallback((data: DownloadData) => {
-    cancelAutoDismiss();
-    setOSD((prev) => ({ ...prev, type: "download", download: data }));
-  }, [cancelAutoDismiss]);
-
-  const updateDownload = useCallback((data: Partial<DownloadData>) => {
-    setOSD((prev) => ({
-      ...prev,
-      download: prev.download ? { ...prev.download, ...data } : null,
-    }));
-  }, []);
-
-  const dismissDownload = useCallback(() => {
-    setOSD((prev) => ({ ...prev, download: null, type: prev.type === "download" ? null : prev.type }));
   }, []);
 
   const showNotification = useCallback((data: NotificationData, durationMs = 5000) => {
@@ -301,9 +274,6 @@ export function useOSDEvents() {
     startTimer,
     pauseResumeTimer,
     cancelTimer,
-    showDownload,
-    updateDownload,
-    dismissDownload,
     showNotification,
     showPrivacyAlert,
     syncPrivacyOSD,

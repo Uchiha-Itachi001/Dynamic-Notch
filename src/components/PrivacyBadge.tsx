@@ -11,7 +11,7 @@ export function PrivacyBadge({
   muted?: boolean;
   size?: "pill" | "sm" | "md" | "lg";
 }) {
-  const iconSize = size === "pill" ? 10.5 : size === "sm" ? 11.5 : size === "md" ? 13.5 : 15;
+  const iconSize = size === "pill" ? 10.5 : size === "sm" ? 11.5 : size === "md" ? 13.5 : 12;
   const variant = kind === "camera" ? "camera" : kind === "location" ? "location" : muted ? "mic-muted" : "mic";
   return (
     <span
@@ -42,7 +42,7 @@ export function PrivacyBadgeStack({
 }) {
   const sensors = activePrivacySensors(privacy);
   return (
-    <span className={`notch-privacy-stack notch-privacy-stack--${size}`}>
+    <span className="notch-privacy-stack">
       {sensors.map((kind) => (
         <PrivacyBadge
           key={kind}

@@ -9,7 +9,7 @@ import { useBluetooth } from "../hooks/useBluetooth";
 import { useOSDEvents } from "../hooks/useOSDEvents";
 import { useSystemEvents } from "../hooks/useSystemEvents";
 import { tauriBridge } from "../services/tauriBridge";
-import { formatBytes, formatRate, formatTime, getBatteryColor, getTrackColor } from "../services/notchFormatters";
+import { formatTime, getBatteryColor, getTrackColor } from "../services/notchFormatters";
 import { DashboardPanel } from "./DashboardPanel";
 import { useMinuteClock } from "../hooks/useMinuteClock";
 import { NotchOsd } from "./NotchOsd";
@@ -61,12 +61,6 @@ function NotchRim({ dropTarget = false }: { dropTarget?: boolean }) {
     </span>
   );
 }
-
-/* ─── Priority ordering for OSD states ──────────────────────────────────────
-   Higher priority states take over the notch, lower ones queue/dismiss.
-   call_incoming > recording > mic_muted > timer > download >
-   notification > volume > brightness > dnd > (media/settings)
-   ────────────────────────────────────────────────────────────────────────── */
 
 const MediaScrubber: React.FC<{
   active: boolean;
@@ -316,8 +310,6 @@ export const DynamicNotch: React.FC = () => {
     dismissCall,
     pauseResumeTimer,
     cancelTimer,
-    showDownload,
-    dismissDownload,
     showPrivacyAlert,
     syncPrivacyOSD,
     dismissOSD,
@@ -329,8 +321,6 @@ export const DynamicNotch: React.FC = () => {
     showVolume,
     setVolumeMuted,
     setMicMuted,
-    showDownload,
-    dismissDownload,
   });
 
   const privacy = usePrivacyAccess(
@@ -413,10 +403,12 @@ export const DynamicNotch: React.FC = () => {
 
   // Subscribe to native Rust global peek state and hover tracking
   useEffect(() => {
+    let disposed = false;
     let unlistenPeek: (() => void) | null = null;
     let unlistenHover: (() => void) | null = null;
 
     tauriBridge.onNotchPeekChanged((peek) => {
+      if (disposed) return;
       setIsPeekActive(peek);
       if (peek) {
         // Instantly kill pending hover timer so the card never expands while peeking
@@ -426,10 +418,11 @@ export const DynamicNotch: React.FC = () => {
         }
       }
     }).then((un) => {
-      unlistenPeek = un;
-    });
+      if (disposed) un(); else unlistenPeek = un;
+    }).catch(console.error);
 
     tauriBridge.onNotchHoverState((hovered) => {
+      if (disposed) return;
       setIsNotchHovered(hovered);
       if (!hovered) {
         if (hoverTimeoutRef.current) {
@@ -438,10 +431,11 @@ export const DynamicNotch: React.FC = () => {
         }
       }
     }).then((un) => {
-      unlistenHover = un;
-    });
+      if (disposed) un(); else unlistenHover = un;
+    }).catch(console.error);
 
     return () => {
+      disposed = true;
       if (unlistenPeek) unlistenPeek();
       if (unlistenHover) unlistenHover();
     };
@@ -449,8 +443,10 @@ export const DynamicNotch: React.FC = () => {
 
   // Sync settings when modified from the dedicated Settings window
   useEffect(() => {
+    let disposed = false;
     let unlistenSettings: (() => void) | null = null;
     listen<{ key: string; value: unknown }>("notch-settings-updated", (event) => {
+      if (disposed) return;
       const { key, value } = event.payload;
       if (key === "companionDelay") {
         const delay = parseCompanionDelay(value);
@@ -462,10 +458,11 @@ export const DynamicNotch: React.FC = () => {
       if (key === "displayStyle" && (value === "notch" || value === "island")) transitionToStyle(value);
       if (key === "islandTheme" && (value === "ios" || value === "oneui")) setIslandTheme(value);
     }).then((un) => {
-      unlistenSettings = un;
-    });
+      if (disposed) un(); else unlistenSettings = un;
+    }).catch(console.error);
 
     return () => {
+      disposed = true;
       if (unlistenSettings) unlistenSettings();
     };
   }, []);
@@ -484,7 +481,7 @@ export const DynamicNotch: React.FC = () => {
   // ── Expand/Collapse handlers ──────────────────────────────────────────────
   const handleExpandMedia = (e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
-    if (collapseTimeoutRef.current) { window.clearTimeout(collapseTimeoutRef.current); collapseTimeoutRef.current = null; }
+    clearSurfaceTimers();
     setPageSlide(null);
     setIsHoverExpanded(false);
     tauriBridge.setNotchExpanded(true);
@@ -493,7 +490,7 @@ export const DynamicNotch: React.FC = () => {
 
   const handleExpandSettings = (e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
-    if (collapseTimeoutRef.current) { window.clearTimeout(collapseTimeoutRef.current); collapseTimeoutRef.current = null; }
+    clearSurfaceTimers();
     setPageSlide(null);
     setIsHoverExpanded(false);
     tauriBridge.setNotchExpanded(true);
@@ -508,7 +505,7 @@ export const DynamicNotch: React.FC = () => {
 
   const handleExpandBluetooth = (e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
-    if (collapseTimeoutRef.current) { window.clearTimeout(collapseTimeoutRef.current); collapseTimeoutRef.current = null; }
+    clearSurfaceTimers();
     setPageSlide(null);
     setIsHoverExpanded(false);
     tauriBridge.setNotchExpanded(true);
@@ -970,12 +967,8 @@ export const DynamicNotch: React.FC = () => {
     </div>
   );
 
-  // ── Determine which "OSD card" to show ────────────────────────────────────
-  // Priority: call > recording > mic > timer > download > notification > brightness > dnd
-  const activeOSD = osd.type;
-
   // Whether we should show an OSD card overtaking the main notch
-  const showingOSD = activeOSD !== null && expandedType === null && !isPeekActive;
+  const showingOSD = osd.type !== null && expandedType === null && !isPeekActive;
 
   // ── Determine base idle state ─────────────────────────────────────────────
   const compactTool: CompactTool | null = expandedType === null && !showingOSD
@@ -1009,7 +1002,7 @@ export const DynamicNotch: React.FC = () => {
     tauriBridge.setNotchExpanded(true);
     setExpandedType("privacy");
   };
-  const showPrivacyPill = privacyActive && expandedType === null && activeOSD !== "privacy" && !isPeekActive;
+  const showPrivacyPill = privacyActive && expandedType === null && osd.type !== "privacy" && !isPeekActive;
   const showDetachedBluetooth = !showMultiSplit && isBtConnected && activeBtDevice !== null
     && (showDualSplit || (compactTool !== null && !showingOSD && expandedType === null));
   const companionEligible = (showIdleCompact || showDualSplit) && !volumeFeedbackVisible && !isPeekActive && companionDelay > 0;
@@ -1053,7 +1046,7 @@ export const DynamicNotch: React.FC = () => {
     : compactTool;
   const toolExpanded = expandedType === "calendar" || expandedType === "focus" || expandedType === "capture" || expandedType === "files";
 
-  const surfaceKey = expandedType ?? (showingOSD ? `osd-${activeOSD}` : compactTool ? `compact-${compactTool}` : showMultiSplit ? `split-${splitViewMode}` : showDualSplit ? "split-idle" : showMediaCompact ? "activity" : "compact");
+  const surfaceKey = expandedType ?? (showingOSD ? `osd-${osd.type}` : compactTool ? `compact-${compactTool}` : showMultiSplit ? `split-${splitViewMode}` : showDualSplit ? "split-idle" : showMediaCompact ? "activity" : "compact");
   const surfaceClass = dropReceipt ? "dynamic-notch--osd dynamic-notch--notification notch-drop-active"
     : expandedType === "media" ? (lyricsVisible ? "dynamic-notch--expanded dynamic-notch--expanded-lyrics" : "dynamic-notch--expanded")
     : expandedType === "calendar" ? "dynamic-notch--ios-active dynamic-notch--calendar"
@@ -1063,7 +1056,7 @@ export const DynamicNotch: React.FC = () => {
     : expandedType === "files" ? "dynamic-notch--ios-active dynamic-notch--tool dynamic-notch--files"
     : expandedType === "capture" ? "dynamic-notch--ios-active dynamic-notch--tool dynamic-notch--capture"
     : expandedType === "focus" ? "dynamic-notch--ios-active dynamic-notch--tool"
-    : showingOSD ? `dynamic-notch--osd dynamic-notch--${activeOSD === "call_incoming" ? "call" : activeOSD === "mic_muted" ? "mic" : activeOSD}`
+    : showingOSD ? `dynamic-notch--osd dynamic-notch--${osd.type === "call_incoming" ? "call" : osd.type === "mic_muted" ? "mic" : osd.type}`
     : showMultiSplit ? `notch-split-main notch-split-main--${splitViewMode === "media_main" ? "media" : "bluetooth"}`
     : showDualSplit ? "notch-split-main notch-split-main--default"
     : compactTool ? "dynamic-notch--compact dynamic-notch--compact-tool"
@@ -1093,7 +1086,10 @@ export const DynamicNotch: React.FC = () => {
         data-style-phase={stylePhase}
         inert={stylePhase !== "idle"}
         className={`dynamic-notch-wrapper notch-continuous ${displayStyle === "island" ? "dynamic-notch-wrapper--island" : ""} ${displayStyle === "island" && islandTheme === "oneui" ? "dynamic-notch-wrapper--oneui" : ""} ${isPeekActive ? "dynamic-notch-wrapper--peek-through" : ""} ${isNotchHovered ? "dynamic-notch-wrapper--hovered" : ""} ${isTextDragOver ? "dynamic-notch-wrapper--drop-target" : ""}`}
-        onMouseEnter={() => { setCompanionHovered(true); handleMouseEnter(); }}
+        onMouseEnter={() => {
+          setCompanionHovered(true);
+          handleMouseEnter();
+        }}
         onMouseLeave={() => { setCompanionHovered(false); handleMouseLeave(); }}
         onDragEnter={(event) => {
           if (stylePhase !== "idle" || isPeekActive || event.target instanceof HTMLTextAreaElement) return;
@@ -1159,12 +1155,12 @@ export const DynamicNotch: React.FC = () => {
             openCompactTool(compactTool);
           }}
           onClick={(event) => {
-            if (showingOSD && activeOSD === "privacy") {
+            if (showingOSD && osd.type === "privacy") {
               event.stopPropagation();
               openPrivacyCard();
               return;
             }
-            if (showingOSD && activeOSD === "notification") {
+            if (showingOSD && osd.type === "notification") {
               event.stopPropagation();
               const isQuickCapture = osd.notification?.app === "Quick Capture";
               dismissOSD();
@@ -1253,12 +1249,9 @@ export const DynamicNotch: React.FC = () => {
           showing={showingOSD}
           renderSliderBar={renderSliderBar}
           formatTimer={formatTimer}
-          formatBytes={formatBytes}
-          formatRate={formatRate}
           dismissCall={dismissCall}
           pauseResumeTimer={pauseResumeTimer}
           cancelTimer={cancelTimer}
-          dismissDownload={dismissDownload}
           onNotificationClick={() => {
             const isQuickCapture = osd.notification?.app === "Quick Capture";
             dismissOSD();
@@ -1525,22 +1518,17 @@ export const DynamicNotch: React.FC = () => {
           </NotchContent>
         </div>
         {showPrivacyPill && (
-          <div
+          <button
+            type="button"
             data-notch-surface
-            className={`dynamic-notch notch-split-secondary notch-split-secondary--privacy notch-split-secondary--privacy-${Math.min(3, privacyCount)}`}
-            onClick={(event) => {
-              event.stopPropagation();
-              openPrivacyCard();
-            }}
+            className="dynamic-notch notch-split-secondary--privacy"
+            onClick={openPrivacyCard}
             onMouseEnter={() => scheduleHoverExpand("privacy")}
-            style={{ cursor: "pointer" }}
             aria-label={summarizePrivacyLabel(privacy, osd.isMicMuted)}
           >
-            <div className="notch-ear notch-ear--left" /><div className="notch-ear notch-ear--right" />
-            <div className="notch-privacy-pill-content">
-              <PrivacyBadgeStack privacy={privacy} micMuted={osd.isMicMuted} size="pill" />
-            </div>
-          </div>
+            <span className="notch-ear notch-ear--left" /><span className="notch-ear notch-ear--right" />
+            <PrivacyBadgeStack privacy={privacy} micMuted={osd.isMicMuted} size="pill" />
+          </button>
         )}
         {showMultiSplit && (<div data-notch-surface className="dynamic-notch notch-split-secondary" onClick={handleSecondaryPillClick}
               onMouseEnter={() => scheduleHoverExpand(splitViewMode === "media_main" ? "bluetooth" : "media")}

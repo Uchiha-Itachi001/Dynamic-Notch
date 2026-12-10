@@ -10,15 +10,16 @@ const output = process.env.NOTCH_TEST_OUTPUT;
 const baseUrl = process.env.NOTCH_TEST_URL || "http://localhost:1420";
 if (output) await mkdir(output, { recursive: true });
 
-async function setup({ style = "island", media = false, mediaBg = "plain", mediaTitle = "A very long track title to check the compact player", bluetooth = false, hover = false, scale = 1, reducedMotion = "no-preference", settings = false, mockClock = false, beforeNavigate } = {}) {
+async function setup({ style = "island", islandTheme = "ios", media = false, mediaBg = "plain", mediaTitle = "A very long track title to check the compact player", bluetooth = false, hover = false, scale = 1, reducedMotion = "no-preference", settings = false, mockClock = false, beforeNavigate } = {}) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: scale, reducedMotion });
   const page = await context.newPage();
   if (mockClock) await page.clock.install();
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.addInitScript(({ style, media, mediaBg, mediaTitle, bluetooth, hover }) => {
+  await page.addInitScript(({ style, islandTheme, media, mediaBg, mediaTitle, bluetooth, hover }) => {
     if (!localStorage.getItem("mock-native-data")) {
       localStorage.setItem("notch_display_style", style);
+      localStorage.setItem("notch_island_theme", islandTheme);
       localStorage.setItem("notch_expand_on_hover", JSON.stringify(hover));
       localStorage.setItem("notch_media_background", mediaBg);
     }
@@ -29,6 +30,8 @@ async function setup({ style = "island", media = false, mediaBg = "plain", media
     let mediaAnchor = performance.now();
     let mediaPlaying = true;
     let autoStart = false;
+    let micMuted = false;
+    let speakerMuted = false;
     const position = () => mediaPosition + (mediaPlaying ? (performance.now() - mediaAnchor) / 1000 : 0);
     const mediaSample = (seconds = position()) => ({
       session_id: "test-player", title: mediaTitle, artist: "Test Artist", is_playing: mediaPlaying,
@@ -93,6 +96,16 @@ async function setup({ style = "island", media = false, mediaBg = "plain", media
           window.__settingsCommands.push({ command, args });
         }
         if (command === "get_auto_start_status") return autoStart;
+        if (command === "is_microphone_muted") return micMuted;
+        if (command === "set_microphone_muted") {
+          micMuted = args.muted;
+          window.__emit("mic-status-changed", { muted: micMuted });
+        }
+        if (command === "is_speaker_muted") return speakerMuted;
+        if (command === "media_volume_mute") {
+          speakerMuted = !speakerMuted;
+          window.__emit("volume-changed", { volume_pct: 65, muted: speakerMuted });
+        }
         if (command === "media_volume_up" || command === "media_volume_down") window.__volumeSteps.push(command);
         if (command === "get_pip_attention") {
           const movedAt = window.__pipLastMouseMove;
@@ -140,7 +153,7 @@ async function setup({ style = "island", media = false, mediaBg = "plain", media
         return null;
       },
     };
-  }, { style, media, mediaBg, mediaTitle, bluetooth, hover });
+  }, { style, islandTheme, media, mediaBg, mediaTitle, bluetooth, hover });
   if (beforeNavigate) await beforeNavigate(context, page);
   await page.goto(new URL(settings ? "/#settings" : "/", baseUrl).href);
   await page.waitForSelector(settings ? ".settings-window-container" : ".notch-surface");
@@ -432,7 +445,7 @@ async function testNotchInteractions() {
   await delay.press("Home");
   await delay.press("Enter");
   assert.equal(await delay.textContent(), "Off");
-  const autoStart = settingsPage.getByRole("button", { name: "Toggle Auto-Start" });
+  const autoStart = settingsPage.getByRole("switch", { name: "Toggle Auto-Start" });
   await autoStart.click();
   assert.match(await autoStart.getAttribute("class"), /--active/);
   await autoStart.click();
@@ -767,13 +780,9 @@ async function testNotchInteractions() {
   await page.mouse.move(100, 300);
   await page.waitForTimeout(850);
   assert.equal((await bounds(page)).width, 136);
-  await page.evaluate(() => window.__emit("download-updated", { active: true, filename: "long-file-name.zip", downloaded_bytes: 1000, total_bytes: 5000, speed_bps: 100 }));
-  await page.waitForTimeout(600);
-  assert.equal((await bounds(page)).width, 310);
-  assert.equal((await bounds(page)).height, 56);
   assert.deepEqual(errors, []);
   await context.close();
-  console.log("hover: rapid re-entry, collapse and content-sized download OSD passed");
+  console.log("hover: rapid re-entry and collapse passed");
 
   const reduced = await setup({ reducedMotion: "reduce" });
   const reducedSurface = reduced.page.locator(".notch-surface");
@@ -1345,6 +1354,66 @@ async function testOfflineArtwork() {
   }
 }
 
+async function testPrivacyIndicators() {
+  const layouts = [
+    { style: "notch" },
+    { style: "island" },
+    { style: "island", islandTheme: "oneui" },
+  ];
+  for (const layout of layouts) {
+    const { page, context, errors } = await setup({ ...layout, media: true, bluetooth: true, reducedMotion: "reduce", mockClock: true });
+    try {
+      const alert = page.locator(".notch-privacy-banner");
+      const pill = page.locator(".notch-split-secondary--privacy");
+      const privacy = {
+        camera_active: true, camera_apps: ["Camera"],
+        mic_active: true, mic_apps: ["Voice Recorder"],
+        location_active: true, location_apps: ["Maps"],
+      };
+      const checkStack = async (surface) => {
+        const badges = surface.locator(".notch-privacy-badge");
+        await badges.nth(2).waitFor();
+        const boxes = await badges.evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().toJSON()));
+        const parent = await surface.boundingBox();
+        assert.equal(boxes.length, 3);
+        assert(boxes.every(({ top, bottom }) => top >= parent.y && bottom <= parent.y + parent.height));
+        assert(boxes.every(({ x, y, right }, index) => y === boxes[0].y && (index === 0 ||
+          (x > boxes[index - 1].left && x < boxes[index - 1].right && right > boxes[index - 1].right))));
+        assert.equal(await badges.first().evaluate((node) => getComputedStyle(node).zIndex), "2");
+      };
+
+      await page.evaluate((data) => window.__emit("privacy-access-changed", data), privacy);
+      await checkStack(alert);
+      await alert.getByRole("button", { name: "Mute microphone" }).click();
+      await alert.getByRole("button", { name: "Unmute microphone" }).waitFor();
+      await page.clock.fastForward(3600);
+      await alert.waitFor({ state: "detached" });
+      await checkStack(pill);
+
+      await pill.press("Enter");
+      const rows = page.locator(".notch-privacy-row");
+      await rows.nth(2).waitFor();
+      assert.deepEqual(await rows.locator("strong").allTextContents(), ["Camera", "Microphone", "Location"]);
+      await page.getByRole("button", { name: "Unmute", exact: true }).click();
+      await page.getByRole("button", { name: "Mute", exact: true }).waitFor();
+      await page.keyboard.press("Escape");
+
+      await pill.waitFor();
+      await page.waitForFunction(() => window.__regions.at(-1)?.regions.length === 3);
+      await page.evaluate((data) => window.__emit("privacy-access-changed", data), {
+        ...privacy, camera_active: false, mic_active: false, location_active: false,
+      });
+      await pill.waitFor({ state: "detached" });
+      assert.equal(await alert.count(), 0);
+      await page.waitForFunction(() => window.__regions.at(-1)?.regions.length === 2);
+      assert.deepEqual(errors, []);
+    } finally {
+      await context.close();
+    }
+  }
+  console.log("Horizontal privacy badges and active sensor controls passed in all three layouts");
+}
+
 try {
   const powerOnly = process.argv.includes("--pip-power");
   const dragOnly = process.argv.includes("--drag-rim");
@@ -1352,14 +1421,19 @@ try {
   const resourcesOnly = process.argv.includes("--resources");
   const stabilityOnly = process.argv.includes("--stability");
   const offlineOnly = process.argv.includes("--offline-artwork");
-  if (offlineOnly) await testOfflineArtwork();
+  const privacyOnly = process.argv.includes("--privacy");
+  if (privacyOnly) await testPrivacyIndicators();
+  else if (offlineOnly) await testOfflineArtwork();
   else if (stabilityOnly) await testNotchStability();
   else if (resourcesOnly) await testResourceUse();
   else if (dashboardOnly) await testDashboard();
   else if (dragOnly) await testDragRim();
   else if (powerOnly) await testPipPowerTransitions();
-  else if (!process.argv.includes("--media")) await testNotchInteractions();
-  for (const reducedMotion of powerOnly || dragOnly || dashboardOnly || resourcesOnly || stabilityOnly || offlineOnly ? [] : ["no-preference", "reduce"]) {
+  else if (!process.argv.includes("--media")) {
+    await testNotchInteractions();
+    await testPrivacyIndicators();
+  }
+  for (const reducedMotion of powerOnly || dragOnly || dashboardOnly || resourcesOnly || stabilityOnly || offlineOnly || privacyOnly ? [] : ["no-preference", "reduce"]) {
     const clock = await setup({ media: true, mediaTitle: "Darshana", reducedMotion });
     const p = clock.page;
     await p.locator('.notch-media-layout[aria-label="Darshana"]').waitFor();
@@ -1584,7 +1658,7 @@ try {
   }
 
   // Lyrics toggle widens expanded notch, syncs active line, seeks on click, and restores compact width.
-  {
+  if (!privacyOnly) {
     const lyricsSetup = await setup({
       media: true,
       mediaBg: "tint",
@@ -1609,6 +1683,11 @@ try {
     });
     const { page, context, errors } = lyricsSetup;
     await page.locator(".notch-surface").click();
+    await page.getByRole("button", { name: "Show lyrics", exact: true }).waitFor();
+    await page.locator(".notch-surface").evaluate((surface) => Promise.allSettled(
+      surface.getAnimations().filter((animation) => animation.transitionProperty === "width")
+        .map((animation) => animation.finished),
+    ));
     const baseBounds = await bounds(page);
     await page.getByRole("button", { name: "Show lyrics", exact: true }).click();
     await page.locator(".notch-lyrics-panel").waitFor();

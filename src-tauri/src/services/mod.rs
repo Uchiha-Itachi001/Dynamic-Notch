@@ -1,5 +1,4 @@
 pub mod bluetooth;
-pub mod activity;
 pub mod media_host;
 pub mod ytm_lyrics;
 mod vlc;
@@ -14,3 +13,5 @@ pub mod fullscreen;
 pub mod performance;
 pub mod tray;
 pub mod privacy;
+#[cfg(target_os = "windows")]
+mod privacy_signals;

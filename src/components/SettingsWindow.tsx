@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { notchStorage } from "../services/notchStorage.ts";
 import { useState, useEffect, useRef } from "react";
@@ -124,8 +124,11 @@ export function SettingsWindow() {
   }, []);
 
   useEffect(() => {
+    if (!isTauri()) return;
+    let disposed = false;
     let unlisten: (() => void) | null = null;
     void listen<{ key: string; value: unknown }>("notch-settings-updated", (event) => {
+      if (disposed) return;
       const { key, value } = event.payload;
       if (key === "companionDelay") {
         const delay = parseCompanionDelay(value);
@@ -137,10 +140,14 @@ export function SettingsWindow() {
       if (key === "displayStyle" && (value === "notch" || value === "island")) setDisplayStyle(value);
       if (key === "islandTheme" && (value === "ios" || value === "oneui")) setIslandTheme(value);
     }).then((fn) => {
-      unlisten = fn;
+      if (disposed) fn();
+      else unlisten = fn;
+    }).catch((error) => {
+      if (!disposed) console.error("Could not listen for settings changes:", error);
     });
     return () => {
-      if (unlisten) unlisten();
+      disposed = true;
+      unlisten?.();
     };
   }, []);
 

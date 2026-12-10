@@ -141,6 +141,9 @@ export const NotchLyricsPanel: React.FC<NotchLyricsPanelProps> = ({
 
     if (scrollRafRef.current) return;
     let lastTime = performance.now();
+    // WebView2 can round scrollTop writes to a device pixel. Accumulate the
+    // fractional position so the last few pixels still settle at high refresh rates.
+    let position = container.scrollTop;
     const step = (now: number) => {
       const el = scrollRef.current;
       if (!el) {
@@ -150,14 +153,15 @@ export const NotchLyricsPanel: React.FC<NotchLyricsPanelProps> = ({
       const dt = Math.min(0.05, Math.max(0.004, (now - lastTime) / 1000));
       lastTime = now;
       const target = scrollTargetRef.current;
-      const diff = target - el.scrollTop;
+      const diff = target - position;
       if (Math.abs(diff) <= 0.6) {
         el.scrollTop = target;
         scrollRafRef.current = 0;
         return;
       }
       const factor = 1 - Math.exp(-10.5 * dt);
-      el.scrollTop += diff * factor;
+      position += diff * factor;
+      el.scrollTop = position;
       scrollRafRef.current = requestAnimationFrame(step);
     };
     scrollRafRef.current = requestAnimationFrame(step);
@@ -214,14 +218,14 @@ export const NotchLyricsPanel: React.FC<NotchLyricsPanelProps> = ({
     let idleTimer = 0;
     let lastPaintMs = 0;
     const rate = Number.isFinite(playbackRate) && playbackRate > 0 ? playbackRate : 1;
-    const reduceMotion = typeof window !== "undefined"
-      && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const motionPreference = window.matchMedia("(prefers-reduced-motion: reduce)");
 
     const scheduleReducedStep = () => {
       window.clearTimeout(idleTimer);
       if (document.hidden) return;
       const pos = getMediaPlaybackPosition();
       const painted = paintWords(pos, performance.now());
+      if (painted.activeWordIndex >= activeWords.length) return;
       const nextIdx = painted.activeWordIndex + 1;
       if (nextIdx >= 0 && nextIdx < activeWords.length) {
         const deltaSec = activeWords[nextIdx].timeSec - pos;
@@ -234,19 +238,6 @@ export const NotchLyricsPanel: React.FC<NotchLyricsPanelProps> = ({
       }
     };
 
-    const pollIdleTail = () => {
-      idleTimer = window.setTimeout(() => {
-        if (document.hidden) return;
-        const check = paintWords(getMediaPlaybackPosition(), performance.now());
-        if (check.activeWordIndex < activeWords.length) {
-          lastPaintMs = 0;
-          frame = requestAnimationFrame(tick);
-        } else {
-          pollIdleTail();
-        }
-      }, 160);
-    };
-
     const tick = (now: number) => {
       if (document.hidden) return;
       // Gate below 16.6ms so 60Hz displays never skip jittery frames while 120Hz+ halves writes.
@@ -255,19 +246,18 @@ export const NotchLyricsPanel: React.FC<NotchLyricsPanelProps> = ({
         const painted = paintWords(getMediaPlaybackPosition(), now);
         if (painted.activeWordIndex >= activeWords.length) {
           frame = 0;
-          pollIdleTail();
           return;
         }
       }
       frame = requestAnimationFrame(tick);
     };
 
-    const syncVisibility = () => {
+    const syncPlayback = () => {
       cancelAnimationFrame(frame);
       window.clearTimeout(idleTimer);
       frame = 0;
       if (document.hidden) return;
-      if (reduceMotion) {
+      if (motionPreference.matches) {
         scheduleReducedStep();
       } else {
         lastPaintMs = 0;
@@ -275,12 +265,15 @@ export const NotchLyricsPanel: React.FC<NotchLyricsPanelProps> = ({
         frame = requestAnimationFrame(tick);
       }
     };
-    const unsubAnchor = reduceMotion ? subscribePlaybackAnchor(scheduleReducedStep) : undefined;
-    syncVisibility();
-    document.addEventListener("visibilitychange", syncVisibility);
+    // A seek can reactivate a finished line without changing its index.
+    const unsubAnchor = subscribePlaybackAnchor(syncPlayback);
+    syncPlayback();
+    motionPreference.addEventListener("change", syncPlayback);
+    document.addEventListener("visibilitychange", syncPlayback);
     return () => {
-      unsubAnchor?.();
-      document.removeEventListener("visibilitychange", syncVisibility);
+      unsubAnchor();
+      motionPreference.removeEventListener("change", syncPlayback);
+      document.removeEventListener("visibilitychange", syncPlayback);
       cancelAnimationFrame(frame);
       window.clearTimeout(idleTimer);
     };

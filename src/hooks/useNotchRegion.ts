@@ -14,7 +14,19 @@ export function useNotchRegion(wrapper: RefObject<HTMLDivElement | null>, stateK
     if (!element || !isTauri()) return;
     let frame = 0;
     let disposed = false;
-    const animateUntil = performance.now() + 560;
+    const surfaces = Array.from(element.querySelectorAll<HTMLElement>("[data-notch-surface]"), (surface) => ({
+      surface,
+      ear: surface.querySelector<HTMLElement>(".notch-ear"),
+    }));
+    // Transforms and corner radii can move the native hit region without a resize.
+    // Only sample frames while the wrapper, surface or ear is actually animating.
+    const animations = element.getAnimations();
+    for (const { surface, ear } of surfaces) {
+      animations.push(...surface.getAnimations());
+      if (ear) animations.push(...ear.getAnimations());
+    }
+    const finiteAnimations = animations.filter((animation) =>
+      Number.isFinite(animation.effect?.getComputedTiming().endTime));
 
     const flush = async () => {
       if (sending.current) return;
@@ -42,10 +54,9 @@ export function useNotchRegion(wrapper: RefObject<HTMLDivElement | null>, stateK
     const measure = () => {
       frame = 0;
       if (disposed) return;
-      const regions = Array.from(element.querySelectorAll<HTMLElement>("[data-notch-surface]")).map((surface) => {
+      const regions = surfaces.map(({ surface, ear }) => {
         const rect = surface.getBoundingClientRect();
         const css = getComputedStyle(surface);
-        const ear = surface.querySelector<HTMLElement>(".notch-ear");
         const earSize = ear && getComputedStyle(ear).display !== "none" ? ear.getBoundingClientRect().width : 0;
         const topRadius = parseFloat(css.borderTopLeftRadius) || 0;
         const bottomRadius = parseFloat(css.borderBottomLeftRadius) || 0;
@@ -67,14 +78,16 @@ export function useNotchRegion(wrapper: RefObject<HTMLDivElement | null>, stateK
         pending.current = { regions, scaleFactor, signature };
         void flush();
       }
-      if (performance.now() < animateUntil) frame = requestAnimationFrame(measure);
+      if (finiteAnimations.some((animation) => animation.pending || animation.playState === "running")) {
+        frame = requestAnimationFrame(measure);
+      }
     };
     const schedule = () => {
       if (!frame) frame = requestAnimationFrame(measure);
     };
     const observer = new ResizeObserver(schedule);
     observer.observe(element);
-    element.querySelectorAll("[data-notch-surface]").forEach((surface) => observer.observe(surface));
+    for (const { surface } of surfaces) observer.observe(surface);
     window.addEventListener("resize", schedule, { passive: true });
     // Layout effects report the starting shape before the first painted frame.
     measure();

@@ -27,16 +27,16 @@ function sameStringList(left: string[], right: string[]): boolean {
 }
 
 export function normalizePrivacyState(raw: Partial<PrivacyAccessState> | null | undefined): PrivacyAccessState {
-  const camera_apps = cleanApps(raw?.camera_apps);
-  const mic_apps = cleanApps(raw?.mic_apps);
-  const location_apps = cleanApps(raw?.location_apps);
+  const camera_active = raw?.camera_active === true;
+  const mic_active = raw?.mic_active === true;
+  const location_active = raw?.location_active === true;
   return {
-    camera_active: Boolean(raw?.camera_active) || camera_apps.length > 0,
-    mic_active: Boolean(raw?.mic_active) || mic_apps.length > 0,
-    location_active: Boolean(raw?.location_active) || location_apps.length > 0,
-    camera_apps,
-    mic_apps,
-    location_apps,
+    camera_active,
+    mic_active,
+    location_active,
+    camera_apps: camera_active ? cleanApps(raw?.camera_apps) : [],
+    mic_apps: mic_active ? cleanApps(raw?.mic_apps) : [],
+    location_apps: location_active ? cleanApps(raw?.location_apps) : [],
   };
 }
 

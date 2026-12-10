@@ -23,15 +23,6 @@ export interface PipAttentionSample {
   origin: DesktopPoint;
 }
 
-export interface DownloadActivity {
-  active: boolean;
-  filename: string;
-  downloaded_bytes: number;
-  total_bytes?: number | null;
-  speed_bps: number;
-  paused: boolean;
-}
-
 export interface YtmLyricsPayload {
   track_name: string;
   artist_name: string;
@@ -278,12 +269,6 @@ export const tauriBridge = {
 
   onMicStatusChanged: (callback: (payload: { muted: boolean }) => void): Promise<UnlistenFn> => {
     return listen<{ muted: boolean }>("mic-status-changed", (event) => {
-      callback(event.payload);
-    });
-  },
-
-  onDownloadUpdated: (callback: (payload: DownloadActivity) => void): Promise<UnlistenFn> => {
-    return listen<DownloadActivity>("download-updated", (event) => {
       callback(event.payload);
     });
   },

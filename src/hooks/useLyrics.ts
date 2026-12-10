@@ -81,7 +81,7 @@ export function useLyrics(
     }
 
     const cached = lyricsService.getCached(title, artist);
-    if (cached && retryToken === 0) {
+    if (cached) {
       setState({ key: trackKey, status: "ready", lyrics: cached });
       return;
     }
@@ -101,7 +101,6 @@ export function useLyrics(
           artist,
           album,
           durationSec,
-          force: retryToken > 0,
         },
         controller.signal,
       )

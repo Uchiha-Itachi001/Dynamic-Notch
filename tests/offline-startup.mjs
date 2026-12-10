@@ -80,7 +80,7 @@ try {
     await context.setOffline(true);
     await page.goto(origin + "/#settings");
     await page.getByRole("heading", { name: "General Preferences" }).waitFor();
-    const startup = page.getByRole("button", { name: "Toggle Auto-Start" });
+    const startup = page.getByRole("switch", { name: "Toggle Auto-Start" });
     await page.waitForFunction(() => document.querySelector('[aria-label="Toggle Auto-Start"]')?.classList.contains("settings-switch--active"));
     await startup.click();
     assert.equal(await page.evaluate(() => window.__autoStart), false);

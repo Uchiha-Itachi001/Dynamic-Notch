@@ -51,6 +51,23 @@ function trimCache<T>(cache: Map<string, T>, maxEntries: number): void {
   }
 }
 
+// Embedded covers can be several megabytes, including when used as a theme lookup key.
+function trimArtworkCache<T>(cache: Map<string, T>, lengthOf: (key: string, value: T) => number): void {
+  trimCache(cache, MAX_MEM_CACHE);
+  let characters = 0;
+  for (const [key, value] of cache) characters += lengthOf(key, value);
+  for (const [key, value] of cache) {
+    if (characters <= MAX_ART_CHARACTERS) break;
+    cache.delete(key);
+    characters -= lengthOf(key, value);
+  }
+}
+
+function cacheTrackTheme(key: string, theme: TrackColorTheme): void {
+  colorCache.set(key, theme);
+  trimCache(colorCache, MAX_MEM_CACHE);
+}
+
 function persistToStorage(key: string, url: string): void {
   if (!isAllowedArtworkUrl(url)) return;
 
@@ -79,15 +96,7 @@ function cacheArtwork(key: string, artwork: string): void {
   if (!isAllowedArtwork(artwork)) return;
   artCache.delete(key);
   artCache.set(key, artwork);
-  trimCache(artCache, MAX_MEM_CACHE);
-  // Base64 covers can be several megabytes each. Preserve the most recent covers.
-  let characters = 0;
-  for (const value of artCache.values()) characters += value.length;
-  for (const [oldKey, value] of artCache) {
-    if (characters <= MAX_ART_CHARACTERS) break;
-    artCache.delete(oldKey);
-    characters -= value.length;
-  }
+  trimArtworkCache(artCache, (_key, value) => value.length);
 
   if (artwork.startsWith("https://")) {
     persistToStorage(key, artwork);
@@ -362,7 +371,7 @@ export const albumArtService = {
     if (artwork) {
       const extracted = extractedArtworkColorCache.get(artwork);
       if (extracted) {
-        colorCache.set(key, extracted);
+        cacheTrackTheme(key, extracted);
         return extracted;
       }
     }
@@ -370,8 +379,7 @@ export const albumArtService = {
     if (cached) return cached;
 
     const theme = getFallbackTrackTheme(title, artist);
-    colorCache.set(key, theme);
-    trimCache(colorCache, MAX_MEM_CACHE);
+    cacheTrackTheme(key, theme);
     return theme;
   },
 
@@ -380,7 +388,7 @@ export const albumArtService = {
     const key = makeCacheKey(title, artist);
     const cachedArt = extractedArtworkColorCache.get(artwork);
     if (cachedArt) {
-      colorCache.set(key, cachedArt);
+      cacheTrackTheme(key, cachedArt);
       return cachedArt;
     }
 
@@ -398,9 +406,8 @@ export const albumArtService = {
           window.clearTimeout(timer);
           if (theme) {
             extractedArtworkColorCache.set(artwork, theme);
-            trimCache(extractedArtworkColorCache, MAX_MEM_CACHE);
-            colorCache.set(key, theme);
-            trimCache(colorCache, MAX_MEM_CACHE);
+            trimArtworkCache(extractedArtworkColorCache, (url) => url.length);
+            cacheTrackTheme(key, theme);
           }
           resolve(theme);
         };

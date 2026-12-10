@@ -607,18 +607,23 @@ mod tests {
             // Small circular secondary pill keeps a smooth AA border unclipped while gap stays click-through.
             let circle = NotchRegion { x: 700.0, y: 9.0, width: 30.0, height: 30.0,
                 top_radius: 15.0, bottom_radius: 15.0, ear_size: 0.0 };
-            set_regions(vec![circle], 1.25).unwrap();
+            set_regions(vec![circle.clone()], 1.25).unwrap();
             apply_posted_update(hwnd);
             GetWindowRgn(hwnd, snapshot);
             assert!(PtInRegion(snapshot, (715.0 * 1.25_f64).round() as i32, (8.2 * 1.25_f64).round() as i32).as_bool());
             assert!(PtInRegion(snapshot, (715.0 * 1.25_f64).round() as i32, (39.8 * 1.25_f64).round() as i32).as_bool());
             assert!(!PtInRegion(snapshot, (695.0 * 1.25_f64).round() as i32, (24.0 * 1.25_f64).round() as i32).as_bool());
 
-            // More than 3 surfaces (Left privacy + Main + Right companion/Bluetooth) are rejected.
-            let extra = NotchRegion { x: 440.0, y: 0.0, width: 32.0, height: 26.0,
+            let privacy = NotchRegion { x: 424.0, y: 0.0, width: 48.0, height: 26.0,
                 top_radius: 0.0, bottom_radius: 13.0, ear_size: 8.0 };
-            assert!(set_regions(vec![extra.clone(), extra.clone(), extra.clone()], 1.0).is_ok());
-            assert!(set_regions(vec![extra.clone(), extra.clone(), extra.clone(), extra], 1.0).is_err());
+            let main = NotchRegion { x: 480.0, y: 0.0, width: 136.0, height: 26.0,
+                top_radius: 0.0, bottom_radius: 13.0, ear_size: 8.0 };
+            set_regions(vec![privacy.clone(), main, circle], 1.0).unwrap();
+            apply_posted_update(hwnd);
+            GetWindowRgn(hwnd, snapshot);
+            assert!(PtInRegion(snapshot, 440, 14).as_bool(), "privacy pill must receive input");
+            assert!(!PtInRegion(snapshot, 420, 14).as_bool(), "gap must stay click-through");
+            assert!(set_regions(vec![privacy; 4], 1.0).is_err());
 
             fit_primary_display(hwnd, 1600, 900);
             let mut rect = windows::Win32::Foundation::RECT::default();
