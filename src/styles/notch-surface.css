@@ -3,7 +3,12 @@
   --surface-ease: cubic-bezier(0.22, 1, 0.36, 1);
   --surface-spring: cubic-bezier(0.22, 1.38, 0.36, 1);
   --surface-duration: 500ms;
-  --notch-status-motion-ms: 400;
+  --notch-status-motion-ms: 440;
+  --surface-max: calc((100vw - 32px) / max(1, var(--notch-scale)));
+  /* Leave room for the widest panel and the attached notch's ears. */
+  --edge: min(50vw, calc(320px * var(--notch-scale)));
+  left: clamp(var(--edge), var(--notch-position), calc(100vw - var(--edge)));
+  transform: translateX(-50%) translateY(0) scale(var(--notch-scale));
   --privacy-badge-overlap: 0.5rem;
   --privacy-pill-badge-height: 1.125rem;
   --privacy-pill-height: 1.625rem;
@@ -11,8 +16,25 @@
   --privacy-pill-radius: 0 0 0.8125rem 0.8125rem;
   gap: 16px;
   pointer-events: none;
-  transition: transform var(--surface-duration) var(--surface-ease), opacity 160ms ease !important;
+  transition: transform 160ms ease-out, left 260ms var(--surface-ease), opacity 160ms ease !important;
 }
+
+.notch-continuous[data-expanded="false"] {
+  /* A slightly smaller rebound keeps compact content inside the closing shell. */
+  --surface-spring: cubic-bezier(0.22, 1.32, 0.36, 1);
+  --surface-duration: 420ms;
+  --notch-status-motion-ms: 400;
+}
+
+.notch-continuous .dynamic-notch[data-notch-surface] {
+  background: rgb(0 0 0 / var(--notch-alpha)) !important;
+}
+.notch-continuous .notch-ear,
+.notch-continuous .notch-bg-cover[data-visible="true"] {
+  opacity: var(--notch-alpha);
+}
+/* The solid SVG ears overlap the body by 12.5%. Do not double-blend that strip. */
+.notch-continuous[data-translucent="true"] .notch-ear { overflow: clip; }
 
 .notch-continuous.dynamic-notch-wrapper--island {
   --privacy-pill-badge-height: 1.25rem;
@@ -20,7 +42,7 @@
   --privacy-pill-gap: 0.5rem;
   --privacy-pill-radius: 0.9375rem;
   gap: 8px;
-  transform: translateX(-50%) translateY(9px) !important;
+  transform: translateX(-50%) translateY(9px) scale(var(--notch-scale)) !important;
 }
 
 .notch-continuous .notch-surface {
@@ -30,7 +52,7 @@
   --surface-ear: 8px;
   --surface-pad-x: 10px;
   --surface-pad-y: 0px;
-  width: min(var(--surface-width), calc(100vw - 32px)) !important;
+  width: min(var(--surface-width), var(--surface-max)) !important;
   height: var(--surface-height) !important;
   min-width: 0 !important;
   max-width: none !important;
@@ -38,7 +60,8 @@
   max-height: none !important;
   padding: 0 !important;
   flex: none;
-  border-radius: 0 0 var(--surface-radius) var(--surface-radius) !important;
+  --corner: calc(var(--surface-radius) * var(--notch-roundness));
+  border-radius: 0 0 var(--corner) var(--corner) !important;
   transform: none !important;
   animation: none !important;
   /* The shared media header follows this same timing and spring curve. */
@@ -50,13 +73,12 @@
 .notch-continuous.dynamic-notch-wrapper--island .notch-surface {
   --surface-height: 30px;
   --surface-radius: 15px;
-  border-radius: var(--surface-radius) !important;
+  border-radius: var(--corner) !important;
 }
 
-/* Keep the status and silhouette on the same curve as the notch closes. */
+/* The clock and battery use the same spring and duration as the shell. */
 .notch-continuous .notch-surface:has(.notch-content-clip[data-status-transition]) {
   --surface-duration: calc(var(--notch-status-motion-ms) * 1ms);
-  --surface-spring: var(--surface-ease);
 }
 
 .notch-continuous .dynamic-notch.notch-surface:is(:hover, :active) {
@@ -64,7 +86,7 @@
 }
 
 .notch-continuous[data-style-phase="travel"] {
-  transition: transform 260ms cubic-bezier(0.45, 0, 0.25, 1), opacity 160ms ease !important;
+  transition: transform 180ms cubic-bezier(0.45, 0, 0.25, 1), opacity 160ms ease !important;
 }
 
 .notch-continuous:is([data-style-phase="shrink"], [data-style-phase="travel"]) .dynamic-notch.notch-surface {
@@ -101,13 +123,13 @@
 }
 
 .notch-continuous .notch-surface.dynamic-notch--activity {
-  --surface-width: 184px;
+  --surface-width: clamp(136px, calc(var(--compact-title-width) + 80px), 184px);
   --surface-height: 30px;
   --surface-radius: 16px;
 }
 
 .notch-continuous.dynamic-notch-wrapper--island .notch-surface.dynamic-notch--activity {
-  --surface-width: 196px;
+  --surface-width: clamp(148px, calc(var(--compact-title-width) + 84px), 196px);
   --surface-height: 34px;
   --surface-radius: 17px;
 }
@@ -230,7 +252,9 @@
   --surface-pad-y: 10px;
 }
 
-.notch-continuous .notch-surface.notch-split-main--media,
+.notch-continuous .notch-surface.notch-split-main--media {
+  --surface-width: clamp(132px, calc(var(--compact-title-width) + 78px), 148px);
+}
 .notch-continuous .notch-surface.notch-split-main--bluetooth {
   --surface-width: 148px;
 }
@@ -276,7 +300,7 @@
 .notch-continuous .notch-surface.dynamic-notch--notification.notch-drop-active {
   --surface-height: 42px;
   width: max-content !important;
-  --receipt-width: min(236px, calc(100vw - 32px));
+  --receipt-width: min(236px, var(--surface-max));
   max-width: var(--receipt-width) !important;
 }
 
@@ -305,7 +329,7 @@
   position: absolute;
   top: var(--surface-pad-y);
   left: 50%;
-  width: calc(min(var(--surface-width), 100vw - 32px) - 2 * var(--surface-pad-x));
+  width: calc(min(var(--surface-width), var(--surface-max)) - 2 * var(--surface-pad-x));
   height: calc(var(--surface-height) - 2 * var(--surface-pad-y));
   display: flex;
   align-items: center;
@@ -411,11 +435,11 @@
   --surface-radius: 10px;
 }
 .notch-continuous.dynamic-notch-wrapper--island.dynamic-notch-wrapper--oneui .notch-surface.dynamic-notch--activity {
-  --surface-width: 210px;
+  --surface-width: clamp(158px, calc(var(--compact-title-width) + 95px), 210px);
   --surface-radius: 11px;
 }
 .notch-continuous.dynamic-notch-wrapper--island.dynamic-notch-wrapper--oneui .notch-surface.notch-split-main--media {
-  --surface-width: 158px;
+  --surface-width: clamp(142px, calc(var(--compact-title-width) + 88px), 158px);
 }
 .notch-continuous.dynamic-notch-wrapper--island.dynamic-notch-wrapper--oneui .notch-surface:is(.dynamic-notch--expanded, .dynamic-notch--ios-active) {
   --surface-radius: 20px;
@@ -470,13 +494,13 @@
   animation: none !important;
 }
 
-.notch-content-clip[data-slide-from="left"] { --notch-slide: -22px; }
-.notch-content-clip[data-slide-from="right"] { --notch-slide: 22px; }
+.notch-content-clip[data-slide-from="left"] { --notch-slide: -16px; }
+.notch-content-clip[data-slide-from="right"] { --notch-slide: 16px; }
 .notch-continuous .notch-content-clip[data-slide-from] .notch-content-current {
-  animation: notch-tool-slide-in 190ms var(--surface-ease) 55ms both !important;
+  animation: notch-tool-slide-in 180ms var(--surface-ease) 35ms both !important;
 }
 .notch-continuous .notch-content-clip[data-slide-from] .notch-content-outgoing {
-  animation: notch-tool-slide-out 65ms ease-out both !important;
+  animation: notch-tool-slide-out 85ms ease-out both !important;
 }
 @keyframes notch-tool-slide-in {
   from { opacity: 0.35; translate: var(--notch-slide) 0; }
@@ -486,6 +510,22 @@
   from { opacity: 1; translate: 0 0; }
   to { opacity: 0; translate: calc(-1 * var(--notch-slide)) 0; }
 }
+
+.notch-title-measure {
+  position: absolute;
+  visibility: hidden;
+  pointer-events: none;
+  width: max-content;
+  max-width: 240px;
+  white-space: nowrap;
+  overflow: hidden;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: -0.1px;
+}
+.dynamic-notch-wrapper--island .notch-title-measure { font-size: 11px; }
+.notch-continuous .notch-title-measure[data-split="true"] { font-size: 9px; }
+
 .notch-media-layout {
   --media-art-size: 15px;
   --media-art-width: var(--media-art-size);
@@ -1120,7 +1160,7 @@ button.notch-lyrics-line:focus-visible {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .notch-continuous { --surface-duration: 0.01ms; }
+  .notch-continuous[data-expanded] { --surface-duration: 0.01ms; }
   .notch-scrubber-wave { display: none; }
   .notch-continuous[data-style-phase="travel"],
   .notch-continuous .notch-surface,

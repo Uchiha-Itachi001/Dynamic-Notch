@@ -1,4 +1,5 @@
 import { notchStorage } from "../services/notchStorage.ts";
+import { APPEARANCE_KEY, appearanceStyle, parseAppearance, readAppearance } from "../services/appearance";
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { Volume2, VolumeX } from "lucide-react";
@@ -182,6 +183,7 @@ const CompactClock: React.FC = React.memo(() => {
 const FileHub = React.lazy(() => import("./Shortcuts"));
 
 export const DynamicNotch: React.FC = () => {
+  const [appearance, setAppearance] = useState(() => readAppearance());
   const [companionDelay, setCompanionDelay] = useState(readCompanionDelay);
   const [companionReady, setCompanionReady] = useState(false);
   const [companionHovered, setCompanionHovered] = useState(false);
@@ -263,6 +265,7 @@ export const DynamicNotch: React.FC = () => {
 
   useEffect(() => {
     const handleStorage = (e: StorageEvent) => {
+      if (e.key === APPEARANCE_KEY) setAppearance(readAppearance(e.newValue));
       if (e.key === "notch_display_style") {
         const next = e.newValue === "notch" ? "notch" : "island";
         transitionToStyle(next);
@@ -292,6 +295,7 @@ export const DynamicNotch: React.FC = () => {
     isPlaying: activeIsPlaying,
     durationSec: activeDuration,
     hasLiveMedia,
+    hasPosition,
     togglePlay: handleTogglePlay,
     nextTrack: handleNextTrack,
     prevTrack: handlePrevTrack,
@@ -448,6 +452,7 @@ export const DynamicNotch: React.FC = () => {
     listen<{ key: string; value: unknown }>("notch-settings-updated", (event) => {
       if (disposed) return;
       const { key, value } = event.payload;
+      if (key === "appearance") setAppearance(parseAppearance(value));
       if (key === "companionDelay") {
         const delay = parseCompanionDelay(value);
         if (delay !== undefined && typeof value === "number") setCompanionDelay(delay);
@@ -1027,6 +1032,13 @@ export const DynamicNotch: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [companionDelay, companionEligible, companionHovered, isNotchHovered, companionReady]);
   const showMediaSurface = expandedType === "media" || showMediaCompact || (showMultiSplit && splitViewMode === "media_main");
+  const titleMeasureRef = useRef<HTMLSpanElement>(null);
+  const [titleWidth, setTitleWidth] = useState(0);
+  useLayoutEffect(() => {
+    // Measure the compact font independently of the animated player header.
+    if (titleMeasureRef.current) setTitleWidth(titleMeasureRef.current.offsetWidth);
+  }, [activeTitle, displayStyle, islandTheme, showMediaSurface, isMultiActivity]);
+
   const showMediaBackdrop = showMediaSurface && mediaBgMode !== "plain" && Boolean(liveMedia?.album_art_base64);
   const [retainMediaBackdrop, setRetainMediaBackdrop] = useState(false);
   useEffect(() => {
@@ -1040,7 +1052,7 @@ export const DynamicNotch: React.FC = () => {
   }, [showMediaBackdrop, retainMediaBackdrop]);
   const mediaExpanded = expandedType === "media";
   const lyricsVisible = mediaExpanded && lyricsOpen;
-  const lyricsState = useLyrics(liveMedia, mediaExpanded && hasLiveMedia, lyricsVisible && hasLiveMedia);
+  const lyricsState = useLyrics(liveMedia, mediaExpanded && hasLiveMedia, lyricsVisible && hasPosition);
   const sharedTool: CompactTool | null = expandedType === "calendar" || expandedType === "focus" || expandedType === "capture" || expandedType === "files"
     ? expandedType
     : compactTool;
@@ -1066,24 +1078,21 @@ export const DynamicNotch: React.FC = () => {
   const audioEnabled = showMediaSurface && hasLiveMedia && !osd.isVolumeMuted;
   const audioReactive = audioEnabled && activeIsPlaying;
   const mediaSyncKey = `${liveMedia?.title?.trim() ?? ""}__${liveMedia?.artist?.trim() ?? ""}`;
-  const mediaExpandedRef = useRef(mediaExpanded);
-  useLayoutEffect(() => {
-    mediaExpandedRef.current = mediaExpanded;
-  }, [mediaExpanded]);
-  // Skip vocal DSP work while collapsed to the tiny compact pill.
   const handleAudioBands = useCallback((bands: readonly number[], nowMs: number) => {
-    if (mediaExpandedRef.current) {
-      vocalSync.ingestBands(bands, nowMs);
-    }
-  }, [vocalSync]);
+    if (mediaExpanded) vocalSync.ingestBands(bands, nowMs);
+  }, [mediaExpanded, vocalSync]);
   useAudioLevels(equalizerRef, audioReactive, handleAudioBands);
-  useNotchRegion(wrapperRef, `${surfaceKey}-${displayStyle}-${islandTheme}-${volumeFeedbackVisible}-${stylePhase}-${showDetachedBluetooth}-${showPrivacyPill}-${privacyCount}-${lyricsVisible}`);
+  const geometryKey = `${appearance.position}-${appearance.size}-${appearance.corners}-${titleWidth}`;
+  useNotchRegion(wrapperRef, `${surfaceKey}-${displayStyle}-${islandTheme}-${volumeFeedbackVisible}-${stylePhase}-${showDetachedBluetooth}-${showPrivacyPill}-${privacyCount}-${lyricsVisible}-${geometryKey}`);
 
   return (
     <>
       <div
         ref={wrapperRef}
+        style={appearanceStyle(appearance)}
         data-style-phase={stylePhase}
+        data-expanded={expandedType !== null}
+        data-translucent={appearance.opacity < 100}
         inert={stylePhase !== "idle"}
         className={`dynamic-notch-wrapper notch-continuous ${displayStyle === "island" ? "dynamic-notch-wrapper--island" : ""} ${displayStyle === "island" && islandTheme === "oneui" ? "dynamic-notch-wrapper--oneui" : ""} ${isPeekActive ? "dynamic-notch-wrapper--peek-through" : ""} ${isNotchHovered ? "dynamic-notch-wrapper--hovered" : ""} ${isTextDragOver ? "dynamic-notch-wrapper--drop-target" : ""}`}
         onMouseEnter={() => {
@@ -1186,6 +1195,7 @@ export const DynamicNotch: React.FC = () => {
           }}
           onMouseEnter={() => scheduleHoverExpand(compactTool ?? (showMultiSplit ? (splitViewMode === "media_main" ? "media" : "bluetooth") : showMediaCompact ? "media" : "settings"))}
           style={{
+            ["--compact-title-width" as string]: `${titleWidth}px`,
             ["--wave-color" as string]: trackTheme.waveColor,
             ["--wave-gradient" as string]: trackTheme.waveGradient,
             ["--wave-gradient-top" as string]: trackTheme.waveGradientTop,
@@ -1196,6 +1206,10 @@ export const DynamicNotch: React.FC = () => {
           <div className="notch-ear notch-ear--left" /><div className="notch-ear notch-ear--right" />
           {renderLightBorder()}
           {renderNotchBgCover(showMediaBackdrop, retainMediaBackdrop)}
+          {showMediaSurface && (
+            <span ref={titleMeasureRef} className="notch-title-measure" aria-hidden="true"
+              data-split={isMultiActivity}>{activeTitle}</span>
+          )}
           {companionVisible && pipPowerFlash && (
             <div key={`pip-power-${pipPowerFlash.id}`} className="notch-pip-power-bg"
               data-power-change={pipPowerFlash.pluggedIn ? "plugged" : "unplugged"} aria-hidden="true"
@@ -1380,7 +1394,6 @@ export const DynamicNotch: React.FC = () => {
                   status={lyricsState.status}
                   lyrics={lyricsState.lyrics}
                   activeIndex={lyricsState.activeIndex}
-                  isPlaying={activeIsPlaying}
                   playbackRate={liveMedia?.playback_rate}
                   durationSec={activeDuration}
                   canSeek={liveMedia?.can_seek !== false}

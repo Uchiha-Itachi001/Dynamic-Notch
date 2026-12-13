@@ -54,12 +54,15 @@ export function useNotchRegion(wrapper: RefObject<HTMLDivElement | null>, stateK
     const measure = () => {
       frame = 0;
       if (disposed) return;
+      // Bounding rectangles already include the wrapper transform. Computed
+      // CSS radii are in layout pixels and need the live scale during a resize.
+      const zoom = new DOMMatrixReadOnly(getComputedStyle(element).transform).a;
       const regions = surfaces.map(({ surface, ear }) => {
         const rect = surface.getBoundingClientRect();
         const css = getComputedStyle(surface);
         const earSize = ear && getComputedStyle(ear).display !== "none" ? ear.getBoundingClientRect().width : 0;
-        const topRadius = parseFloat(css.borderTopLeftRadius) || 0;
-        const bottomRadius = parseFloat(css.borderBottomLeftRadius) || 0;
+        const topRadius = (parseFloat(css.borderTopLeftRadius) || 0) * zoom;
+        const bottomRadius = (parseFloat(css.borderBottomLeftRadius) || 0) * zoom;
         // CSS scales intersecting corner radii together. Attached notches can
         // have a bottom radius larger than half their height (top radius = 0).
         const radiusScale = Math.min(1, rect.width / (2 * Math.max(topRadius, bottomRadius) || 1),

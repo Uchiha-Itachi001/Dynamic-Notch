@@ -17,6 +17,7 @@ const YTM_CLIENT_VERSION: &str = "1.20241127.01.00";
 #[derive(Debug, Clone, Serialize)]
 pub struct YtmLyricLine {
     pub time_sec: f64,
+    pub end_sec: Option<f64>,
     pub text: String,
 }
 
@@ -312,13 +313,15 @@ fn extract_timed_lyrics(value: &Value) -> Vec<YtmLyricLine> {
                             .and_then(Value::as_str)
                             .unwrap_or("")
                             .trim();
-                        let start_ms = entry
-                            .pointer("/cueRange/startTimeMilliseconds")
-                            .and_then(|v| v.as_str().and_then(|s| s.parse::<f64>().ok()).or_else(|| v.as_f64()));
+                        let cue_ms = |path: &str| entry.pointer(path)
+                            .and_then(|v| v.as_str().and_then(|s| s.parse::<f64>().ok()).or_else(|| v.as_f64()))
+                            .filter(|ms| ms.is_finite());
                         if !text.is_empty() {
-                            if let Some(ms) = start_ms {
+                            if let Some(ms) = cue_ms("/cueRange/startTimeMilliseconds") {
                                 out.push(YtmLyricLine {
                                     time_sec: (ms / 1000.0).max(0.0),
+                                    end_sec: cue_ms("/cueRange/endTimeMilliseconds")
+                                        .filter(|end| *end > ms).map(|end| end / 1000.0),
                                     text: text.to_string(),
                                 });
                             }
@@ -479,7 +482,7 @@ mod tests {
                 }
             },
             "timedLyricsData": [
-                { "lyricLine": "Timed line", "cueRange": { "startTimeMilliseconds": "12340" } }
+                { "lyricLine": "Timed line", "cueRange": { "startTimeMilliseconds": "12340", "endTimeMilliseconds": 13450 } }
             ]
         });
         assert_eq!(extract_plain_lyrics(&browse_json), "Line 1\nLine 2");
@@ -487,5 +490,6 @@ mod tests {
         assert_eq!(timed.len(), 1);
         assert_eq!(timed[0].text, "Timed line");
         assert!((timed[0].time_sec - 12.34).abs() < 0.001);
+        assert_eq!(timed[0].end_sec, Some(13.45));
     }
 }

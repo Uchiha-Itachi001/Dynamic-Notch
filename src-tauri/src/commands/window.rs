@@ -98,6 +98,12 @@ pub fn broadcast_setting_change(
         "mediaBgMode" => matches!(value.as_str(), Some("cover" | "tint" | "plain")),
         "displayStyle" => matches!(value.as_str(), Some("notch" | "island")),
         "islandTheme" => matches!(value.as_str(), Some("ios" | "oneui")),
+        "appearance" => {
+            matches!(value["position"].as_str(), Some("left" | "center" | "right"))
+                && matches!(value["size"].as_u64(), Some(90..=125))
+                && matches!(value["opacity"].as_u64(), Some(65..=100))
+                && matches!(value["corners"].as_u64(), Some(35..=100))
+        }
         "companionDelay" => matches!(value.as_u64(), Some(0 | 15 | 30 | 60 | 120 | 300)),
         _ => false,
     };

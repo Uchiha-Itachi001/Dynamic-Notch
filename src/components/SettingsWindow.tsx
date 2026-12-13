@@ -19,16 +19,16 @@ import {
   ExternalLink,
   Check,
   Shield,
-  Layers,
-  Shapes,
+  Palette,
 } from "lucide-react";
 import { tauriBridge } from "../services/tauriBridge";
 import { useSystemMetrics } from "../hooks/useSystemMetrics";
 import { COMPANION_DELAY_KEY, COMPANION_DELAYS, parseCompanionDelay, readCompanionDelay } from "../services/companionSettings";
 import { SettingsDropdown } from "./SettingsDropdown";
 import "../styles/settings-window.css";
+import { AppearanceSettings } from "./AppearanceSettings";
 
-type SettingsCategory = "general" | "hover" | "media" | "hardware" | "about";
+type SettingsCategory = "general" | "appearance" | "hover" | "media" | "hardware" | "about";
 
 export function SettingsWindow() {
   const [activeTab, setActiveTab] = useState<SettingsCategory>("general");
@@ -225,6 +225,14 @@ export function SettingsWindow() {
           </button>
 
           <button
+            className={`settings-nav-item ${activeTab === "appearance" ? "settings-nav-item--active" : ""}`}
+            onClick={() => setActiveTab("appearance")}
+          >
+            <div className="settings-icon-squircle gradient-cyan"><Palette size={16} strokeWidth={2.4} /></div>
+            <span className="settings-nav-label">Appearance</span>
+          </button>
+
+          <button
             className={`settings-nav-item ${activeTab === "hover" ? "settings-nav-item--active" : ""}`}
             onClick={() => setActiveTab("hover")}
           >
@@ -279,7 +287,11 @@ export function SettingsWindow() {
       </aside>
 
       {/* ── Right Content Area ──────────────────────────────────── */}
-      <main className="settings-content">
+      <main key={activeTab} className="settings-content">
+        {activeTab === "appearance" && (
+          <AppearanceSettings displayStyle={displayStyle} islandTheme={islandTheme}
+            onStyle={handleChangeDisplayStyle} onTheme={handleChangeIslandTheme} />
+        )}
         {/* ── SECTION: GENERAL ── */}
         {activeTab === "general" && (
           <>
@@ -313,68 +325,6 @@ export function SettingsWindow() {
                         notchStorage.setItem(COMPANION_DELAY_KEY, String(delay));
                         void tauriBridge.broadcastSettingChange("companionDelay", delay);
                       }} />
-                  </div>
-                </div>
-              </div>
-
-              <div className="settings-card">
-                <div className="settings-row">
-                  <div className="settings-row-left">
-                    <div className="settings-icon-squircle gradient-purple">
-                      <Layers size={16} strokeWidth={2.4} />
-                    </div>
-                    <div className="settings-row-info">
-                      <span className="settings-row-title">Form Factor / Display Style</span>
-                      <span className="settings-row-desc">Switch between attached MacBook-style top bezel and floating iPhone Pro Dynamic Island.</span>
-                    </div>
-                  </div>
-                  <div className="settings-row-right">
-                    <div className="settings-segmented">
-                      <button
-                        className={`settings-segmented-btn ${displayStyle === "notch" ? "settings-segmented-btn--active" : ""}`}
-                        onClick={() => handleChangeDisplayStyle("notch")}
-                        type="button"
-                      >
-                        The Notch
-                      </button>
-                      <button
-                        className={`settings-segmented-btn ${displayStyle === "island" ? "settings-segmented-btn--active" : ""}`}
-                        onClick={() => handleChangeDisplayStyle("island")}
-                        type="button"
-                      >
-                        Dynamic Island
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="settings-row">
-                  <div className="settings-row-left">
-                    <div className="settings-icon-squircle gradient-cyan">
-                      <Shapes size={16} strokeWidth={2.4} />
-                    </div>
-                    <div className="settings-row-info">
-                      <span className="settings-row-title">Island Shape</span>
-                      <span className="settings-row-desc">Switch between a rounded capsule pill and a wider squircle pill.</span>
-                    </div>
-                  </div>
-                  <div className="settings-row-right">
-                    <div className="settings-segmented">
-                      <button
-                        className={`settings-segmented-btn ${islandTheme === "ios" ? "settings-segmented-btn--active" : ""}`}
-                        onClick={() => handleChangeIslandTheme("ios")}
-                        type="button"
-                      >
-                        Capsule
-                      </button>
-                      <button
-                        className={`settings-segmented-btn ${islandTheme === "oneui" ? "settings-segmented-btn--active" : ""}`}
-                        onClick={() => handleChangeIslandTheme("oneui")}
-                        type="button"
-                      >
-                        Squircle
-                      </button>
-                    </div>
                   </div>
                 </div>
               </div>

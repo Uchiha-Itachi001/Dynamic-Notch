@@ -869,6 +869,10 @@ mod transport_tests {
         next.position_ms = Some(6_000);
         assert!(!changed(&previous, &next));
 
+        next.position_ms = Some(6_180);
+        assert!(changed(&previous, &next));
+        next.position_ms = Some(6_000);
+
         next.fallback_art_base64 = Some("data:image/png;base64,app".to_owned().into());
         assert!(changed(&previous, &next));
         let with_fallback = next.clone();
@@ -1329,6 +1333,8 @@ fn changed(previous: &MediaSessionInfo, next: &MediaSessionInfo) -> bool {
     let elapsed = next.sampled_at_ms.saturating_sub(previous.sampled_at_ms);
     let predicted = previous.position_ms.unwrap_or(0) as f64
         + if previous.is_playing { elapsed as f64 * previous.playback_rate } else { 0.0 };
+    // Native timelines can correct within a word. Window-title players expose whole-second labels.
+    let tolerance_ms = if !next.is_playing { 0.0 } else if next.session_id.starts_with("window:") { 1250.0 } else { 16.0 };
     previous.session_id != next.session_id || previous.is_playing != next.is_playing
         || previous.title != next.title || previous.artist != next.artist
         || previous.album_title != next.album_title
@@ -1338,7 +1344,7 @@ fn changed(previous: &MediaSessionInfo, next: &MediaSessionInfo) -> bool {
         || previous.position_ms.is_some() != next.position_ms.is_some()
         || previous.can_seek != next.can_seek || previous.can_toggle_play_pause != next.can_toggle_play_pause
         || previous.playback_state_known != next.playback_state_known
-        || next.position_ms.is_some_and(|pos| (pos as f64 - predicted).abs() > if next.is_playing { 1250.0 } else { 0.0 })
+        || next.position_ms.is_some_and(|pos| (pos as f64 - predicted).abs() > tolerance_ms)
 }
 
 pub fn start_watcher(app: tauri::AppHandle) {

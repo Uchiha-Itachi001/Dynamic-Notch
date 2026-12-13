@@ -16,11 +16,11 @@ export function isNotchStatusTransition(from: string, to: string) {
 
 // Ignore the panel's reveal offset. The copy is anchored to the same center
 // line independently, directly inside the resizing notch silhouette.
-function statusBounds(element: HTMLElement, panel: HTMLElement): Bounds {
+function statusBounds(element: HTMLElement, panel: HTMLElement, zoom: number): Bounds {
   const rect = element.getBoundingClientRect();
   const parent = panel.getBoundingClientRect();
-  return { x: rect.left - parent.left - parent.width / 2, y: rect.top - parent.top + panel.offsetTop,
-    width: rect.width, height: rect.height };
+  return { x: (rect.left - parent.left - parent.width / 2) / zoom, y: (rect.top - parent.top) / zoom + panel.offsetTop,
+    width: rect.width / zoom, height: rect.height / zoom };
 }
 
 export function useNotchStatusMotion(
@@ -48,9 +48,12 @@ export function useNotchStatusMotion(
     // Continue from the on-screen position when the notch reverses mid-flight.
     const visibleBounds = new Map<Part, Bounds>();
     const anchor = layer.getBoundingClientRect();
+    const wrapper = layer.closest(".notch-continuous");
+    const zoom = wrapper ? new DOMMatrixReadOnly(getComputedStyle(wrapper).transform).a : 1;
     for (const [part, copy] of running.current?.copies ?? []) {
       const rect = copy.getBoundingClientRect();
-      visibleBounds.set(part, { x: rect.left - anchor.left, y: rect.top - anchor.top, width: rect.width, height: rect.height });
+      visibleBounds.set(part, { x: (rect.left - anchor.left) / zoom, y: (rect.top - anchor.top) / zoom,
+        width: rect.width / zoom, height: rect.height / zoom });
     }
     running.current?.finish();
 
@@ -60,7 +63,7 @@ export function useNotchStatusMotion(
     // CSS shortens a transition when its direction reverses before completion.
     const duration = resize?.effect?.getComputedTiming().activeDuration
       ?? Number(timing.getPropertyValue("--notch-status-motion-ms"));
-    const easing = timing.getPropertyValue("--surface-ease").trim();
+    const easing = timing.getPropertyValue("--surface-spring").trim();
     const copies = new Map<Part, HTMLElement>();
     const motions: { animation: Animation; source: HTMLElement; destination: HTMLElement }[] = [];
     for (const part of parts) {
@@ -68,8 +71,8 @@ export function useNotchStatusMotion(
       const source = outgoing.querySelector<HTMLElement>(selector);
       const destination = current.querySelector<HTMLElement>(selector);
       if (!source || !destination) continue;
-      const start = visibleBounds.get(part) ?? statusBounds(source, outgoing);
-      const end = statusBounds(destination, current);
+      const start = visibleBounds.get(part) ?? statusBounds(source, outgoing, zoom);
+      const end = statusBounds(destination, current, zoom);
       if (!start.width || !start.height || !end.width || !end.height) continue;
 
       const copy = destination.cloneNode(true) as HTMLElement;

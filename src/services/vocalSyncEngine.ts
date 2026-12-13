@@ -1,4 +1,4 @@
-import type { LyricWord } from "./lyricsParser.ts";
+import { findActiveLyricIndex, type LyricWord } from "./lyricsParser.ts";
 
 export type WordVisualState = "past" | "active" | "upcoming";
 
@@ -7,6 +7,7 @@ export interface VocalSyncInput {
   lineKey: string;
   words: readonly LyricWord[];
   hasExplicitWordTimings: boolean;
+  lineEndSec?: number;
   posSec: number;
   nowMs: number;
   isPlaying: boolean;
@@ -14,6 +15,7 @@ export interface VocalSyncInput {
 }
 
 export interface VocalSyncFrame {
+  completedWordCount: number;
   activeWordIndex: number;
   activeWordProgress: number;
   vocalActive: boolean;
@@ -38,13 +40,8 @@ export function applyVocalFrameToWordNodes(
   for (let i = 0; i < count; i += 1) {
     const node = nodes[i];
     if (!node) continue;
-    const wordState: WordVisualState = frame.activeWordIndex < 0
-      ? "upcoming"
-      : i < frame.activeWordIndex
-        ? "past"
-        : i === frame.activeWordIndex
-          ? "active"
-          : "upcoming";
+    const wordState: WordVisualState = i < frame.completedWordCount ? "past"
+      : i === frame.activeWordIndex ? "active" : "upcoming";
     const clamped = wordState === "past" ? 1 : wordState === "upcoming" ? 0 : frame.activeWordProgress;
     const nextValue = clamped <= 0 ? "0" : clamped >= 1 ? "1" : clamped.toFixed(3);
     if (node.style.getPropertyValue("--word-p") !== nextValue) {
@@ -75,28 +72,11 @@ function expAlpha(dtSec: number, tauSec: number): number {
 }
 
 function resolveClockCursor(words: readonly LyricWord[], posSec: number): number {
-  const count = words.length;
-  if (count === 0) return 0;
-  if (posSec <= words[0].timeSec) return 0;
-  const lastEnd = words[count - 1].endSec;
-  if (posSec > lastEnd + SOLO_RELAX_SEC) return count;
-
-  for (let i = 0; i < count; i += 1) {
-    const word = words[i];
-    if (posSec < word.timeSec) {
-      return i;
-    }
-    const span = Math.max(0.08, word.endSec - word.timeSec);
-    if (posSec <= word.endSec || i === count - 1) {
-      const progress = clamp((posSec - word.timeSec) / span, 0, 1);
-      return i === count - 1 ? count - 1 + Math.min(0.999, progress) : i + progress;
-    }
-    // Between word[i].endSec and word[i + 1].timeSec (e.g. Enhanced LRC gap): hold at end of word[i].
-    if (posSec < words[i + 1].timeSec) {
-      return i + 0.999;
-    }
-  }
-  return count - 0.001;
+  const index = findActiveLyricIndex(words, posSec);
+  if (index < 0) return 0;
+  const { timeSec, endSec } = words[index];
+  if (posSec >= endSec) return index + 1;
+  return index + (posSec - timeSec) / (endSec - timeSec);
 }
 
 function writeFrame(
@@ -106,27 +86,23 @@ function writeFrame(
   vocalActive: boolean,
   usingAudioSync: boolean,
 ): VocalSyncFrame {
-  if (wordsCount <= 0) {
-    out.activeWordIndex = -1;
-    out.activeWordProgress = 0;
-    out.vocalActive = vocalActive;
-    out.usingAudioSync = usingAudioSync;
-    return out;
-  }
-  if (cursor >= wordsCount) {
-    out.activeWordIndex = wordsCount;
-    out.activeWordProgress = 1;
-    out.vocalActive = vocalActive;
-    out.usingAudioSync = usingAudioSync;
-    return out;
-  }
-  const clamped = clamp(cursor, 0, wordsCount - 0.0001);
-  const index = Math.floor(clamped);
-  const progress = clamp(clamped - index, 0, 1);
-  out.activeWordIndex = index;
-  out.activeWordProgress = progress >= 0.994 ? 1 : progress;
+  const index = Math.floor(clamp(cursor, 0, wordsCount));
+  out.completedWordCount = index;
+  out.activeWordIndex = index < wordsCount ? index : -1;
+  out.activeWordProgress = index < wordsCount ? cursor - index : 0;
   out.vocalActive = vocalActive;
   out.usingAudioSync = usingAudioSync;
+  return out;
+}
+
+export function evaluateTimedWords(
+  words: readonly LyricWord[], posSec: number, lineEndSec: number, out: VocalSyncFrame,
+): VocalSyncFrame {
+  const cursor = posSec >= lineEndSec ? words.length : resolveClockCursor(words, posSec);
+  writeFrame(out, words.length, cursor, false, false);
+  if (out.activeWordIndex >= 0 && posSec < words[out.activeWordIndex].timeSec) {
+    out.activeWordIndex = -1;
+  }
   return out;
 }
 
@@ -252,6 +228,7 @@ export class VocalSyncEngine {
 
   evaluateLine(input: VocalSyncInput): VocalSyncFrame {
     return this.evaluateLineInto(input, {
+      completedWordCount: 0,
       activeWordIndex: -1,
       activeWordProgress: 0,
       vocalActive: false,
@@ -268,6 +245,9 @@ export class VocalSyncEngine {
     if (count === 0) {
       return writeFrame(out, 0, 0, false, false);
     }
+    if (input.lineEndSec !== undefined && posSec >= input.lineEndSec) {
+      return writeFrame(out, count, count, false, false);
+    }
 
     // Synchronous track reset prevents stale audio peaks from bleeding into frame 1 of a new song.
     if (trackKey !== undefined && trackKey !== this.activeTrackKey) {
@@ -276,7 +256,8 @@ export class VocalSyncEngine {
       this.resetLine();
     }
 
-    const stabilizedPos = this.stabilizePosition(lineKey, posSec, isPlaying);
+    const clockDriven = hasExplicitWordTimings || !audioEnabled;
+    const stabilizedPos = clockDriven ? posSec : this.stabilizePosition(lineKey, posSec, isPlaying);
 
     // Preserve pause duration across live-audio freshness and prevent spurious pause-induced onset snaps.
     if (this.wasPlaying && !isPlaying) {
@@ -304,21 +285,22 @@ export class VocalSyncEngine {
     }
     this.wasPlaying = isPlaying;
 
+    if (clockDriven) {
+      this.syncLineAnchor(lineKey, words, posSec);
+      return this.clockFrame(words, posSec, out);
+    }
+
     const lineChanged = this.lineKey !== lineKey;
     const jumped = Math.abs(stabilizedPos - this.lastPosSec) > SEEK_JUMP_THRESHOLD_SEC
       || stabilizedPos < this.lastPosSec - 0.15;
-
-    if (hasExplicitWordTimings || !audioEnabled) {
-      this.syncLineAnchor(lineKey, words, stabilizedPos);
-      return writeFrame(out, count, this.cursor, this.vocalActive, false);
-    }
 
     const pausedFresh = !isPlaying && this.pausedAtMs > 0
       ? this.isLiveAudioFresh(this.pausedAtMs)
       : this.isLiveAudioFresh(nowMs);
 
-    if (lineChanged || jumped) {
+    if (lineChanged || jumped || !pausedFresh) {
       this.syncLineAnchor(lineKey, words, stabilizedPos);
+      if (!pausedFresh) return this.clockFrame(words, stabilizedPos, out);
       return writeFrame(out, count, this.cursor, this.vocalActive, pausedFresh);
     }
 
@@ -326,11 +308,6 @@ export class VocalSyncEngine {
     if (!isPlaying) {
       this.lastPosSec = stabilizedPos;
       return writeFrame(out, count, this.cursor, this.vocalActive, pausedFresh);
-    }
-
-    if (!this.isLiveAudioFresh(nowMs)) {
-      this.syncLineAnchor(lineKey, words, stabilizedPos);
-      return writeFrame(out, count, this.cursor, this.vocalActive, false);
     }
 
     // audio_levels.rs emits [0.; 6] only once on digital silence entry; extrapolate decay if packets stop.
@@ -376,12 +353,13 @@ export class VocalSyncEngine {
       this.onsetPending = false;
       this.wordHadVocalSec += dtSec;
       const minWordProgress = word.text.length >= 6 ? 0.48 : 0.3;
+      const earlyInLongWord = word.text.length >= 6 && wordP < minWordProgress;
       const onsetConfirmed = onsetFired
-        && this.dipDurationSec >= 0.055
+        && this.dipDurationSec >= (earlyInLongWord ? 0.1 : 0.055)
         && this.wordHadVocalSec >= 0.06
         && (this.wordHadVocalSec >= 0.08 || wordP >= minWordProgress);
       const deepDipConfirmed = !onsetFired
-        && this.deepDipDurationSec >= 0.085
+        && this.deepDipDurationSec >= (earlyInLongWord ? 0.1 : 0.085)
         && this.wordHadVocalSec >= 0.08
         && wordP >= minWordProgress * 0.6;
       if (
@@ -455,8 +433,6 @@ export class VocalSyncEngine {
     }
 
     // Vocal gap/silence regime: hold focus on the current word while respecting hard line catch-up bounds.
-    this.dipDurationSec += dtSec;
-    this.deepDipDurationSec += dtSec;
     const remWordsAfterCurrent = count - 1 - w;
     const minNeeded = remWordsAfterCurrent * MIN_WORD_TAIL_SEC + (wordP < 0.85 ? (1 - wordP) * 0.1 : 0);
     const mustAdvanceBy = lineEndSec - minNeeded;
@@ -483,6 +459,12 @@ export class VocalSyncEngine {
       this.cursor = Math.min(w + 0.995, this.cursor + dtSec * tailRate);
     }
     return writeFrame(out, count, this.cursor, false, true);
+  }
+
+  private clockFrame(words: readonly LyricWord[], posSec: number, out: VocalSyncFrame): VocalSyncFrame {
+    evaluateTimedWords(words, posSec, Infinity, out);
+    out.vocalActive = this.vocalActive;
+    return out;
   }
 
   private advanceSilenceDecay(nowMs: number): void {

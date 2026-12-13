@@ -32,6 +32,7 @@ const FAILURE_CACHE_TTL_MS = 2 * 60 * 1000;
 
 const memoryCache = new Map<string, LyricsTrackResult>();
 const restoredCache = new Map<string, LyricsTrackResult>();
+const legacyLineFallbacks = new Map<string, LyricsTrackResult>();
 const failedRequestsUntil = new Map<string, number>();
 const inFlightRequests = new Map<string, { promise: Promise<LyricsLookupResponse>; signal?: AbortSignal }>();
 
@@ -62,8 +63,8 @@ function isValidLyricsResult(value: unknown): value is LyricsTrackResult {
 function persistLyrics(key: string, lyrics: LyricsTrackResult): void {
   try {
     const raw = notchStorage.getItem(STORAGE_KEY);
-    const data: Record<string, { lyrics: LyricsTrackResult; time: number }> = raw ? JSON.parse(raw) : {};
-    data[key] = { lyrics, time: Date.now() };
+    const data: Record<string, { lyrics: LyricsTrackResult; time: number; verifiedWordCues?: boolean }> = raw ? JSON.parse(raw) : {};
+    data[key] = { lyrics, time: Date.now(), verifiedWordCues: true };
     const entries = Object.entries(data)
       .filter(([, item]) => item && Number.isFinite(item.time) && isValidLyricsResult(item.lyrics))
       .sort((a, b) => b[1].time - a[1].time)
@@ -78,7 +79,7 @@ function restorePersistedCache(): void {
   try {
     const raw = notchStorage.getItem(STORAGE_KEY);
     if (!raw) return;
-    const parsed = JSON.parse(raw) as Record<string, { lyrics?: unknown; time?: unknown }>;
+    const parsed = JSON.parse(raw) as Record<string, { lyrics?: unknown; time?: unknown; verifiedWordCues?: boolean }>;
     const now = Date.now();
     for (const [key, item] of Object.entries(parsed)) {
       if (
@@ -88,6 +89,15 @@ function restorePersistedCache(): void {
         && now - item.time < STORAGE_TTL_MS
         && isValidLyricsResult(item.lyrics)
       ) {
+        // Older caches also stored interpolated words. Keep their lines available until a fresh lookup.
+        if (item.verifiedWordCues !== true && item.lyrics.syncedLines.some((line) => line.words?.length)) {
+          legacyLineFallbacks.set(key, {
+            ...item.lyrics,
+            syncedLines: item.lyrics.syncedLines.map(({ words: _words, ...line }) => line),
+          });
+          trimMap(legacyLineFallbacks, MAX_PERSISTED_ENTRIES);
+          continue;
+        }
         restoredCache.set(key, item.lyrics);
         trimMap(restoredCache, MAX_PERSISTED_ENTRIES);
       }
@@ -104,6 +114,7 @@ function cacheLyrics(key: string, lyrics: LyricsTrackResult): void {
   memoryCache.set(key, lyrics);
   trimMap(memoryCache, MAX_MEM_CACHE);
   restoredCache.delete(key);
+  legacyLineFallbacks.delete(key);
   persistLyrics(key, lyrics);
 }
 
@@ -196,7 +207,8 @@ async function queryYtmFallback(
 
   const syncedLines = (payload.synced_lines ?? [])
     .filter((line) => Number.isFinite(line.time_sec) && line.text.trim().length > 0)
-    .map((line) => ({ timeSec: line.time_sec, text: line.text.trim() }));
+    .map((line) => ({ timeSec: line.time_sec, endSec: line.end_sec ?? undefined, text: line.text.trim() }))
+    .sort((a, b) => a.timeSec - b.timeSec);
   const plainLines = parsePlainLyrics(payload.plain_lyrics ?? "");
 
   if (syncedLines.length === 0 && plainLines.length === 0) return null;
@@ -269,6 +281,7 @@ export const lyricsService = {
       restoredCache.delete(key);
       return restored;
     }
+    if (typeof navigator !== "undefined" && !navigator.onLine) return legacyLineFallbacks.get(key) ?? null;
     return null;
   },
 
@@ -399,6 +412,12 @@ export const lyricsService = {
         if (synced) return { status: "found", lyrics: synced };
       }
 
+      const cachedLines = legacyLineFallbacks.get(key);
+      if (cachedLines) {
+        memoryCache.set(key, cachedLines);
+        trimMap(memoryCache, MAX_MEM_CACHE);
+        return { status: "found", lyrics: cachedLines };
+      }
       if (fallbackResult) {
         cacheLyrics(key, fallbackResult);
         failedRequestsUntil.delete(key);

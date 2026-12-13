@@ -178,6 +178,7 @@ test("VocalSyncEngine catch-up bound ensures words finish before next line even 
     audioEnabled: true,
   });
 
+  let lastSungFrame = null;
   let finalFrame = null;
   for (let ms = 10030; ms <= 13650; ms += 30) {
     engine.ingestBands(SILENT_BANDS, ms);
@@ -190,11 +191,13 @@ test("VocalSyncEngine catch-up bound ensures words finish before next line even 
       isPlaying: true,
       audioEnabled: true,
     });
+    if (ms / 1000 < words.at(-1).endSec) lastSungFrame = finalFrame;
   }
 
-  assert.ok(finalFrame);
-  assert.equal(finalFrame.activeWordIndex, 3, "expected safety catch-up to reach final word before line end");
-  assert.ok(finalFrame.activeWordProgress > 0.7, `expected final word near completion, got ${finalFrame.activeWordProgress}`);
+  assert.equal(lastSungFrame.activeWordIndex, 3);
+  assert.ok(lastSungFrame.activeWordProgress > 0.7);
+  assert.equal(finalFrame.completedWordCount, words.length);
+  assert.equal(finalFrame.activeWordIndex, -1);
 });
 
 test("VocalSyncEngine respects explicit Enhanced LRC word timings and seek jumps cleanly", () => {
@@ -409,7 +412,7 @@ test("VocalSyncEngine ignores 60ms mid-word dips and recovers cleanly after stal
   let indexAfterMicroDip = -1;
   for (let ms = 10000; ms <= 10700; ms += 30) {
     const s = ms / 1000;
-    const microDip = ms === 10500 || ms === 10530;
+    const microDip = s >= 10.5 && s < 10.56;
     engine.ingestBands(microDip ? BASS_ONLY_BANDS : VOCAL_BANDS, ms);
     const frame = engine.evaluateLine({
       lineKey: "micro__0",
@@ -467,6 +470,7 @@ test("applyVocalFrameToWordNodes writes --word-p and data-word-state accurately 
   const nodes = [makeNode(), makeNode(), makeNode(), makeNode()];
 
   applyVocalFrameToWordNodes(nodes, nodes.length, {
+    completedWordCount: 1,
     activeWordIndex: 1,
     activeWordProgress: 0.625,
     vocalActive: false,
@@ -481,6 +485,34 @@ test("applyVocalFrameToWordNodes writes --word-p and data-word-state accurately 
   assert.equal(nodes[2].style.getPropertyValue("--word-p"), "0");
   assert.equal(nodes[3].dataset.wordState, "upcoming");
   assert.equal(nodes[3].style.getPropertyValue("--word-p"), "0");
+
+  applyVocalFrameToWordNodes(nodes, nodes.length, {
+    completedWordCount: 2, activeWordIndex: -1, activeWordProgress: 0, vocalActive: false, usingAudioSync: false,
+  });
+  assert.deepEqual(nodes.map((node) => node.dataset.wordState), ["past", "past", "upcoming", "upcoming"]);
+});
+
+test("word cues activate at their start, release at their end and follow small seeks", () => {
+  const words = [
+    { text: "Hello", timeSec: 10.1, endSec: 10.6 },
+    { text: "my", timeSec: 10.75, endSec: 10.79 },
+    { text: "friend", timeSec: 10.79, endSec: 11.25 },
+  ];
+  const engine = new VocalSyncEngine();
+  let nowMs = 1000;
+  for (const [posSec, index, completed, progress] of [
+    [10.099, -1, 0, 0], [10.1, 0, 0, 0], [10.35, 0, 0, 0.5],
+    [10.6, -1, 1, 0], [10.749, -1, 1, 0], [10.75, 1, 1, 0], [10.77, 1, 1, 0.5],
+    [10.79, 2, 2, 0], [10.74, -1, 1, 0], [11.25, -1, 3, 0], [11.22, 2, 2, 0.935],
+  ]) {
+    nowMs += 16;
+    engine.ingestBands(VOCAL_BANDS, nowMs);
+    const frame = engine.evaluateLine({ lineKey: "song", words, hasExplicitWordTimings: true,
+      posSec, nowMs, isPlaying: true, audioEnabled: true });
+    assert.equal(frame.activeWordIndex, index, String(posSec));
+    assert.equal(frame.completedWordCount, completed);
+    assert.ok(Math.abs(frame.activeWordProgress - progress) < 0.001);
+  }
 });
 
 test("VocalSyncEngine preserves vocal-held word across pause/resume and prevents mid-line lead-in skip", () => {

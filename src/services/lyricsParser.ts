@@ -8,6 +8,7 @@ export interface LyricWord {
 
 export interface LyricLine {
   timeSec: number;
+  endSec?: number;
   text: string;
   words?: LyricWord[];
 }
@@ -54,17 +55,30 @@ function parseTimestampMatch(minStr: string, secStr: string, fracStr: string | u
   return roundMs(minutes * 60 + seconds + frac - offsetSec);
 }
 
-function parseEnhancedWords(body: string, offsetSec: number): LyricWord[] | undefined {
+function distributeWords(tokens: string[], start: number, end: number): LyricWord[] {
+  // Bound the weights so short words remain readable in spans without individual cues.
+  const weights = tokens.map((token) => 1 + 0.16 * Math.min(7, token.replace(/[^\p{L}\p{N}]/gu, "").length));
+  const total = weights.reduce((sum, weight) => sum + weight, 0);
+  let cursor = start;
+  return tokens.map((text, i) => {
+    const timeSec = roundMs(cursor);
+    cursor += (end - start) * weights[i] / total;
+    return { timeSec, endSec: roundMs(cursor), text };
+  });
+}
+
+function parseEnhancedWords(body: string, lineStart: number, offsetSec: number): LyricWord[] | undefined {
   ENHANCED_WORD_PATTERN.lastIndex = 0;
-  const matches: Array<{ index: number; end: number; timeSec: number }> = [];
+  const matches = [{ index: 0, end: 0, timeSec: lineStart }];
   let match: RegExpExecArray | null;
   while ((match = ENHANCED_WORD_PATTERN.exec(body)) !== null) {
     const timeSec = parseTimestampMatch(match[1], match[2], match[3], offsetSec);
     if (timeSec !== null) {
+      if (matches.length > 1 && timeSec < matches[matches.length - 1].timeSec) return undefined;
       matches.push({ index: match.index, end: match.index + match[0].length, timeSec });
     }
   }
-  if (matches.length === 0) return undefined;
+  if (matches.length === 1) return undefined;
 
   const words: LyricWord[] = [];
   for (let i = 0; i < matches.length; i += 1) {
@@ -72,36 +86,25 @@ function parseEnhancedWords(body: string, offsetSec: number): LyricWord[] | unde
     const stop = i + 1 < matches.length ? matches[i + 1].index : body.length;
     const chunk = body.slice(start, stop).trim();
     if (!chunk) continue;
-    for (const token of chunk.split(/\s+/)) {
-      if (!token) continue;
-      words.push({
-        timeSec: matches[i].timeSec,
-        endSec: matches[i].timeSec + 0.6,
-        text: token,
-      });
-    }
+    // A timestamp shared by several words is a phrase cue, not a word onset.
+    if (/\s/.test(chunk)) return undefined;
+    const timeSec = matches[i].timeSec;
+    const endSec = matches[i + 1]?.timeSec ?? roundMs(timeSec + 0.6);
+    if (endSec <= timeSec) return undefined;
+    words.push({ text: chunk, timeSec, endSec });
   }
   if (words.length === 0) return undefined;
-  for (let i = 0; i < words.length - 1; i += 1) {
-    words[i].endSec = Math.max(words[i].timeSec + 0.08, words[i + 1].timeSec);
-  }
-  words[words.length - 1].endSec = roundMs(words[words.length - 1].timeSec + 0.6);
   return words;
 }
 
 export function parseLrc(raw: string): LyricLine[] {
   if (!raw || !raw.trim()) return [];
-  let offsetSec = 0;
+  const rawLines = raw.split(/\r?\n/);
+  const offsetLine = rawLines.find((line) => LRC_OFFSET_PATTERN.test(line));
+  const offsetSec = Number(offsetLine?.match(LRC_OFFSET_PATTERN)?.[1] ?? 0) / 1000;
   const parsed: LyricLine[] = [];
 
-  for (const rawLine of raw.split(/\r?\n/)) {
-    const offsetMatch = rawLine.match(LRC_OFFSET_PATTERN);
-    if (offsetMatch) {
-      const offsetMs = Number(offsetMatch[1]);
-      if (Number.isFinite(offsetMs)) offsetSec = offsetMs / 1000;
-      continue;
-    }
-
+  for (const rawLine of rawLines) {
     const timestamps: number[] = [];
     LRC_TAG_PATTERN.lastIndex = 0;
     let match: RegExpExecArray | null;
@@ -112,12 +115,16 @@ export function parseLrc(raw: string): LyricLine[] {
 
     if (timestamps.length === 0) continue;
     const body = rawLine.replace(LRC_TAG_PATTERN, "").trim();
-    const words = timestamps.length === 1 ? parseEnhancedWords(body, offsetSec) : undefined;
+    const words = parseEnhancedWords(body, timestamps[0], offsetSec);
     const text = body.replace(ENHANCED_WORD_PATTERN, "").replace(/\s{2,}/g, " ").trim();
     if (!text) continue;
 
     for (const timeSec of timestamps) {
-      parsed.push(words ? { timeSec, text, words } : { timeSec, text });
+      const shift = timeSec - timestamps[0];
+      const lineWords = shift === 0 ? words : words?.map((word) => ({
+        ...word, timeSec: roundMs(word.timeSec + shift), endSec: roundMs(word.endSec + shift),
+      }));
+      parsed.push(lineWords ? { timeSec, text, words: lineWords } : { timeSec, text });
     }
   }
 
@@ -139,10 +146,14 @@ export function resolveLineWordTimings(
 
   const tStart = line.timeSec;
   const hasNext = lineIndex + 1 < lines.length;
+  if (line.endSec !== undefined && Number.isFinite(line.endSec) && line.endSec > tStart) {
+    const end = Math.min(line.endSec, lines[lineIndex + 1]?.timeSec ?? Infinity);
+    return distributeWords(tokens, tStart, end);
+  }
   const rawGap = hasNext
-    ? Math.max(0.4, lines[lineIndex + 1].timeSec - tStart)
+    ? Math.max(0, lines[lineIndex + 1].timeSec - tStart)
     : trackDurationSec && trackDurationSec > tStart
-      ? Math.min(8, Math.max(1.2, trackDurationSec - tStart))
+      ? Math.min(8, trackDurationSec - tStart)
       : Math.max(1.5, tokens.length * 0.45);
 
   // Only cap genuine long instrumental breaks (>6.5s); normal lines fill their natural bar smoothly.
@@ -152,26 +163,7 @@ export function resolveLineWordTimings(
     ? (rawGap > soloThreshold ? Math.min(rawGap * 0.92, soloCap) : rawGap * 0.92)
     : Math.min(rawGap, Math.max(1.8, tokens.length * 0.5));
 
-  // Keep weights tightly bounded so short words do not flash past and long words do not stall.
-  const weights = tokens.map((token) => {
-    const coreLen = token.replace(/[^\p{L}\p{N}]/gu, "").length;
-    return 1 + 0.16 * Math.min(7, coreLen);
-  });
-  const totalWeight = weights.reduce((sum, w) => sum + w, 0) || tokens.length;
-
-  const words: LyricWord[] = [];
-  let cursor = tStart;
-  for (let i = 0; i < tokens.length; i += 1) {
-    const slice = (weights[i] / totalWeight) * vocalSpan;
-    const end = i === tokens.length - 1 ? tStart + vocalSpan : cursor + slice;
-    words.push({
-      timeSec: roundMs(cursor),
-      endSec: roundMs(Math.max(cursor + 0.08, end)),
-      text: tokens[i],
-    });
-    cursor = end;
-  }
-  return words;
+  return distributeWords(tokens, tStart, tStart + vocalSpan);
 }
 
 export function parsePlainLyrics(raw: string): string[] {
@@ -344,7 +336,9 @@ export function selectBestLyricsMatch(
     if (!parsed) continue;
     const score = scoreLyricsCandidate(candidate, parsed, title, artist, durationSec);
     if (score < 5) continue;
-    if (!best || score > best.score) {
+    const preferWordCues = best && score === best.score && parsed.syncedLines.some((line) => line.words?.length)
+      && !best.result.syncedLines.some((line) => line.words?.length);
+    if (!best || score > best.score || preferWordCues) {
       best = { result: parsed, score };
     }
   }

@@ -244,7 +244,84 @@ async function openToolsFromHome(page) {
   await verifyPageSlide(page, ".notch-focus-card", nextPage);
 }
 
+async function testAppearance() {
+  const prefs = await setup({ settings: true });
+  const settings = prefs.page;
+  await settings.setViewportSize({ width: 840, height: 580 });
+  const click = name => settings.getByRole("button", { name, exact: true }).click();
+  await click("Appearance");
+  await click("Squircle");
+  await click("Right");
+  await click("Show clock");
+  await settings.getByText("9:41 AM").waitFor();
+  await settings.getByRole("slider", { name: "Size" }).press("End");
+  await settings.getByRole("slider", { name: "Background opacity" }).press("Home");
+  await settings.getByRole("slider", { name: "Corner roundness" }).press("Home");
+  const custom = { position: "right", size: 125, opacity: 65, corners: 35 };
+  const preview = settings.locator(".appearance-sample");
+  await settings.waitForFunction(() => document.querySelector(".appearance-sample").getBoundingClientRect().width === 170);
+  assert.equal(await preview.evaluate(el => getComputedStyle(el).backgroundColor), "rgba(0, 0, 0, 0.65)");
+  const event = await settings.evaluate(() => window.__settingsCommands.filter(c => c.args.key === "appearance").at(-1).args);
+  assert.deepEqual(event.value, custom);
+  await click("General");
+  await settings.reload();
+  await click("Appearance");
+  assert.equal(await settings.getByRole("slider", { name: "Size" }).inputValue(), "125");
+  assert.equal(await settings.getByRole("button", { name: "Squircle" }).getAttribute("aria-pressed"), "true");
+  await click("Reset appearance");
+  await click("General");
+  const saved = await settings.evaluate(() => JSON.parse(localStorage.getItem("mock-native-data")));
+  assert.equal(saved.notch_island_theme, "ios");
+  assert.deepEqual(JSON.parse(saved.notch_appearance_v1), { size: 100, opacity: 100, corners: 100, position: "center" });
+  assert.deepEqual(prefs.errors, []);
+  await prefs.context.close();
+
+  for (const style of ["notch", "island"]) {
+    const { page, context, errors } = await setup({ style, media: true, mediaTitle: "Afterglow", scale: 1.5 });
+    const shell = page.locator(".notch-surface");
+    const dots = page.locator(".notch-page-dots");
+    const small = style === "notch" ? 136 : 148;
+    assert.equal((await bounds(page)).width, small);
+    await shell.hover();
+    assert.equal(await dots.count(), 0, "hover must leave the compact pill free of page dots");
+    await page.evaluate(() => window.__emit("media-session-updated", {
+      session_id: "test-player", title: "A much longer song title with a different length",
+      artist: "Test Artist", is_playing: true, current_sec: 90, duration_sec: 240,
+      album_art_base64: document.querySelector(".notch-card-art img").src,
+    }));
+    await page.waitForFunction(width => document.querySelector(".notch-surface").getBoundingClientRect().width === width,
+      style === "notch" ? 184 : 196);
+    await page.evaluate(update => window.__emit("notch-settings-updated", update), event);
+    await page.waitForFunction(() => window.__regions.at(-1).regions[0].x > 710);
+    await page.waitForTimeout(360);
+    const rect = await bounds(page);
+    const region = await page.evaluate(() => window.__regions.at(-1).regions[0]);
+    assert.equal(rect.width, (style === "notch" ? 184 : 196) * 1.25);
+    assert.equal(region.width, rect.width);
+    assert.equal(region.x, rect.x);
+    assert.equal(region.bottomRadius, style === "notch" ? 7 : 7.44);
+    assert.equal(region.earSize, style === "notch" ? 10 : 0);
+    assert.equal(await shell.evaluate(el => getComputedStyle(el).backgroundColor), "rgba(0, 0, 0, 0.65)");
+    await shell.dispatchEvent("wheel", { deltaX: 75, bubbles: true });
+    await page.locator(".notch-surface.dynamic-notch--compact").waitFor();
+    assert.equal(await dots.count(), 0, "swiping should change pages without showing dots");
+    await shell.click();
+    await page.locator(".notch-dashboard").waitFor();
+    await page.waitForTimeout(550);
+    assert.equal(await dots.count(), 0, "the expanded card must also stay free of dots");
+    const dashboard = await bounds(page);
+    assert.equal(dashboard.width, 505);
+    assert.equal(dashboard.x + dashboard.width / 2, rect.x + rect.width / 2);
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => document.querySelector(".notch-surface").getBoundingClientRect().width === 170);
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+  console.log("Appearance preview, persistence, reset, adaptive width, unobstructed swipes and scaled hit regions passed");
+}
+
 async function testNotchInteractions() {
+  await testAppearance();
   for (const style of ["notch", "island"]) {
     const toolsPage = await setup({ style, media: style === "island", mediaBg: "tint" });
     const p = toolsPage.page;
@@ -428,10 +505,12 @@ async function testNotchInteractions() {
   const apply = async (name) => settingsPage.getByRole("button", { name, exact: true }).click();
   const selected = async (name) => assert.match(
     await settingsPage.getByRole("button", { name, exact: true }).getAttribute("class"), /--active/);
+  await apply("Appearance");
   await apply("The Notch");
   await selected("The Notch");
   await apply("Dynamic Island");
   await selected("Dynamic Island");
+  await apply("General");
   const delay = settingsPage.getByRole("combobox", { name: /Idle companion/ });
   await delay.click();
   const menu = settingsPage.getByRole("listbox", { name: "Idle companion" });
@@ -490,7 +569,7 @@ async function testNotchInteractions() {
   assert.equal(stored.notch_media_background, "plain");
   assert.deepEqual(preferences.errors, []);
   await preferences.context.close();
-  console.log("Settings: all five tabs, preferences, telemetry and native command wiring passed");
+  console.log("Settings: all six tabs, preferences, telemetry and native command wiring passed");
 
   for (const style of ["notch", "island"]) {
     const idle = await setup({ style });
@@ -631,6 +710,7 @@ async function testNotchInteractions() {
     const expanded = await bounds(page);
     assert.equal(expanded.width, 404);
     assert.equal(expanded.height, 208);
+    assert(expansion.some(frame => frame.width > expanded.width + 6), "dashboard should bounce before settling");
     assert(expansion.some((frame) => frame.width > compact.width + 12 && frame.width < expanded.width - 12),
       "the dashboard should expand continuously with its status readout");
     assert.equal(await page.locator(".island-backdrop").count(), 0);
@@ -672,6 +752,7 @@ async function testNotchInteractions() {
     assert((await bounds(page)).width <= 196);
     if (bluetooth) assert.equal(await page.locator("[data-notch-surface]").count(), 2);
     const mediaFrames = await sampleTransition(page, () => page.locator(".notch-surface").click());
+    assert(mediaFrames.some(frame => frame.width > 352), "the player should spring past its 348px resting width");
     assert(mediaFrames.every((frame) => frame.mediaConnected), "media elements must stay mounted during expansion");
     assert(mediaFrames.some((frame) => frame.artWidth > 25 && frame.artWidth < 46), "cover must grow with the surface");
     assert(mediaFrames.some((frame) => frame.titleSize > 11.2 && frame.titleSize < 13.4), "title must resize with the surface");
@@ -734,6 +815,8 @@ async function testNotchInteractions() {
     assert(await page.locator(".dynamic-notch-wrapper--peek-through").count());
     await page.evaluate(() => window.__emit("notch-peek-changed", false));
     const collapseFrames = await sampleTransition(page, () => page.evaluate(() => window.__emit("notch-outside-pointer-down", null)));
+    assert(collapseFrames.some(frame => frame.width < collapseFrames.at(-1).width - 2),
+      "the player should rebound to its compact width on close");
     assert(collapseFrames.every((frame) => frame.mediaConnected), "media elements must stay mounted during collapse");
     assert(collapseFrames.some((frame) => frame.artWidth > 25 && frame.artWidth < 46), "cover must shrink with the surface");
     assert.equal(await page.getByRole("button", { name: "Pause", exact: true }).count(), 0, "collapsed controls must be inaccessible");
@@ -1675,7 +1758,7 @@ try {
               duration: 240,
               instrumental: false,
               plainLyrics: "Opening verse\nHello I am here\nClosing bridge",
-              syncedLyrics: "[00:30.00] Opening verse\n[01:29.00] Hello I am here\n[01:35.00] Closing bridge",
+              syncedLyrics: "[00:30.00] Opening verse\n[01:29.00] Hello I am here\n[01:35.00] <01:35.2>Closing <01:35.5><01:35.7>bridge<01:36.4>",
             }),
           });
         });
@@ -1702,37 +1785,81 @@ try {
         activeSize: active ? parseFloat(getComputedStyle(active).fontSize) : 0,
         activeTransitions: active ? getComputedStyle(active).transitionProperty : "",
         upcomingSize: upcoming ? parseFloat(getComputedStyle(upcoming).fontSize) : 0,
-        words: [...document.querySelectorAll(".notch-lyric-word")].map((el) => ({
-          text: el.textContent,
-          state: el.dataset.wordState,
-          progress: parseFloat(el.style.getPropertyValue("--word-p") || "0"),
-        })),
+        text: active?.textContent,
       };
     });
     assert(lyricSizes.activeSize > lyricSizes.upcomingSize + 1.5,
       `expected active lyric line font size (${lyricSizes.activeSize}) to exceed upcoming (${lyricSizes.upcomingSize})`);
     assert(lyricSizes.activeTransitions.includes("font-size"),
       `expected active line transitionProperty to include font-size, got "${lyricSizes.activeTransitions}"`);
-    assert.deepEqual(lyricSizes.words.map((w) => w.text), ["Hello", "I", "am", "here"]);
-    assert(lyricSizes.words.some((w) => w.state === "active"), "expected an active focused word");
+    assert.equal(lyricSizes.text, "Hello I am here");
+    assert.equal(await page.locator(".notch-lyric-word").count(), 0, "a line timestamp highlights the entire line");
     await page.evaluate(() => {
       window.__emit("audio-output-bands", [0.2, 0.25, 0.45, 0.72, 0.62, 0.25]);
     });
     await page.waitForTimeout(160);
-    const activeWordCount = await page.locator('.notch-lyric-word[data-word-state="active"]').count();
-    assert.equal(activeWordCount, 1, "expected exactly one focused word while singing");
+    assert.equal(await page.locator(".notch-lyric-word").count(), 0, "audio must not create word cues");
     await page.emulateMedia({ reducedMotion: "reduce" });
-    assert.equal(await page.locator('.notch-lyric-word[data-word-state="active"]').count(), 1, "reduced-motion must keep active word focus");
+    assert.equal(await page.locator(".notch-lyric-word").count(), 0, "reduced motion preserves line highlighting");
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await page.getByRole("button", { name: "Closing bridge", exact: true }).click();
     await page.waitForFunction(() => window.__seeks.some((seek) => seek.positionSec === 95));
+    const sampleWords = (positionMs, playing = false) => page.evaluate(({ positionMs, playing }) => {
+      const session = {
+        session_id: "test-player", title: "A very long track title to check the compact player", artist: "Test Artist",
+        is_playing: playing, position_ms: positionMs, duration_sec: 240, current_sec: Math.floor(positionMs / 1000),
+        sampled_at_ms: Date.now(), playback_rate: playing ? 2 : 0, can_seek: true,
+      };
+      window.__mediaSessionOverride = session;
+      window.__emit("media-session-updated", session);
+      return [...document.querySelectorAll(".notch-lyric-word")].map((node) => node.dataset.wordState);
+    }, { positionMs, playing });
+    const wordStates = () => page.locator(".notch-lyric-word").evaluateAll((nodes) => nodes.map((node) => node.dataset.wordState));
+    await page.waitForFunction(() => window.__settledSeeks === 1);
+    await sampleWords(95_000);
+    await page.locator(".notch-lyrics-line--active", { hasText: "Closing bridge" }).waitFor();
+    for (const reducedMotion of ["no-preference", "reduce"]) {
+      await page.emulateMedia({ reducedMotion });
+      for (const [position, expected] of [
+        [95_199, ["upcoming", "upcoming"]], [95_200, ["active", "upcoming"]],
+        [95_500, ["past", "upcoming"]], [95_700, ["past", "active"]],
+        [95_680, ["past", "upcoming"]], [96_400, ["past", "past"]],
+      ]) {
+        await sampleWords(position);
+        assert.deepEqual(await wordStates(), expected, `word states at ${position}ms (${reducedMotion})`);
+      }
+      await sampleWords(95_550, true);
+      await page.locator('.notch-lyric-word[data-word-state="active"]', { hasText: "bridge" }).waitFor({ timeout: 1000 });
+      await page.waitForFunction(() => document.querySelectorAll('.notch-lyric-word[data-word-state="past"]').length === 2,
+        undefined, { timeout: 1500 });
+      assert.deepEqual(await sampleWords(96_100, true), ["past", "active"], "a sub-second player correction reactivates a completed word");
+    }
+    await sampleWords(90_000);
+    await page.locator(".notch-lyrics-line--active", { hasText: "Hello I am here" }).waitFor();
+    assert.equal(await page.locator(".notch-lyric-word").count(), 0, "seeking back restores whole-line highlighting");
     await page.getByRole("button", { name: "Hide lyrics", exact: true }).click();
     await page.waitForTimeout(600);
     const restoredBounds = await bounds(page);
     assert(Math.abs(restoredBounds.width - baseBounds.width) <= 2, `expected notch width to restore, got ${restoredBounds.width} vs ${baseBounds.width}`);
+
+    // An offline cache from an earlier build can contain estimated word timings.
+    await page.evaluate(() => {
+      const saved = JSON.parse(localStorage.getItem("mock-native-data"));
+      const cache = JSON.parse(saved.notch_lyrics_cache_v2);
+      for (const entry of Object.values(cache)) delete entry.verifiedWordCues;
+      saved.notch_lyrics_cache_v2 = JSON.stringify(cache);
+      localStorage.setItem("mock-native-data", JSON.stringify(saved));
+    });
+    await page.addInitScript(() => Object.defineProperty(navigator, "onLine", { get: () => false }));
+    await page.reload();
+    await page.locator(".notch-surface").click();
+    await page.getByRole("button", { name: "Show lyrics", exact: true }).click();
+    await page.getByRole("button", { name: "Closing bridge", exact: true }).click();
+    await page.locator(".notch-lyrics-line--active", { hasText: "Closing bridge" }).waitFor();
+    assert.equal(await page.locator(".notch-lyric-word").count(), 0, "legacy offline lyrics retain their line cues");
     assert.deepEqual(errors, []);
     await context.close();
-    console.log("Lyrics toggle, wide expansion, synced line highlight, and line seek passed");
+    console.log("Lyrics panel, whole-line highlights, explicit word timing, and line seeks passed");
   }
 } finally {
   await browser.close();

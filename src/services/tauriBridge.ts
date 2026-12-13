@@ -27,7 +27,7 @@ export interface YtmLyricsPayload {
   track_name: string;
   artist_name: string;
   plain_lyrics: string;
-  synced_lines: Array<{ time_sec: number; text: string }>;
+  synced_lines: Array<{ time_sec: number; end_sec?: number | null; text: string }>;
 }
 
 export const tauriBridge = {

@@ -32,7 +32,8 @@ const DEFAULT_STATE: MediaSessionState = {
 let currentState: MediaSessionState = DEFAULT_STATE;
 const listeners = new Set<(state: MediaSessionState) => void>();
 const progressListeners = new Set<(state: MediaProgressState) => void>();
-const anchorListeners = new Set<() => void>();
+type PlaybackAnchorListener = (positionChanged: boolean) => void;
+const anchorListeners = new Set<PlaybackAnchorListener>();
 let pollTimer: number | null = null;
 let progressTimer: number | null = null;
 let unlistenMediaEvents: (() => void) | null = null;
@@ -75,7 +76,7 @@ export function isMediaPlaying(): boolean {
   return currentState.isPlaying;
 }
 
-export function subscribePlaybackAnchor(listener: () => void): () => void {
+export function subscribePlaybackAnchor(listener: PlaybackAnchorListener): () => void {
   anchorListeners.add(listener);
   return () => {
     anchorListeners.delete(listener);
@@ -190,8 +191,8 @@ function notifyProgressListeners() {
   progressListeners.forEach((fn) => fn(progress));
 }
 
-function notifyAnchorListeners() {
-  anchorListeners.forEach((fn) => fn());
+function notifyAnchorListeners(positionChanged = false) {
+  anchorListeners.forEach((fn) => fn(positionChanged));
 }
 
 function showPlaybackState(isPlaying: boolean) {
@@ -322,6 +323,8 @@ function processIncomingSession(session: MediaSessionInfo | null) {
 
     const { position_ms: positionMs, current_sec: wholeSeconds } = session;
     const hasPrecisePosition = typeof positionMs === "number" && Number.isFinite(positionMs);
+    // Window-only players report whole-second labels even in the millisecond field.
+    const fineTimeline = hasPrecisePosition && !session.session_id?.startsWith("window:");
     // Native snapshots use null for an absent timeline and zero in the legacy field.
     const hasWholePosition = Number.isFinite(wholeSeconds)
       && (wholeSeconds > 0 || (positionMs === undefined && reportedDuration > 0));
@@ -378,13 +381,15 @@ function processIncomingSession(session: MediaSessionInfo | null) {
     const seekConfirmed = pendingSeek !== null && Number.isFinite(pendingSeek.expiresAt) && reportedPosition
       && Math.abs(currentSec - predictedPosition) < 1;
     if (seekExpired || seekConfirmed) pendingSeek = null;
-    if (holdingPlayback || pendingSeek || seekConfirmed) currentSec = predictedPosition;
+    if (holdingPlayback || pendingSeek || (seekConfirmed && !fineTimeline)) currentSec = predictedPosition;
     let reanchored = false;
+    const driftSec = Math.abs(currentSec - predictedPosition);
+    const positionChanged = (!isPlaying && !playbackChanged && reportedNewPosition)
+      || (fineTimeline ? driftSec > 0.016 : reportedNewPosition && driftSec > 1.25);
     // Compare reports to the running clock, not its old starting position.
     // Whole-second metadata must not rewind the cursor on every native poll.
     if (!sameClockTrack || playbackChanged || rateChanged || seekExpired || hasPosition !== currentState.hasPosition
-      || (!isPlaying && reportedNewPosition)
-      || (reportedNewPosition && Math.abs(currentSec - predictedPosition) > 1.25)) {
+      || positionChanged) {
       anchorPositionSec = currentSec;
       anchorTimestamp = now;
       reanchored = true;
@@ -400,7 +405,7 @@ function processIncomingSession(session: MediaSessionInfo | null) {
       || previous?.playback_state_known !== session.playback_state_known
       || previous?.album_title !== session.album_title
       || currentState.durationSec !== duration || hasPosition !== currentState.hasPosition || playbackChanged || rateChanged;
-    if (!mediaChanged && currentState.currentSec === currentSec && previous?.is_playing === session.is_playing) return;
+    if (!reanchored && !mediaChanged && currentState.currentSec === currentSec && previous?.is_playing === session.is_playing) return;
 
     const themeArt = art || session.fallback_art_base64;
     currentState = {
@@ -415,7 +420,7 @@ function processIncomingSession(session: MediaSessionInfo | null) {
     };
 
     notifyProgressListeners();
-    if (reanchored) notifyAnchorListeners();
+    if (reanchored) notifyAnchorListeners(positionChanged && currentSec !== predictedPosition);
     if (mediaChanged) {
       notifyListeners();
       triggerCoverColorExtraction(title, artist, themeArt, key);
@@ -673,7 +678,7 @@ export function useMediaSession(enabled: boolean = true) {
     anchorTimestamp = performance.now();
     currentState = { ...currentState, currentSec: boundedSec, progressPercent: boundedSec / durationSec * 100, hasPosition: true };
     notifyProgressListeners();
-    notifyAnchorListeners();
+    notifyAnchorListeners(true);
     updatePlaybackTicker();
 
     runTransportCommand(async (isCurrent) => {

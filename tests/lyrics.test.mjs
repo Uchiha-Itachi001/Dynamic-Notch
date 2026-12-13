@@ -222,6 +222,37 @@ test("resolveLineWordTimings distributes words smoothly and caps instrumental ga
   assert(ratio <= 2.2, `expected balanced word durations, got ratio ${ratio.toFixed(2)}`);
 });
 
+test("inline cues keep their prefix, rests, short syllables and trailing end marker", () => {
+  const [line] = parseLrc("[00:10.00]Hello <00:10.25><00:10.50>my <00:10.54>friend<00:11.75>\n[offset:100]");
+  assert.deepEqual(line.words, [
+    { text: "Hello", timeSec: 9.9, endSec: 10.15 },
+    { text: "my", timeSec: 10.4, endSec: 10.44 },
+    { text: "friend", timeSec: 10.44, endSec: 11.65 },
+  ]);
+});
+
+test("phrase cues and partially timed lines use whole-line highlighting", () => {
+  const lines = parseLrc("[00:02]<00:02.5>go go now<00:03.3>\n[00:12]go go <00:13>now");
+  assert.deepEqual(lines, [{ timeSec: 2, text: "go go now" }, { timeSec: 12, text: "go go now" }]);
+});
+
+test("repeated word-timed lines retain their word cues", () => {
+  const lines = parseLrc("[00:02][00:12]<00:02.5>go <00:02.75>go <00:03>now<00:03.3>");
+  for (const [i, line] of lines.entries()) {
+    const offset = i * 10;
+    assert.deepEqual(line.words.map(({ timeSec, endSec }) => [timeSec, endSec]), [
+      [2.5 + offset, 2.75 + offset], [2.75 + offset, 3 + offset], [3 + offset, 3.3 + offset],
+    ]);
+  }
+});
+
+test("estimated words finish at a supplied line end before an instrumental break", () => {
+  const words = resolveLineWordTimings([
+    { timeSec: 10, endSec: 11.4, text: "Hello again" }, { timeSec: 20, text: "Next line" },
+  ], 0);
+  assert.equal(words[1].endSec, 11.4);
+});
+
 test("getLyricLineDepth computes distance-clamped blur tiers and intro framing", () => {
   assert.deepEqual(getLyricLineDepth(0, -1), { role: "upcoming", distance: 0 });
   assert.deepEqual(getLyricLineDepth(1, -1), { role: "upcoming", distance: 1 });
