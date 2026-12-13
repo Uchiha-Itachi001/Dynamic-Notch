@@ -13,6 +13,8 @@ export interface NotchRegion {
 }
 
 export interface DesktopPoint { x: number; y: number }
+export interface PlayerOption { id: number; name: string; title: string; playing: boolean; selected: boolean }
+export interface AudioOutput { id: string; name: string; selected: boolean }
 
 export type PowerStatus = Pick<SystemMetrics, "battery_percent" | "is_charging" | "has_battery">;
 
@@ -37,6 +39,10 @@ export const tauriBridge = {
     listen<number[]>("audio-output-bands", (event) => callback(event.payload)),
 
   // Media controls
+  listPlayers: (): Promise<PlayerOption[]> => invoke("list_media_players"),
+  selectPlayer: (id: number): Promise<void> => invoke("select_media_player", { id }),
+  listAudioOutputs: (): Promise<AudioOutput[]> => invoke("list_audio_outputs"),
+  selectAudioOutput: (id: string): Promise<void> => invoke("select_audio_output", { id }),
   getMediaSessionInfo: (): Promise<MediaSessionInfo | null> =>
     invoke("get_media_session_info"),
 

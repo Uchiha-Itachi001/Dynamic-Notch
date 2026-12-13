@@ -2,7 +2,7 @@ import { notchStorage } from "../services/notchStorage.ts";
 import { APPEARANCE_KEY, appearanceStyle, parseAppearance, readAppearance } from "../services/appearance";
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { Volume2, VolumeX } from "lucide-react";
+import { ArrowUpRight, Volume2, VolumeX } from "lucide-react";
 import { usePowerStatus, useSystemMetrics } from "../hooks/useSystemMetrics";
 import { getMediaPlaybackPosition, useMediaProgress, useMediaSession } from "../hooks/useMediaSession";
 import { useLyrics } from "../hooks/useLyrics";
@@ -15,7 +15,9 @@ import { DashboardPanel } from "./DashboardPanel";
 import { useMinuteClock } from "../hooks/useMinuteClock";
 import { NotchOsd } from "./NotchOsd";
 import { NotchContent, type PageSlide } from "./NotchContent";
-import { NotchLyricsPanel } from "./NotchLyricsPanel";
+import { isInterludeLine, NotchLyricsPanel } from "./NotchLyricsPanel";
+import { ImmersiveLyrics, LyricsTools, MusicActions, MusicMenu, PlaybackControls, type MusicMenuPage } from "./MusicControls";
+import { MUSIC_PREFS, readMusicPreferences, songId, toggleSong, type Song } from "../services/musicPreferences";
 import { MediaTimelineWave } from "./MediaTimelineWave";
 import { useNotchRegion } from "../hooks/useNotchRegion";
 import { useAudioLevels } from "../hooks/useAudioLevels";
@@ -24,6 +26,9 @@ import { IdleCompanion } from "./IdleCompanion";
 import { SharedToolShell, ToolNav, CalendarCard, CaptureCard, FocusCard, TOOL_PAGES, type CompactTool, type ToolPage } from "./NotchTools";
 import { PrivacyBadgeStack, PrivacyExpandedCard } from "./PrivacyBadge";
 import { useFocusTimer } from "../hooks/useFocusTimer";
+import { useAgenda } from "../hooks/useAgenda";
+import { filePickerOpen } from "../services/filePicker";
+import { useClipboardHistory } from "../hooks/useClipboardHistory";
 import { useQuickCapture } from "../hooks/useQuickCapture";
 import { usePrivacyAccess } from "../hooks/usePrivacyAccess";
 import { activePrivacySensors, summarizePrivacyLabel } from "../services/privacyMonitor";
@@ -39,6 +44,8 @@ import { parseCompanionDelay, readCompanionDelay, resolvePipTheme } from "../ser
 import { extractSafeDroppedText, hasSafeDroppableText } from "../services/captureSanitizer";
 import "../styles/island.css";
 import "../styles/notch-surface.css";
+import "../styles/music.css";
+import "../styles/productivity.css";
 
 const ART_PLACEHOLDER = "/albumcover-placeholder.png";
 type HomeCard = "media" | "settings" | "calendar" | "bluetooth" | "privacy";
@@ -281,6 +288,14 @@ export const DynamicNotch: React.FC = () => {
   // Core expanded-card state (persistent, user-invoked)
   const [expandedType, setExpandedType] = useState<ExpandedCard | null>(null);
   const [lyricsOpen, setLyricsOpen] = useState(false);
+  const [immersive, setImmersive] = useState(false);
+  const [musicMenu, setMusicMenu] = useState<MusicMenuPage | null>(null);
+  const [music, setMusic] = useState(readMusicPreferences);
+  const saveMusic = (next: typeof music) => {
+    setMusic(next);
+    notchStorage.setItem(MUSIC_PREFS, JSON.stringify(next));
+  };
+  const toggleFavourite = (song: Song) => saveMusic({ ...music, favourites: toggleSong(music.favourites, song) });
   const systemMetrics = useSystemMetrics(expandedType === "settings");
   const powerStatus = usePowerStatus();
   const batteryPercent = powerStatus?.battery_percent ?? 100;
@@ -309,6 +324,7 @@ export const DynamicNotch: React.FC = () => {
   const {
     osd,
     showVolume,
+    showNotification,
     setVolumeMuted,
     setMicMuted,
     dismissCall,
@@ -360,6 +376,8 @@ export const DynamicNotch: React.FC = () => {
   };
   useEffect(() => { if (expandedType !== "files") setHubFiles(null); }, [expandedType]);
   const capture = useQuickCapture();
+  const clipboard = useClipboardHistory();
+  const agenda = useAgenda(showNotification);
   const [isTextDragOver, setIsTextDragOver] = useState(false);
   const [splitViewMode, setSplitViewMode] = useState<"media_main" | "bt_main">("media_main");
 
@@ -529,6 +547,7 @@ export const DynamicNotch: React.FC = () => {
   };
 
   const handleCollapse = (e?: React.MouseEvent | React.PointerEvent) => {
+    if (filePickerOpen()) return;
     if (e) e.stopPropagation();
     if (collapseTimeoutRef.current) { window.clearTimeout(collapseTimeoutRef.current); collapseTimeoutRef.current = null; }
     if (hoverTimeoutRef.current) { window.clearTimeout(hoverTimeoutRef.current); hoverTimeoutRef.current = null; }
@@ -537,6 +556,8 @@ export const DynamicNotch: React.FC = () => {
     setIsHoverExpanded(false);
     setIsPeekActive(false);
     setLyricsOpen(false);
+    setMusicMenu(null);
+    setImmersive(false);
     setExpandedType(null);
     tauriBridge.setNotchExpanded(false);
     tauriBridge.setNotchPeek(false);
@@ -562,6 +583,8 @@ export const DynamicNotch: React.FC = () => {
   useEffect(() => {
     if (expandedType !== "media") {
       setLyricsOpen(false);
+      setMusicMenu(null);
+      setImmersive(false);
     }
   }, [expandedType]);
 
@@ -586,7 +609,7 @@ export const DynamicNotch: React.FC = () => {
       hoverTargetRef.current = target;
     }
     if (collapseTimeoutRef.current) { window.clearTimeout(collapseTimeoutRef.current); collapseTimeoutRef.current = null; }
-    if (expandOnHover && expandedType === null && (osd.type === null || osd.type === "notification") && !isPeekActive) {
+    if (expandOnHover && expandedType === null && (osd.type === null || (osd.type === "notification" && osd.notification?.app !== "Calendar")) && !isPeekActive) {
       if (hoverTimeoutRef.current) window.clearTimeout(hoverTimeoutRef.current);
       hoverTimeoutRef.current = window.setTimeout(() => {
         if (osd.type === "notification") dismissOSD();
@@ -716,7 +739,7 @@ export const DynamicNotch: React.FC = () => {
     setExpandedType(page === "home" ? resolveHomeCard() : page);
   };
 
-  const pageSwipe = useNotchPageSwipe(!isPeekActive && stylePhase === "idle" && (expandedType !== null || osd.type === null || osd.type === "notification"), (direction) => {
+  const pageSwipe = useNotchPageSwipe(!immersive && !musicMenu && !isPeekActive && stylePhase === "idle" && (expandedType !== null || osd.type === null || osd.type === "notification"), (direction) => {
     if (osd.type === "notification") dismissOSD();
     const slideFrom: PageSlide["from"] = direction > 0 ? "right" : "left";
     if (expandedType === null) {
@@ -792,7 +815,7 @@ export const DynamicNotch: React.FC = () => {
         || (peekKey === "Control" && e.key === "Control")
         || (peekKey === "Shift" && e.key === "Shift");
 
-      if (isTargetPeekKey) {
+      if (isTargetPeekKey && !immersive) {
         if (hoverTimeoutRef.current) {
           window.clearTimeout(hoverTimeoutRef.current);
           hoverTimeoutRef.current = null;
@@ -803,7 +826,9 @@ export const DynamicNotch: React.FC = () => {
         return;
       }
       if (e.key === "Escape") {
-        handleCollapse();
+        if (immersive) setImmersive(false);
+        else if (musicMenu) setMusicMenu(null);
+        else handleCollapse();
         return;
       }
 
@@ -886,7 +911,7 @@ export const DynamicNotch: React.FC = () => {
       window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("keyup", handleKeyUp);
     };
-  }, [hasMediaSession, handleTogglePlay, handleNextTrack, handlePrevTrack, triggerVolumeStep, toggleMute, seekTrack, activeDuration, peekKey]);
+  }, [hasMediaSession, handleTogglePlay, handleNextTrack, handlePrevTrack, triggerVolumeStep, toggleMute, seekTrack, activeDuration, peekKey, immersive, musicMenu]);
 
   // ── Theme helpers ─────────────────────────────────────────────────────────
   const fallbackTheme = getTrackColor(activeTitle, activeArtist);
@@ -1032,12 +1057,23 @@ export const DynamicNotch: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [companionDelay, companionEligible, companionHovered, isNotchHovered, companionReady]);
   const showMediaSurface = expandedType === "media" || showMediaCompact || (showMultiSplit && splitViewMode === "media_main");
+  const mediaExpanded = expandedType === "media";
+  const lyricsVisible = mediaExpanded && lyricsOpen && !musicMenu;
+  const fullscreen = lyricsVisible && immersive;
+  const song = { title: liveMedia?.title?.trim() || "", artist: liveMedia?.artist?.trim() || "" };
+  const songKey = songId(song);
+  const compactSync = music.compact && showMediaSurface && !mediaExpanded && hasPosition;
+  const lyricsState = useLyrics(liveMedia, (mediaExpanded || compactSync) && hasLiveMedia,
+    (lyricsVisible || compactSync) && hasPosition);
+  const lyric = compactSync && lyricsState.lyrics?.syncedLines[lyricsState.activeIndex]?.text.trim();
+  const compactLyric = lyric && !isInterludeLine(lyric) ? lyric : null;
+  const displayTitle = compactLyric ?? activeTitle;
   const titleMeasureRef = useRef<HTMLSpanElement>(null);
   const [titleWidth, setTitleWidth] = useState(0);
   useLayoutEffect(() => {
     // Measure the compact font independently of the animated player header.
     if (titleMeasureRef.current) setTitleWidth(titleMeasureRef.current.offsetWidth);
-  }, [activeTitle, displayStyle, islandTheme, showMediaSurface, isMultiActivity]);
+  }, [displayTitle, displayStyle, islandTheme, showMediaSurface, isMultiActivity]);
 
   const showMediaBackdrop = showMediaSurface && mediaBgMode !== "plain" && Boolean(liveMedia?.album_art_base64);
   const [retainMediaBackdrop, setRetainMediaBackdrop] = useState(false);
@@ -1050,9 +1086,6 @@ export const DynamicNotch: React.FC = () => {
       return () => window.clearTimeout(timer);
     }
   }, [showMediaBackdrop, retainMediaBackdrop]);
-  const mediaExpanded = expandedType === "media";
-  const lyricsVisible = mediaExpanded && lyricsOpen;
-  const lyricsState = useLyrics(liveMedia, mediaExpanded && hasLiveMedia, lyricsVisible && hasPosition);
   const sharedTool: CompactTool | null = expandedType === "calendar" || expandedType === "focus" || expandedType === "capture" || expandedType === "files"
     ? expandedType
     : compactTool;
@@ -1082,16 +1115,43 @@ export const DynamicNotch: React.FC = () => {
     if (mediaExpanded) vocalSync.ingestBands(bands, nowMs);
   }, [mediaExpanded, vocalSync]);
   useAudioLevels(equalizerRef, audioReactive, handleAudioBands);
-  const geometryKey = `${appearance.position}-${appearance.size}-${appearance.corners}-${titleWidth}`;
+  const openMusicMenu = (page: MusicMenuPage) => {
+    setIsHoverExpanded(false);
+    setMusicMenu(page);
+  };
+  const scrubber = (
+    <MediaScrubber key={JSON.stringify([liveMedia?.session_id, activeTitle, activeArtist])}
+      active={mediaExpanded && !musicMenu} canSeek={liveMedia?.can_seek !== false} onSeek={seekTrack} />
+  );
+  const lyricsTools = lyricsVisible && (
+    <LyricsTools compact={music.compact} onCompact={() => saveMusic({ ...music, compact: !music.compact })}
+      fullscreen={fullscreen} onFullscreen={() => setImmersive(!fullscreen)} />
+  );
+  const lyricsPanel = lyricsVisible && (
+    <NotchLyricsPanel status={lyricsState.status} lyrics={lyricsState.lyrics} activeIndex={lyricsState.activeIndex}
+      playbackRate={liveMedia?.playback_rate} durationSec={activeDuration}
+      canSeek={liveMedia?.can_seek !== false} trackKey={mediaSyncKey} vocalSync={vocalSync}
+      audioEnabled={audioEnabled} onSeek={seekTrack} onRetry={lyricsState.retry} />
+  );
+  const geometryKey = `${appearance.position}-${appearance.size}-${appearance.corners}-${titleWidth}-${fullscreen}-${!!musicMenu}-${!!compactLyric}`;
   useNotchRegion(wrapperRef, `${surfaceKey}-${displayStyle}-${islandTheme}-${volumeFeedbackVisible}-${stylePhase}-${showDetachedBluetooth}-${showPrivacyPill}-${privacyCount}-${lyricsVisible}-${geometryKey}`);
 
   return (
     <>
       <div
         ref={wrapperRef}
-        style={appearanceStyle(appearance)}
+        style={{
+          ...appearanceStyle(appearance),
+          ["--wave-color" as string]: trackTheme.waveColor,
+          ["--wave-gradient" as string]: trackTheme.waveGradient,
+          ["--wave-gradient-top" as string]: trackTheme.waveGradientTop,
+          ["--wave-gradient-bottom" as string]: trackTheme.waveGradientBottom,
+          ["--wave-glow" as string]: trackTheme.glowColor,
+        }}
         data-style-phase={stylePhase}
         data-expanded={expandedType !== null}
+        data-immersive={fullscreen}
+        data-music-menu={!!musicMenu}
         data-translucent={appearance.opacity < 100}
         inert={stylePhase !== "idle"}
         className={`dynamic-notch-wrapper notch-continuous ${displayStyle === "island" ? "dynamic-notch-wrapper--island" : ""} ${displayStyle === "island" && islandTheme === "oneui" ? "dynamic-notch-wrapper--oneui" : ""} ${isPeekActive ? "dynamic-notch-wrapper--peek-through" : ""} ${isNotchHovered ? "dynamic-notch-wrapper--hovered" : ""} ${isTextDragOver ? "dynamic-notch-wrapper--drop-target" : ""}`}
@@ -1101,7 +1161,7 @@ export const DynamicNotch: React.FC = () => {
         }}
         onMouseLeave={() => { setCompanionHovered(false); handleMouseLeave(); }}
         onDragEnter={(event) => {
-          if (stylePhase !== "idle" || isPeekActive || event.target instanceof HTMLTextAreaElement) return;
+          if (fullscreen || stylePhase !== "idle" || isPeekActive || event.target instanceof HTMLTextAreaElement) return;
           if (!(event.target instanceof Element) || !event.target.closest("[data-notch-surface]")) return;
           if (!event.dataTransfer.types.includes("Files") && !hasSafeDroppableText(event.dataTransfer)) return;
           event.preventDefault();
@@ -1109,7 +1169,7 @@ export const DynamicNotch: React.FC = () => {
           setIsTextDragOver(true);
         }}
         onDragOver={(event) => {
-          if (stylePhase !== "idle" || isPeekActive || event.target instanceof HTMLTextAreaElement) return;
+          if (fullscreen || stylePhase !== "idle" || isPeekActive || event.target instanceof HTMLTextAreaElement) return;
           if (!(event.target instanceof Element) || !event.target.closest("[data-notch-surface]")) return;
           if (!event.dataTransfer.types.includes("Files") && !hasSafeDroppableText(event.dataTransfer)) return;
           event.preventDefault();
@@ -1123,7 +1183,7 @@ export const DynamicNotch: React.FC = () => {
         }}
         onDrop={(event) => {
           setIsTextDragOver(false);
-          if (stylePhase !== "idle" || isPeekActive || event.target instanceof HTMLTextAreaElement) return;
+          if (fullscreen || stylePhase !== "idle" || isPeekActive || event.target instanceof HTMLTextAreaElement) return;
           if (!(event.target instanceof Element) || !event.target.closest("[data-notch-surface]")) return;
           if (event.dataTransfer.files.length) {
             event.preventDefault(); event.stopPropagation();
@@ -1139,7 +1199,11 @@ export const DynamicNotch: React.FC = () => {
           openCompactTool("capture");
           setDropReceipt({ destination: "Quick Capture", detail: dropped.trim().replace(/\s+/g, " ") });
         }}
-        onPointerDownCapture={(event) => { setCompanionReady(false); pageSwipe.down(event); }}
+        onPointerDownCapture={(event) => {
+          setCompanionReady(false);
+          if (toolExpanded) setIsHoverExpanded(false);
+          pageSwipe.down(event);
+        }}
         onPointerMoveCapture={pageSwipe.move}
         onPointerUpCapture={pageSwipe.up}
         onPointerCancel={pageSwipe.cancel}
@@ -1152,7 +1216,9 @@ export const DynamicNotch: React.FC = () => {
       >
 
         <div
-          data-notch-surface
+          data-notch-surface={fullscreen ? undefined : ""}
+          data-compact-lyric={!!compactLyric}
+          inert={fullscreen}
           role={compactTool ? "button" : undefined}
           tabIndex={compactTool ? 0 : undefined}
           aria-label={compactTool === "focus" ? "Open focus timer" : compactTool === "capture" ? "Open quick capture" : compactTool === "files" ? "Open File Hub" : compactTool === "calendar" ? "Open calendar" : undefined}
@@ -1173,7 +1239,10 @@ export const DynamicNotch: React.FC = () => {
               event.stopPropagation();
               const isQuickCapture = osd.notification?.app === "Quick Capture";
               dismissOSD();
-              if (isQuickCapture) {
+              if (osd.notification?.app === "Calendar") {
+                agenda.dismiss();
+                openCompactTool("calendar");
+              } else if (isQuickCapture) {
                 openCompactTool("capture");
               } else if (showMultiSplit) {
                 handleMainPillClick(event);
@@ -1196,11 +1265,6 @@ export const DynamicNotch: React.FC = () => {
           onMouseEnter={() => scheduleHoverExpand(compactTool ?? (showMultiSplit ? (splitViewMode === "media_main" ? "media" : "bluetooth") : showMediaCompact ? "media" : "settings"))}
           style={{
             ["--compact-title-width" as string]: `${titleWidth}px`,
-            ["--wave-color" as string]: trackTheme.waveColor,
-            ["--wave-gradient" as string]: trackTheme.waveGradient,
-            ["--wave-gradient-top" as string]: trackTheme.waveGradientTop,
-            ["--wave-gradient-bottom" as string]: trackTheme.waveGradientBottom,
-            ["--wave-glow" as string]: trackTheme.glowColor,
           }}
         >
           <div className="notch-ear notch-ear--left" /><div className="notch-ear notch-ear--right" />
@@ -1208,7 +1272,7 @@ export const DynamicNotch: React.FC = () => {
           {renderNotchBgCover(showMediaBackdrop, retainMediaBackdrop)}
           {showMediaSurface && (
             <span ref={titleMeasureRef} className="notch-title-measure" aria-hidden="true"
-              data-split={isMultiActivity}>{activeTitle}</span>
+              data-split={isMultiActivity}>{displayTitle}</span>
           )}
           {companionVisible && pipPowerFlash && (
             <div key={`pip-power-${pipPowerFlash.id}`} className="notch-pip-power-bg"
@@ -1223,6 +1287,19 @@ export const DynamicNotch: React.FC = () => {
             </div>
           )}
           {isTextDragOver && <NotchRim dropTarget />}
+          {agenda.alert && expandedType !== null && <div className="meeting-alert" role="status">
+            <button onClick={event => {
+              event.stopPropagation();
+              agenda.dismiss();
+              dismissOSD();
+              openCompactTool("calendar");
+            }}>{agenda.alert.body} · {agenda.alert.title}</button>
+            <button aria-label="Dismiss reminder" onClick={event => {
+              event.stopPropagation();
+              agenda.dismiss();
+              dismissOSD();
+            }}>×</button>
+          </div>}
           {dropReceipt && <div className="notch-drop-receipt" role="status">
             <span aria-hidden="true">&#10003;</span><div><strong>Saved to {dropReceipt.destination}</strong><small>{dropReceipt.detail}</small></div>
           </div>}
@@ -1248,12 +1325,14 @@ export const DynamicNotch: React.FC = () => {
         {sharedTool === "capture" && (
           <CaptureCard
             capture={capture}
+            clipboard={clipboard}
             expanded={toolExpanded}
             volume={!toolExpanded && volumeFeedbackVisible ? inlineVolumePct : null}
           />
         )}
         {sharedTool === "calendar" && (
           <CalendarCard
+            agenda={agenda}
             expanded={toolExpanded}
             volume={!toolExpanded && volumeFeedbackVisible ? inlineVolumePct : null}
           />
@@ -1269,7 +1348,10 @@ export const DynamicNotch: React.FC = () => {
           onNotificationClick={() => {
             const isQuickCapture = osd.notification?.app === "Quick Capture";
             dismissOSD();
-            if (isQuickCapture) openCompactTool("capture");
+            if (osd.notification?.app === "Calendar") {
+              agenda.dismiss();
+              openCompactTool("calendar");
+            } else if (isQuickCapture) openCompactTool("capture");
           }}
           onPrivacyClick={openPrivacyCard}
           onToggleMicMute={() => void handleToggleMicMute()}
@@ -1286,7 +1368,7 @@ export const DynamicNotch: React.FC = () => {
               className={`notch-media-layout ${mediaExpanded ? "notch-media-layout--expanded" : volumeFeedbackVisible ? "notch-media-layout--volume" : ""} ${lyricsVisible ? "notch-media-layout--lyrics" : ""}`}
               aria-label={activeTitle}
             >
-              <div className="notch-card-top-row">
+              <div className="notch-card-top-row" inert={!!musicMenu}>
                 <div className="notch-card-media-left">
                   <div className="notch-card-art">
                     <img
@@ -1296,9 +1378,11 @@ export const DynamicNotch: React.FC = () => {
                       className="notch-track-art-fade"
                       onError={(e) => handleArtworkError(e, liveMedia?.fallback_art_base64)}
                     />
+                    {mediaExpanded && <button type="button" onClick={focusMediaApp} title="Open playing app"
+                      aria-label="Open Playing App"><ArrowUpRight size={22} /></button>}
                   </div>
                   <div className={`notch-card-text ${!mediaExpanded && volumeFeedbackVisible ? "notch-card-text--volume" : ""}`}>
-                    <span key={activeTitle} className="notch-card-title notch-track-text-fade">{activeTitle}</span>
+                    <span key={displayTitle} className="notch-card-title notch-track-text-fade" title={displayTitle}>{displayTitle}</span>
                     <span key={activeArtist} className="notch-card-artist notch-track-text-fade" aria-hidden={!mediaExpanded}>{activeArtist}</span>
                     <div className="notch-media-volume" aria-hidden={mediaExpanded || !volumeFeedbackVisible}>
                       <Volume2 size={11} strokeWidth={2.4} />
@@ -1307,103 +1391,33 @@ export const DynamicNotch: React.FC = () => {
                     </div>
                   </div>
                 </div>
-                <div className="notch-card-wave-right" data-muted={!mediaExpanded && osd.isVolumeMuted}>
-                  <div ref={equalizerRef} className={`notch-equalizer-wave ${!activeIsPlaying ? "notch-equalizer-wave--paused" : ""}`}>
-                    <span className="notch-wave-bar" /><span className="notch-wave-bar" /><span className="notch-wave-bar" />
-                    <span className="notch-wave-bar" /><span className="notch-wave-bar" /><span className="notch-wave-bar" />
+                <MusicActions expanded={mediaExpanded} canSave={!!song.title}
+                  saved={mediaExpanded && music.favourites.some(item => songId(item) === songKey)}
+                  onSave={() => toggleFavourite(song)}
+                  onPlayers={() => openMusicMenu("players")}>
+                  <div className="notch-card-wave-right" data-muted={!mediaExpanded && osd.isVolumeMuted}>
+                    <div ref={equalizerRef} className={`notch-equalizer-wave ${!activeIsPlaying ? "notch-equalizer-wave--paused" : ""}`}>
+                      <span className="notch-wave-bar" /><span className="notch-wave-bar" /><span className="notch-wave-bar" />
+                      <span className="notch-wave-bar" /><span className="notch-wave-bar" /><span className="notch-wave-bar" />
+                    </div>
+                    <span className="notch-media-mute-icon" aria-label="Audio muted" aria-hidden={mediaExpanded || !osd.isVolumeMuted}>
+                      <VolumeX size={13} strokeWidth={2.4} />
+                    </span>
                   </div>
-                  <span className="notch-media-mute-icon" aria-label="Audio muted" aria-hidden={mediaExpanded || !osd.isVolumeMuted}>
-                    <VolumeX size={13} strokeWidth={2.4} />
-                  </span>
-                </div>
+                </MusicActions>
               </div>
-              <div className="notch-media-details" inert={!mediaExpanded} aria-hidden={!mediaExpanded}>
-              <MediaScrubber key={JSON.stringify([liveMedia?.session_id, activeTitle, activeArtist])}
-                active={mediaExpanded} canSeek={liveMedia?.can_seek !== false} onSeek={seekTrack} />
-              <div className="notch-card-controls-row">
-                <button type="button" className="notch-btn-icon" onClick={focusMediaApp} aria-label="Open Playing App">
-                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
-                    <polyline points="15 3 21 3 21 9" /><line x1="10" y1="14" x2="21" y2="3" />
-                  </svg>
-                </button>
-                <button type="button" className="notch-btn-icon" onClick={handlePrevTrack} aria-label="Previous">
-                  <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor">
-                    <path d="M22 5.5a1.2 1.2 0 0 0-1.85-.98L13.3 9.7a1.2 1.2 0 0 0 0 1.96l6.85 5.18A1.2 1.2 0 0 0 22 15.86V5.5zm-11 0a1.2 1.2 0 0 0-1.85-.98L2.3 9.7a1.2 1.2 0 0 0 0 1.96l6.85 5.18A1.2 1.2 0 0 0 11 15.86V5.5z" />
-                  </svg>
-                </button>
-                <button type="button" className="notch-btn-icon notch-btn-icon--play" onClick={handleTogglePlay}
-                  disabled={liveMedia?.can_toggle_play_pause === false}
-                  aria-label={activeIsPlaying ? "Pause" : liveMedia?.playback_state_known === false ? "Play or pause" : "Play"}>
-                  {!activeIsPlaying && liveMedia?.playback_state_known === false ? (
-                    <svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor" aria-hidden="true">
-                      <path d="M3 4.5v15l10-7.5zM15 5h2.5v14H15zm4.5 0H22v14h-2.5z" />
-                    </svg>
-                  ) : activeIsPlaying ? (
-                    <svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor">
-                      <rect x="5.5" y="3.5" width="4.5" height="17" rx="1.8" /><rect x="14" y="3.5" width="4.5" height="17" rx="1.8" />
-                    </svg>
-                  ) : (
-                    <svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor">
-                      <path d="M6 4.5a1.5 1.5 0 0 1 2.3-1.28l12 7.5a1.5 1.5 0 0 1 0 2.56l-12 7.5A1.5 1.5 0 0 1 6 19.5V4.5z" />
-                    </svg>
-                  )}
-                </button>
-                <button type="button" className="notch-btn-icon" onClick={handleNextTrack} aria-label="Next">
-                  <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor">
-                    <path d="M2 5.5a1.2 1.2 0 0 1 1.85-.98L10.7 9.7a1.2 1.2 0 0 1 0 1.96l-6.85 5.18A1.2 1.2 0 0 1 2 15.86V5.5zm11 0a1.2 1.2 0 0 1 1.85-.98L21.7 9.7a1.2 1.2 0 0 1 0 1.96l-6.85 5.18A1.2 1.2 0 0 1 13 15.86V5.5z" />
-                  </svg>
-                </button>
-                <button
-                  type="button"
-                  className={`notch-btn-icon notch-btn-icon--lyrics ${lyricsVisible ? "notch-btn-icon--lyrics-active" : ""}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setIsHoverExpanded(false);
-                    setLyricsOpen((open) => !open);
-                  }}
-                  aria-label={lyricsVisible ? "Hide lyrics" : "Show lyrics"}
-                  aria-pressed={lyricsVisible}
-                >
-                  {lyricsVisible ? (
-                    <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true">
-                      <defs>
-                        <mask id="notch-lyrics-bubble-cutout">
-                          <rect width="24" height="24" fill="#fff" />
-                          <path d="M9.6 8.6v2.1c0 .9-.4 1.6-1.1 2M14.6 8.6v2.1c0 .9-.4 1.6-1.1 2" fill="none" stroke="#000" strokeWidth="2.1" strokeLinecap="round" />
-                        </mask>
-                      </defs>
-                      <path
-                        d="M20 14.2a2.2 2.2 0 0 1-2.2 2.2H8.6L4.5 20.2V5.8A2.2 2.2 0 0 1 6.7 3.6h11.1A2.2 2.2 0 0 1 20 5.8z"
-                        fill="currentColor"
-                        mask="url(#notch-lyrics-bubble-cutout)"
-                      />
-                    </svg>
-                  ) : (
-                    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <path d="M20 14.2a2.2 2.2 0 0 1-2.2 2.2H8.6L4.5 20.2V5.8A2.2 2.2 0 0 1 6.7 3.6h11.1A2.2 2.2 0 0 1 20 5.8z" />
-                      <path d="M9.6 8.6v2.1c0 .9-.4 1.6-1.1 2" />
-                      <path d="M14.6 8.6v2.1c0 .9-.4 1.6-1.1 2" />
-                    </svg>
-                  )}
-                </button>
+              <div className="notch-media-details" inert={!mediaExpanded || !!musicMenu} aria-hidden={!mediaExpanded || !!musicMenu}>
+                {!fullscreen && scrubber}
+                <PlaybackControls playing={activeIsPlaying} known={liveMedia?.playback_state_known !== false}
+                  disabled={liveMedia?.can_toggle_play_pause === false} lyrics={lyricsVisible}
+                  onPrevious={handlePrevTrack} onToggle={handleTogglePlay} onNext={handleNextTrack}
+                  onOutput={() => openMusicMenu("outputs")}
+                  onLyrics={() => { setIsHoverExpanded(false); setLyricsOpen(open => !open); }} />
               </div>
-              </div>
-              {lyricsVisible && (
-                <NotchLyricsPanel
-                  status={lyricsState.status}
-                  lyrics={lyricsState.lyrics}
-                  activeIndex={lyricsState.activeIndex}
-                  playbackRate={liveMedia?.playback_rate}
-                  durationSec={activeDuration}
-                  canSeek={liveMedia?.can_seek !== false}
-                  trackKey={mediaSyncKey}
-                  vocalSync={vocalSync}
-                  audioEnabled={audioEnabled}
-                  onSeek={seekTrack}
-                  onRetry={lyricsState.retry}
-                />
-              )}
+              {musicMenu && <MusicMenu key={musicMenu} page={musicMenu} onPage={setMusicMenu}
+                favourites={music.favourites} onRemove={toggleFavourite} onClose={() => setMusicMenu(null)} />}
+              {!fullscreen && lyricsTools}
+              {!fullscreen && lyricsPanel}
             </div>
           </>
         )}
@@ -1530,6 +1544,11 @@ export const DynamicNotch: React.FC = () => {
 
           </NotchContent>
         </div>
+        {fullscreen && <ImmersiveLyrics song={{ title: activeTitle, artist: activeArtist }}
+          artwork={liveMedia?.album_art_base64 || liveMedia?.fallback_art_base64 || ART_PLACEHOLDER}
+          scrubber={scrubber} disabled={liveMedia?.can_toggle_play_pause === false}
+          playing={activeIsPlaying} onPrevious={handlePrevTrack} onToggle={handleTogglePlay}
+          onNext={handleNextTrack} tools={lyricsTools}>{lyricsPanel}</ImmersiveLyrics>}
         {showPrivacyPill && (
           <button
             type="button"

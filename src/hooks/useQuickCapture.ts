@@ -15,7 +15,8 @@ const DRAFT_RECOVERY_KEY = "notch.captureDraftRecovery.v1";
 const DRAFT_WRITE_DELAY_MS = 350;
 const DRAFT_MAX_DELAY_MS = 1_400;
 
-interface Capture {
+export interface Capture {
+  pinned?: boolean;
   id: string;
   text: string;
 }
@@ -25,6 +26,10 @@ interface DraftRecovery {
   savedId?: string;
 }
 
+export function pinnedFirst(a: Capture, b: Capture) {
+  return Number(!!b.pinned) - Number(!!a.pinned);
+}
+
 function readNotes(): Capture[] {
   try {
     const raw: unknown = JSON.parse(notchStorage.getItem(NOTES_KEY) ?? "[]");
@@ -32,9 +37,9 @@ function readNotes(): Capture[] {
     return raw
       .filter((item): item is Capture =>
         typeof item?.id === "string" && typeof item?.text === "string")
-      .map((item) => ({ id: item.id, text: sanitizeCaptureText(item.text).slice(0, CAPTURE_MAX_LENGTH) }))
+      .map((item) => ({ id: item.id, pinned: item.pinned === true, text: sanitizeCaptureText(item.text).slice(0, CAPTURE_MAX_LENGTH) }))
       .filter((item) => item.text.length > 0)
-      .slice(0, MAX_CAPTURES);
+      .sort(pinnedFirst).slice(0, MAX_CAPTURES);
   } catch { return []; }
 }
 
@@ -151,7 +156,7 @@ export function useQuickCapture() {
 
   const storeNotes = (next: Capture[]) => {
     try {
-      const bounded = next.slice(0, MAX_CAPTURES);
+      const bounded = next.sort(pinnedFirst).slice(0, MAX_CAPTURES);
       if (bounded.length) notchStorage.setItem(NOTES_KEY, JSON.stringify(bounded));
       else notchStorage.removeItem(NOTES_KEY);
       setNotes(bounded);
@@ -165,6 +170,10 @@ export function useQuickCapture() {
   const addTextNote = (rawText: string, savedMessage: string) => {
     const { text, clipped } = clipCaptureText(rawText);
     if (!text) return null;
+    if (notes.length >= MAX_CAPTURES && notes.every(note => note.pinned)) {
+      setMessage("Unpin or delete a capture to make room.");
+      return null;
+    }
     const capture = { id: crypto.randomUUID(), text };
     if (!storeNotes([capture, ...notes])) return null;
     setMessage(clipped ? `Saved first ${CAPTURE_MAX_LENGTH} chars.` : savedMessage);
@@ -183,6 +192,12 @@ export function useQuickCapture() {
       if (!saved) return;
       setDraft("");
       writeDraft("", saved);
+      return saved;
+    },
+    pin: (id: string) => storeNotes(notes.map(note => note.id === id ? { ...note, pinned: !note.pinned } : note)),
+    update: (id: string, raw: string) => {
+      const { text } = clipCaptureText(raw);
+      return !!text && storeNotes(notes.map(note => note.id === id ? { ...note, text } : note));
     },
     saveText: (rawText: string) => Boolean(addTextNote(rawText, "Saved dropped text.")),
     copy: async (text: string) => {

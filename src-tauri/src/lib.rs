@@ -2,7 +2,6 @@ mod commands;
 mod models;
 mod services;
 
-#[cfg(not(test))]
 use tauri::Manager;
 use std::os::windows::io::{FromRawHandle, OwnedHandle};
 use windows::core::HSTRING;
@@ -18,7 +17,6 @@ fn acquire_session_mutex(name: &HSTRING) -> windows::core::Result<Option<OwnedHa
     }
 }
 
-#[cfg(not(test))]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Each interactive Windows session needs its own overlay.
@@ -39,6 +37,9 @@ pub fn run() {
             commands::shortcuts::listen_shortcut_drop,
             commands::shortcuts::stop_shortcut_drop,
             commands::shortcuts::shortcut_file,
+            commands::shortcuts::shortcut_drag,
+            commands::shortcuts::shortcut_pick_folder,
+            commands::clipboard::clipboard_snapshot,
             commands::shortcuts::shortcut_thumbnail,
             commands::shortcuts::shortcut_preview,
             commands::storage::load_notch_data,
@@ -53,6 +54,10 @@ pub fn run() {
             commands::media::media_seek,
             commands::media::media_focus_app,
             commands::media::get_media_session_info,
+            commands::media::list_media_players,
+            commands::media::select_media_player,
+            services::audio_outputs::list_audio_outputs,
+            services::audio_outputs::select_audio_output,
             commands::media::fetch_ytm_lyrics,
             commands::metrics::get_system_metrics,
             commands::metrics::get_power_status,

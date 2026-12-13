@@ -1,4 +1,5 @@
 import { notchStorage } from "../services/notchStorage.ts";
+import { chooseFiles, withFilePicker } from "../services/filePicker";
 import { createElement, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -11,6 +12,7 @@ import {
   Code,
   File,
   FileImage,
+  Folder,
   FileText,
   Film,
   LayoutGrid,
@@ -40,6 +42,7 @@ import {
 import "./shortcuts.css";
 
 const key = "notch.fileShortcuts.v1";
+const foldersKey = "notch_file_hub_folders";
 const layoutKey = "notch.fileShortcutsLayout.v1";
 const LIST_THUMB_SIZE = 96;
 const MASONRY_THUMB_SIZE = 224;
@@ -77,7 +80,8 @@ const formats = [
   { name: "Archives", icon: Archive, extensions: /^(zip|7z|rar|tar|gz|bz2|xz)$/ },
   { name: "Code", icon: Code, extensions: /^(js|jsx|tsx?|py|rs|java|cpp|c|h|css|html|json|xml|ya?ml|dart|go|sql)$/ },
 ];
-function format(path: string) {
+function format(path: string, folder = false) {
+  if (folder) return { name: "Folders", icon: Folder };
   const extension = fileExt(path);
   return formats.find(f => f.extensions.test(extension)) ?? { name: "Other", icon: File };
 }
@@ -162,7 +166,7 @@ function FileThumbnail({
         onClick={() => onPreview(path)}
       >
         {image ? (
-          <img alt="" decoding="async" src={image} />
+          <img draggable={false} alt="" decoding="async" src={image} />
         ) : (
           <i data-kind={fmt.name}>{createElement(fmt.icon)}</i>
         )}
@@ -181,7 +185,7 @@ function MasonryCard({
   path,
   observeThumb,
   onTap,
-  pinned, toggle, onRemove,
+  pinned, toggle, onRemove, folder, onDrag,
 }: {
   path: string;
   observeThumb: ObserveThumb;
@@ -189,27 +193,30 @@ function MasonryCard({
   pinned: boolean;
   toggle: (path: string) => void;
   onRemove: (path: string) => void;
+  folder: boolean;
+  onDrag: (path: string) => void;
 }) {
   const { element, image } = useShortcutThumb(path, MASONRY_THUMB_SIZE, observeThumb);
   const [aspect, setAspect] = useState<number | undefined>(() => getCachedAspectRatio(path));
-  const fmt = format(path);
-  const ext = fileExt(path);
+  const fmt = format(path, folder);
+  const ext = folder ? "" : fileExt(path);
 
   function handleCardTap(event: MouseEvent<HTMLButtonElement>) {
     onTap(path, event.detail);
   }
 
   return (
-    <article ref={element} className="masonry-card" data-kind={fmt.name}>
+    <article ref={element} className="masonry-card" data-kind={fmt.name}
+      draggable onDragStart={event => { event.preventDefault(); onDrag(path); }}>
       <button
         type="button"
         className="masonry-card-media"
-        data-tooltip="Click to preview, double-click to open"
-        aria-label={"Preview " + fileName(path)}
+        data-tooltip={folder ? "Open folder or drag to copy" : "Click to preview, double-click to open or drag to copy"}
+        aria-label={(folder ? "Open folder " : "Preview ") + fileName(path)}
         onClick={handleCardTap}
       >
         {image ? (
-          <img
+          <img draggable={false}
             alt=""
             decoding="async"
             src={image}
@@ -232,7 +239,7 @@ function MasonryCard({
         <button
           type="button"
           className="masonry-card-open"
-          data-tooltip="Click to preview, double-click to open"
+          data-tooltip={folder ? "Open folder or drag to copy" : "Click to preview, double-click to open or drag to copy"}
           onClick={handleCardTap}
         >
           <i className="masonry-card-badge" data-kind={fmt.name} aria-hidden="true">
@@ -277,6 +284,8 @@ export default function Shortcuts({ initialFiles }: { initialFiles: File[] | nul
   const observerCallbacks = useRef(new Map<Element, (visible: boolean) => void>());
   const sent = useRef<File[] | null>(null);
   const [paths, setPaths] = useState(readPaths);
+  const [query, setQuery] = useState("");
+  const [folders, setFolders] = useState(() => new Set(readPaths(foldersKey)));
   const [pins, setPins] = useState(() => readPaths(pinsKey));
   function savePins(next: string[]) {
     notchStorage.setItem(pinsKey, JSON.stringify(next));
@@ -285,14 +294,17 @@ export default function Shortcuts({ initialFiles }: { initialFiles: File[] | nul
   function togglePin(path: string) {
     savePins(pins.includes(path) ? pins.filter(p => p !== path) : [...pins, path]);
   }
-  const present = useMemo(() => new Set(paths.map(p => format(p).name)), [paths]);
-  const filters = ["All", ...(pins.length ? ["Pinned"] : []), ...[...formats.map(f => f.name), "Other"].filter(f => present.has(f))];
+  const present = useMemo(() => new Set(paths.map(p => format(p, folders.has(p)).name)), [paths, folders]);
+  const filters = ["All", ...(pins.length ? ["Pinned"] : []), ...["Folders", ...formats.map(f => f.name), "Other"].filter(f => present.has(f))];
   const filter = filters.includes(selected) ? selected : "All";
   const visiblePaths = useMemo(() => {
-    const matches = paths.filter(path => filter === "All" || (filter === "Pinned" && pins.includes(path)) || format(path).name === filter);
+    const needle = query.trim().toLocaleLowerCase();
+    const matches = paths.filter(path => path.toLocaleLowerCase().includes(needle) &&
+      (filter === "All" || (filter === "Pinned" && pins.includes(path)) || format(path, folders.has(path)).name === filter));
     if (newestFirst) matches.reverse();
     return matches.sort((a, b) => Number(pins.includes(b)) - Number(pins.includes(a)));
-  }, [paths, pins, filter, newestFirst]);
+  }, [paths, pins, filter, newestFirst, folders, query]);
+  const previewPaths = useMemo(() => visiblePaths.filter(path => !folders.has(path)), [visiblePaths, folders]);
   const current = useRef(paths);
   const [repair, setRepair] = useState("");
   const target = useRef("");
@@ -300,12 +312,34 @@ export default function Shortcuts({ initialFiles }: { initialFiles: File[] | nul
   const [hover, setHover] = useState(false);
   const [message, setMessage] = useState("");
   function locate(path: string) { target.current = path; setRepair(path); setMessage(""); }
-  function save(next: string[]) {
+  function save(next: string[], addedFolder?: string) {
+    const dirs = new Set(readPaths(foldersKey).filter(path => next.includes(path)));
+    if (addedFolder) dirs.add(addedFolder);
+    if (dirs.size) notchStorage.setItem(foldersKey, JSON.stringify([...dirs]));
+    else notchStorage.removeItem(foldersKey);
+    setFolders(dirs);
     if (next.length) notchStorage.setItem(key, JSON.stringify(next));
     else notchStorage.removeItem(key);
     current.current = next;
     setPaths(next);
   }
+  function dragOut(path: string) {
+    tapDispatcherRef.current?.cancel();
+    void invoke("shortcut_drag", { path }).catch(error => setMessage(String(error)));
+  }
+
+  async function pickFolder() {
+    try {
+      const path = await withFilePicker(() => invoke<string | null>("shortcut_pick_folder"));
+      if (!path) return;
+      const existing = current.current.find(p => p.toLowerCase() === path.toLowerCase());
+      save(existing ? current.current : [...current.current, path], existing ?? path);
+      setQuery("");
+      setFilter("Folders");
+      setMessage("");
+    } catch (error) { setMessage(String(error)); }
+  }
+
   function changeLayout(next: ShortcutLayout) {
     tapDispatcherRef.current?.cancel();
     setLayout(next);
@@ -376,17 +410,17 @@ export default function Shortcuts({ initialFiles }: { initialFiles: File[] | nul
         closePreview();
         return;
       }
-      if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && visiblePaths.length > 1) {
+      if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && previewPaths.length > 1) {
         e.preventDefault();
         e.stopPropagation();
-        const idx = visiblePaths.indexOf(preview.path);
-        const nextIdx = stepPreviewIndex(idx, e.key === "ArrowLeft" ? -1 : 1, visiblePaths.length);
-        if (nextIdx >= 0) openPreview(visiblePaths[nextIdx]);
+        const idx = previewPaths.indexOf(preview.path);
+        const nextIdx = stepPreviewIndex(idx, e.key === "ArrowLeft" ? -1 : 1, previewPaths.length);
+        if (nextIdx >= 0) openPreview(previewPaths[nextIdx]);
       }
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [preview, visiblePaths, closePreview, openPreview]);
+  }, [preview, previewPaths, closePreview, openPreview]);
 
   useEffect(() => {
     let active = true;
@@ -398,7 +432,7 @@ export default function Shortcuts({ initialFiles }: { initialFiles: File[] | nul
       const errors: string[] = [];
       for (const path of payload) {
         try {
-          await invoke("shortcut_file", { path, open: false });
+          const folder = await invoke<boolean>("shortcut_file", { path, open: false });
           if (!active || (old && old !== target.current)) return;
           if (old) {
             thumbnailCache.invalidate(old);
@@ -409,7 +443,7 @@ export default function Shortcuts({ initialFiles }: { initialFiles: File[] | nul
           const next = current.current.filter(p => p !== old);
           if (!next.some(p => p.toLowerCase() === path.toLowerCase())) next.push(path);
           if (old) savePins([...new Set(readPaths(pinsKey).map(p => p === old ? next.find(n => n.toLowerCase() === path.toLowerCase())! : p))]);
-          save(next);
+          save(next, folder ? next.find(p => p.toLowerCase() === path.toLowerCase()) : undefined);
           if (old) locate("");
         } catch (error) { errors.push(String(error)); }
       }
@@ -417,6 +451,7 @@ export default function Shortcuts({ initialFiles }: { initialFiles: File[] | nul
         setMessage(errors[0] ?? "");
         if (!errors.length && payload.length) {
           setFilter("All");
+          setQuery("");
         }
       }
     });
@@ -472,9 +507,9 @@ export default function Shortcuts({ initialFiles }: { initialFiles: File[] | nul
   }
 
   function stepPreview(delta: -1 | 1) {
-    if (!preview || visiblePaths.length < 2) return;
-    const nextIdx = stepPreviewIndex(visiblePaths.indexOf(preview.path), delta, visiblePaths.length);
-    if (nextIdx >= 0) openPreview(visiblePaths[nextIdx]);
+    if (!preview || previewPaths.length < 2) return;
+    const nextIdx = stepPreviewIndex(previewPaths.indexOf(preview.path), delta, previewPaths.length);
+    if (nextIdx >= 0) openPreview(previewPaths[nextIdx]);
   }
 
   const masonryColumns = layout === "masonry"
@@ -529,7 +564,9 @@ export default function Shortcuts({ initialFiles }: { initialFiles: File[] | nul
                   key={path}
                   path={path}
                   observeThumb={observeThumb}
-                  onTap={handleCardTap}
+                  folder={folders.has(path)}
+                  onDrag={dragOut}
+                  onTap={folders.has(path) ? open : handleCardTap}
                   pinned={pins.includes(path)} toggle={togglePin}
                   onRemove={removeShortcut}
                 />
@@ -541,8 +578,10 @@ export default function Shortcuts({ initialFiles }: { initialFiles: File[] | nul
       {visiblePaths.length > 0 && layout === "list" && (
         <ul className="shortcut-list">
           {visiblePaths.map(path => (
-            <li key={path}>
-              <FileThumbnail path={path} observeThumb={observeThumb} onPreview={openPreview} />
+            <li key={path} draggable onDragStart={event => { event.preventDefault(); dragOut(path); }}>
+              {folders.has(path) ? <div className="file-thumb"><button aria-label={"Open folder " + fileName(path)}
+                onClick={() => void open(path)}><i data-kind="Folders"><Folder size={16} /></i></button></div>
+                : <FileThumbnail path={path} observeThumb={observeThumb} onPreview={openPreview} />}
               <button className="shortcut-open" onClick={() => void open(path)} data-tooltip={path}>
                 <span><b>{fileName(path)}</b><small>{dirName(path)}</small></span>
               </button>
@@ -553,9 +592,15 @@ export default function Shortcuts({ initialFiles }: { initialFiles: File[] | nul
           ))}
         </ul>
       )}
-      {visiblePaths.length === 0 && <small className="hub-empty">{filter === "All" ? "Drop files here or onto the compact notch." : "No shortcuts in this category."}</small>}
+      {visiblePaths.length === 0 && <small className="hub-empty">{query.trim() ? "No matching shortcuts." : filter === "All" ? "Drop files or folders here or onto the compact notch." : "No shortcuts in this category."}</small>}
     </div>
-    <footer><span>{paths.length} {paths.length === 1 ? "shortcut" : "shortcuts"}</span><button disabled={!ready} onClick={() => picker.current?.click()}>{repair ? "Locate file" : "Add shortcut"}</button></footer>
+    <footer>
+      <input type="search" className="productivity-input" placeholder="Search files and folders" aria-label="Search files and folders"
+        value={query} onChange={event => setQuery(event.target.value)} />
+      <span>{visiblePaths.length} {visiblePaths.length === 1 ? "shortcut" : "shortcuts"}</span>
+      {!repair && <button className="add-folder" onClick={pickFolder}>Add folder</button>}
+      <button disabled={!ready} onClick={() => chooseFiles(picker.current)}>{repair ? "Locate file" : "Add shortcut"}</button>
+    </footer>
     {preview && previewFmt && <div className="file-preview" role="region" aria-label="File preview">
       <div className="file-preview-stage" onDoubleClick={() => { void open(preview.path); closePreview(); }}>
         {previewImageSrc ? (
@@ -583,7 +628,7 @@ export default function Shortcuts({ initialFiles }: { initialFiles: File[] | nul
             <button type="button" className="file-preview-primary" onClick={() => { void open(preview.path); closePreview(); }}>Open file</button>
           )}
           <div className="file-preview-nav">
-            {visiblePaths.length > 1 && <>
+            {previewPaths.length > 1 && <>
               <button type="button" aria-label="Previous file" data-tooltip="Previous file" onClick={() => stepPreview(-1)}><ChevronLeft size={13} /></button>
               <button type="button" aria-label="Next file" data-tooltip="Next file" onClick={() => stepPreview(1)}><ChevronRight size={13} /></button>
             </>}

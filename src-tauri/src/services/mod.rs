@@ -3,6 +3,7 @@ pub mod media_host;
 pub mod ytm_lyrics;
 mod vlc;
 pub mod audio_levels;
+pub mod audio_outputs;
 pub mod pip_attention;
 pub mod system_metrics;
 pub mod system_events;

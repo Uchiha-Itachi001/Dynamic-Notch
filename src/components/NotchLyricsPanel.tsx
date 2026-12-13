@@ -22,7 +22,7 @@ const INTERLUDE_ONLY_PATTERN = /^[\s\u266A\u266B\u266C\u2669\u{1F3B5}\u{1F3B6}\u
 const INITIAL_SETTLE_MS = 620;
 const BROWSE_HOLD_MS = 2600;
 
-function isInterludeLine(text: string): boolean {
+export function isInterludeLine(text: string): boolean {
   return INTERLUDE_ONLY_PATTERN.test(text);
 }
 
@@ -64,6 +64,9 @@ export const NotchLyricsPanel: React.FC<NotchLyricsPanelProps> = ({
   const activeLine = hasSynced && activeIndex >= 0 ? syncedLines[activeIndex] : undefined;
   const activeWords = useMemo(() => {
     if (!activeLine || isInterludeLine(activeLine.text)) return [];
+    // A lone line timestamp is not a word cue. Keep line-only LRC intact,
+    // including old offline entries with unverified word data removed.
+    if (!activeLine.words?.length && activeLine.endSec == null) return [];
     return resolveLineWordTimings(syncedLines, activeIndex, durationSec || lyrics?.durationSec);
   }, [activeLine, syncedLines, activeIndex, durationSec, lyrics?.durationSec]);
   const hasExplicitWordTimings = Boolean(activeLine?.words?.length);

@@ -51,7 +51,7 @@ impl Drop for MediaApartment {
     }
 }
 
-fn init_media_apartment() {
+pub(super) fn init_media_apartment() {
     thread_local! {
         static APARTMENT: MediaApartment =
             MediaApartment(unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).is_ok() });
@@ -472,13 +472,13 @@ fn get_friendly_source_name(app_id: &str) -> String {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 enum MediaTarget {
     Windows(GlobalSystemMediaTransportControlsSession),
     Local(LocalPlayer),
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct LocalPlayer {
     hwnd: isize,
     pid: u32,
@@ -533,7 +533,7 @@ struct LocalMediaWin {
 
 /// Win32 Local Media Player Fallback Scanner (VLC, MPC-HC, MPV, PotPlayer, foobar2000, AIMP, WMP, KMPlayer, MusicBee, GOM)
 /// Scans all top-level windows directly so background/unfocused playback is always detected
-fn scan_win32_media_players() -> Option<(MediaSessionInfo, LocalPlayer)> {
+fn local_windows() -> Vec<LocalMediaWin> {
     #[derive(Default)]
     struct Scan {
         players: Vec<LocalMediaWin>,
@@ -586,11 +586,15 @@ fn scan_win32_media_players() -> Option<(MediaSessionInfo, LocalPlayer)> {
         let _ = EnumWindows(Some(enum_proc), LPARAM(&mut scan as *mut _ as isize));
     }
 
+    scan.players
+}
+
+fn scan_win32_media_players() -> Option<(MediaSessionInfo, LocalPlayer)> {
     let previous = MEDIA_CACHE.lock().ok().and_then(|cache| {
         cache.cached_session.as_ref().map(|s| s.session_id.clone())
     });
     let mut fallback = None;
-    for candidate in scan.players.into_iter().filter_map(local_window_session) {
+    for candidate in local_windows().into_iter().filter_map(local_window_session) {
         if candidate.0.is_playing { return Some(candidate); }
         if fallback.is_none() || previous.as_ref() == Some(&candidate.0.session_id) {
             fallback = Some(candidate);
@@ -747,6 +751,101 @@ fn is_session_active_status(status: Option<GlobalSystemMediaTransportControlsSes
     )
 }
 
+#[derive(serde::Serialize)]
+pub struct PlayerOption {
+    id: u64,
+    name: String,
+    title: String,
+    playing: bool,
+    selected: bool,
+}
+
+#[derive(Default)]
+struct PlayerSelection {
+    next_id: u64,
+    choices: Vec<(u64, MediaTarget)>,
+    pinned: Option<MediaTarget>,
+}
+
+static PLAYERS: std::sync::LazyLock<Mutex<PlayerSelection>> = std::sync::LazyLock::new(Default::default);
+
+// The picker exposes short-lived handles, never window handles or commands from JS.
+// Keep the session object across track changes, even for two sessions of one browser.
+pub fn list_players() -> Result<Vec<PlayerOption>, String> {
+    init_media_apartment();
+    let mut sources = Vec::new();
+    if let Some(sessions) = acquire_session_manager().and_then(|m| m.GetSessions().ok()) {
+        for session in sessions {
+            let status = session.GetPlaybackInfo().ok().and_then(|info| info.PlaybackStatus().ok());
+            if !is_session_active_status(status) { continue; }
+            let app = session.SourceAppUserModelId().unwrap_or_default().to_string();
+            let title = media_result_within!(session.TryGetMediaPropertiesAsync(), Duration::from_millis(350))
+                .and_then(|p| p.Title().ok()).unwrap_or_default().to_string();
+            let name = if title.to_lowercase().contains("youtube") || app.to_lowercase().contains("youtube") {
+                "YouTube".to_owned()
+            } else { get_friendly_source_name(&app) };
+            sources.push((MediaTarget::Windows(session), name, title,
+                status == Some(GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)));
+        }
+    }
+    for (info, player) in local_windows().into_iter().filter_map(local_window_session) {
+        let name = get_friendly_source_name(&player.exe);
+        if sources.iter().any(|(_, n, t, _)| n == &name && clean_media_title(t) == info.title) { continue; }
+        sources.push((MediaTarget::Local(player), name, info.title, info.is_playing));
+    }
+    let mut state = PLAYERS.lock().map_err(|_| "Player list unavailable")?;
+    state.choices.clear();
+    let mut result = vec![PlayerOption {
+        id: 0, name: "Automatic".into(), title: "Follow the active player".into(),
+        playing: false, selected: state.pinned.is_none(),
+    }];
+    for (target, name, title, playing) in sources {
+        state.next_id += 1;
+        let id = state.next_id;
+        let selected = state.pinned.as_ref() == Some(&target);
+        state.choices.push((id, target));
+        result.push(PlayerOption { id, name, title, playing, selected });
+    }
+    Ok(result)
+}
+
+pub fn select_player(id: u64) -> Result<(), String> {
+    init_media_apartment();
+    let _scan = FETCH_LOCK.lock().map_err(|_| "Player unavailable")?;
+    let selection = if id == 0 { None } else {
+        let target = PLAYERS.lock().map_err(|_| "Player list unavailable")?.choices.iter()
+            .find(|(key, _)| *key == id)
+            .ok_or("The player list changed. Refresh and try again.")?.1.clone();
+        if !target_is_active(&target) { return Err("This player closed. Refresh and try again.".into()); }
+        Some(target)
+    };
+    PLAYERS.lock().map_err(|_| "Player list unavailable")?.pinned = selection;
+    // Invalidate the previous transport immediately, before the watcher has
+    // finished reading metadata for the new player.
+    if let Ok(mut cache) = MEDIA_CACHE.lock() { cache.target = None; }
+    notify_media_changed();
+    Ok(())
+}
+
+fn target_is_active(target: &MediaTarget) -> bool {
+    match target {
+        MediaTarget::Local(player) => player.hwnd().is_some(),
+        MediaTarget::Windows(player) => {
+            let status = player.GetPlaybackInfo().and_then(|p| p.PlaybackStatus()).ok();
+            is_session_active_status(status) && acquire_session_manager()
+                .and_then(|mgr| mgr.GetSessions().ok())
+                .is_some_and(|sessions| sessions.into_iter().any(|s| s == *player))
+        }
+    }
+}
+
+fn pinned_target() -> Option<MediaTarget> {
+    let target = PLAYERS.lock().ok()?.pinned.clone()?;
+    if target_is_active(&target) { return Some(target); }
+    PLAYERS.lock().ok()?.pinned = None;
+    None
+}
+
 fn select_best_gsmtc_session(
     mgr: &GlobalSystemMediaTransportControlsSessionManager,
 ) -> Result<Option<GlobalSystemMediaTransportControlsSession>, windows::core::Error> {
@@ -831,6 +930,18 @@ fn filetime_to_unix_ms(ticks: i64) -> Option<u64> {
 #[cfg(test)]
 mod transport_tests {
     use super::*;
+
+    #[test]
+    #[ignore = "read-only check on a Windows desktop with active players"]
+    fn enumerate_players() {
+        let items = list_players().unwrap();
+        assert_eq!(items[0].id, 0);
+        assert_eq!(items.iter().filter(|item| item.selected).count(), 1);
+        let choices = PLAYERS.lock().unwrap().choices.clone();
+        assert_eq!(choices.len() + 1, items.len());
+        println!("{} active players", choices.len());
+        for (_, player) in choices { assert!(target_is_active(&player)); }
+    }
 
     #[test]
     fn timeline_with_nonzero_origin_and_limited_seek_range() {
@@ -936,8 +1047,18 @@ pub fn get_current_media_session() -> Option<MediaSessionInfo> {
 
     init_media_apartment();
 
-    let mut selected_session: Option<GlobalSystemMediaTransportControlsSession> = None;
-    if let Some(mgr) = acquire_session_manager() {
+    let pinned = pinned_target();
+    let mut pinned_local = None;
+    let mut selected_session = None;
+    if let Some(MediaTarget::Local(player)) = &pinned {
+        pinned_local = local_windows().into_iter().find(|win| &win.player == player)
+            .and_then(local_window_session);
+        if pinned_local.is_none() { PLAYERS.lock().ok()?.pinned = None; }
+    }
+    let pinned_windows = matches!(pinned, Some(MediaTarget::Windows(_)));
+    if let Some(MediaTarget::Windows(session)) = pinned {
+        selected_session = Some(session);
+    } else if let Some(mgr) = pinned_local.is_none().then(acquire_session_manager).flatten() {
         selected_session = match select_best_gsmtc_session(&mgr) {
             Ok(session) => session,
             Err(_) => refresh_session_manager()
@@ -1253,8 +1374,8 @@ pub fn get_current_media_session() -> Option<MediaSessionInfo> {
         .as_ref()
         .map(|session| !session.is_playing || session.title.is_empty())
         .unwrap_or(true);
-    let win32_media = if should_scan_win32 {
-        scan_win32_media_players()
+    let win32_media = if !pinned_windows && should_scan_win32 {
+        pinned_local.or_else(scan_win32_media_players)
     } else {
         None
     };

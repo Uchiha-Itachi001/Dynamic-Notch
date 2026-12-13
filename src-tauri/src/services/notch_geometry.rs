@@ -42,7 +42,7 @@ impl NotchRegion {
         [self.x, self.y, self.width, self.height, self.top_radius, self.bottom_radius, self.ear_size]
             .iter().all(|value| value.is_finite())
             && self.width > 0.0 && self.height > 0.0
-            && self.width <= 4096.0 && self.height <= 4096.0
+            && self.width <= 16384.0 && self.height <= 16384.0
             && self.top_radius >= 0.0 && self.bottom_radius >= 0.0
             && (0.0..=32.0).contains(&self.ear_size)
     }
@@ -178,6 +178,17 @@ mod tests {
         assert!(!contains(&region, 2.0, 498.0, 10.0));
         assert!(contains(&region, 2.0, 638.0, 1.0));
         assert!(!contains(&region, 2.0, 643.0, 6.0));
+    }
+
+    #[test]
+    fn immersive_lyrics_can_use_the_entire_display() {
+        let region = NotchRegion {
+            x: 0.0, y: 0.0, width: 5120.0, height: 2160.0,
+            top_radius: 0.0, bottom_radius: 0.0, ear_size: 0.0,
+        };
+        assert!(region.is_valid());
+        assert!(contains(&region, 1.0, 5119.0, 2159.0));
+        assert!(!contains(&region, 1.0, 5121.0, 2159.0));
     }
 
     #[test]

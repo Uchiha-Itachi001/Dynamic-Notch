@@ -144,8 +144,8 @@
 }
 
 .notch-continuous .notch-surface.dynamic-notch--expanded.dynamic-notch--expanded-lyrics {
-  --surface-width: 584px;
-  --surface-height: 168px;
+  --surface-width: 604px;
+  --surface-height: 184px;
 }
 
 .notch-continuous .notch-surface.dynamic-notch--ios-active {
@@ -163,14 +163,14 @@
 }
 
 .notch-continuous .notch-surface.dynamic-notch--calendar {
-  --surface-width: 320px;
-  --surface-height: 200px;
+  --surface-width: 536px;
+  --surface-height: 230px;
   --surface-pad-x: 16px;
   --surface-pad-y: 11px;
 }
 
 .notch-continuous .notch-surface.dynamic-notch--tool {
-  --surface-height: 164px;
+  --surface-height: 196px;
   --surface-pad-y: 11px;
 }
 .notch-continuous .notch-surface.dynamic-notch--compact-tool {
@@ -189,8 +189,8 @@
   --surface-height: 268px;
 }
 .notch-continuous .notch-surface.dynamic-notch--capture {
-  --surface-width: 484px;
-  --surface-height: 196px;
+  --surface-width: 504px;
+  --surface-height: 236px;
 }
 .notch-continuous.dynamic-notch-wrapper--drop-target .notch-surface {
   box-shadow: 0 0 16px rgba(48, 209, 88, 0.35) !important;
@@ -569,7 +569,7 @@
   --media-art-height: var(--media-art-size);
   --media-art-radius: 12px;
   --media-text-left: 60px;
-  --media-title-size: 13.5px;
+  --media-title-size: 15px;
   --media-header-height: 48px;
   --media-row-left: 16px;
 }
@@ -590,8 +590,8 @@
     right var(--surface-duration) var(--surface-spring),
     height var(--surface-duration) var(--surface-spring);
 }
-.notch-media-layout--expanded .notch-card-top-row { top: 12px; left: 16px; right: 16px; }
-.notch-media-layout--expanded.notch-media-layout--lyrics .notch-card-top-row { right: calc(50% + 14px); }
+.notch-media-layout--expanded .notch-card-top-row { top: 13px; left: 16px; right: 16px; }
+.notch-media-layout--expanded.notch-media-layout--lyrics .notch-card-top-row { top: 19px; right: calc(50% + 16px); }
 .notch-media-layout .notch-card-media-left { display: contents; }
 .notch-continuous .notch-media-layout .notch-card-art {
   position: absolute;
@@ -628,7 +628,7 @@
     left var(--surface-duration) var(--surface-spring),
     translate var(--surface-duration) var(--surface-spring), opacity 140ms ease;
 }
-.notch-media-layout--expanded .notch-card-title { left: 0; translate: 0 0; }
+.notch-media-layout--expanded .notch-card-title { left: 0; translate: 0 0; letter-spacing: -.025em; }
 
 .notch-scrubber-track--continuous {
   --media-progress: 0;
@@ -747,13 +747,18 @@
 .notch-scrubber-track:has(.notch-seek-input:focus-visible) { outline: 2px solid currentColor; outline-offset: 3px; }
 .notch-scrubber-track[data-seekable="false"], .notch-seek-input:disabled { cursor: default; }
 .notch-scrubber-track[data-position-known="false"] .notch-scrubber-thumb { visibility: hidden; }
-.notch-btn-icon--play:disabled { opacity: 0.45; cursor: default; }
 .notch-media-layout .notch-card-artist {
   max-height: 0;
   opacity: 0;
   transition: max-height var(--surface-duration) var(--surface-spring), opacity 160ms ease;
 }
-.notch-media-layout--expanded .notch-card-artist { max-height: 16px; opacity: 1; }
+.notch-media-layout--expanded .notch-card-artist {
+  max-height: 17px;
+  opacity: 1;
+  color: #ffffffa8;
+  font-size: 12px;
+  line-height: 17px;
+}
 .notch-media-layout .notch-card-wave-right {
   position: absolute;
   top: 50%;
@@ -767,7 +772,7 @@
   top: 78px;
   left: 16px;
   right: 16px;
-  bottom: 12px;
+  bottom: 10px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -784,44 +789,22 @@
     right var(--surface-duration) var(--surface-spring), visibility 0s;
 }
 .notch-media-layout--expanded.notch-media-layout--lyrics .notch-media-details {
-  top: 72px;
-  right: calc(50% + 14px);
-}
-.notch-media-layout--expanded.notch-media-layout--lyrics .notch-card-controls-row {
-  padding: 4px 2px 2px;
-}
-.dynamic-notch--expanded .notch-card-controls-row .notch-btn-icon--lyrics-active,
-.dynamic-notch--expanded .notch-card-controls-row .notch-btn-icon--lyrics-active:hover {
-  border-radius: 50% !important;
-  background: rgba(255, 255, 255, 0.14) !important;
-  color: #ffffff !important;
-  box-shadow: 0 0 14px var(--wave-glow, rgba(56, 189, 248, 0.28)),
-    inset 0 1px 0 rgba(255, 255, 255, 0.2) !important;
-  opacity: 1 !important;
+  top: 88px;
+  right: calc(50% + 16px);
+  bottom: 19px;
 }
 .notch-lyrics-panel {
   position: absolute;
-  top: 10px;
-  bottom: 10px;
-  left: calc(50% + 2px);
-  right: 10px;
+  top: 44px;
+  bottom: 9px;
+  left: calc(50% + 4px);
+  right: 6px;
   display: flex;
   flex-direction: column;
-  border-radius: 20px;
-  background: linear-gradient(
-    165deg,
-    color-mix(in srgb, var(--wave-color, #1e293b) 14%, rgba(12, 14, 20, 0.32)) 0%,
-    rgba(8, 10, 15, 0.46) 100%
-  );
-  border: 1px solid rgba(255, 255, 255, 0.07);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
   overflow: hidden;
   min-width: 0;
   contain: layout style;
   animation: notch-lyrics-reveal 240ms var(--surface-ease) 75ms both !important;
-}
-.dynamic-notch-wrapper--oneui .notch-lyrics-panel {
-  border-radius: 12px;
 }
 @keyframes notch-lyrics-reveal {
   0% { opacity: 0; transform: translateX(8px) scale(0.985); }
@@ -858,7 +841,7 @@
 .notch-lyrics-list {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 8px;
 }
 .notch-lyrics-list--synced {
   padding: 54px 0;
@@ -874,7 +857,7 @@
   border: 0;
   background: transparent;
   font-family: inherit;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
   line-height: 1.32;
   letter-spacing: -0.012em;
@@ -892,23 +875,19 @@ button.notch-lyrics-line {
   transition-property: color, opacity, filter, transform, font-size, line-height, letter-spacing;
 }
 .notch-lyrics-line[data-distance="1"] {
-  color: rgba(255, 255, 255, 0.50);
-  filter: blur(0.65px);
+  color: rgba(255, 255, 255, 0.59);
   transform: scale(0.99);
 }
 .notch-lyrics-line[data-distance="2"] {
   color: rgba(255, 255, 255, 0.34);
-  filter: blur(1.25px);
   transform: scale(0.97);
 }
 .notch-lyrics-line[data-distance="3"] {
   color: rgba(255, 255, 255, 0.23);
-  filter: blur(1.9px);
   transform: scale(0.955);
 }
 .notch-lyrics-line[data-distance="4"] {
   color: rgba(255, 255, 255, 0.15);
-  filter: blur(2.5px);
   transform: scale(0.94);
 }
 .notch-lyrics-line--past[data-distance="1"] {
@@ -952,7 +931,7 @@ button.notch-lyrics-line:focus-visible {
   border-radius: 4px;
 }
 .notch-lyrics-line--active {
-  font-size: 16px;
+  font-size: 18px;
   font-weight: 700;
   line-height: 1.24;
   letter-spacing: -0.022em;

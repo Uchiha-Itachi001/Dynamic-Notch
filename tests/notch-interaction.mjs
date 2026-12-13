@@ -33,10 +33,27 @@ async function setup({ style = "island", islandTheme = "ios", media = false, med
     let micMuted = false;
     let speakerMuted = false;
     const position = () => mediaPosition + (mediaPlaying ? (performance.now() - mediaAnchor) / 1000 : 0);
+    const sampleCover = mediaTitle === "Northern Lights" ? `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+      <defs>
+        <linearGradient id="sky" x2="0.2" y2="1">
+          <stop stop-color="#140e3d"/><stop offset=".42" stop-color="#6546a0"/>
+          <stop offset=".63" stop-color="#f48691"/><stop offset=".74" stop-color="#ffbb82"/><stop offset="1" stop-color="#311544"/>
+        </linearGradient>
+        <radialGradient id="haze"><stop stop-color="#ffae84" stop-opacity=".8"/><stop offset="1" stop-color="#fb6888" stop-opacity="0"/></radialGradient>
+        <filter id="grain"><feTurbulence baseFrequency=".75" numOctaves="3" stitchTiles="stitch"/></filter>
+      </defs>
+      <path fill="url(#sky)" d="M0 0H512V512H0Z"/><circle cx="315" cy="295" r="200" fill="url(#haze)"/>
+      <circle cx="315" cy="262" r="60" fill="#fff1c7"/>
+      <path fill="#6a427e" d="M0 255 47 294 126 304 218 280 314 338 408 281 450 285 512 249V512H0Z"/>
+      <path fill="#463068" d="M0 225 96 262 175 320 288 365 358 323 452 302 512 278V512H0Z"/>
+      <path fill="#261c51" d="M0 290 67 306 190 361 245 379 302 374 407 330 512 290V512H0Z"/>
+      <path fill="#171634" d="M0 340 128 388 312 444 512 346V512H0Z"/>
+      <path filter="url(#grain)" opacity=".13" d="M0 0H512V512H0Z"/>
+    </svg>` : '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48"><rect width="48" height="48" fill="#24708b"/></svg>';
     const mediaSample = (seconds = position()) => ({
       session_id: "test-player", title: mediaTitle, artist: "Test Artist", is_playing: mediaPlaying,
       can_seek: true, can_toggle_play_pause: true, current_sec: Math.floor(seconds), duration_sec: 240,
-      album_art_base64: "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48"><rect width="48" height="48" fill="#24708b"/></svg>'),
+      album_art_base64: "data:image/svg+xml," + encodeURIComponent(sampleCover),
     });
     window.isTauri = true;
     window.__regions = [];
@@ -237,7 +254,8 @@ async function openToolsFromHome(page) {
   if (await mediaControls.isVisible()) {
     assert.deepEqual(await mediaControls.getByRole("button").evaluateAll(
       (buttons) => buttons.map((button) => button.getAttribute("aria-label")),
-    ), ["Open Playing App", "Previous", "Pause", "Next", "Show lyrics"]);
+    ), ["Choose audio output", "Previous", "Pause", "Next", "Show lyrics"]);
+    assert(await page.getByRole("button", { name: "Open Playing App" }).isVisible());
     await verifyPageSlide(page, ".notch-expanded-settings-card", nextPage);
   }
   await verifyPageSlide(page, ".calendar-panel", nextPage);
@@ -387,7 +405,7 @@ async function testNotchInteractions() {
     await verifyPageSlide(p, ".notch-capture-card", () => focus.getByRole("button", { name: "Quick capture", exact: true }).click());
     await newCapture.click();
     assert.equal(await editor.inputValue(), "Draft for tomorrow");
-    if (output) await p.screenshot({ path: `${output}/${style}-capture.png`, clip: { x: 400, y: 0, width: 480, height: 200 } });
+    if (output) await p.screenshot({ path: `${output}/${style}-capture.png`, clip: { x: 350, y: 0, width: 580, height: 260 } });
     await editor.press("Control+Enter");
     await savedNote.waitFor();
     await newCapture.click();
@@ -728,9 +746,9 @@ async function testNotchInteractions() {
     if (output) await page.screenshot({ path: `${output}/${style}-dashboard.png`, clip: { x: 400, y: 0, width: 480, height: 215 } });
     await page.locator(".notch-surface").dispatchEvent("wheel", { deltaX: 75, bubbles: true });
     await page.waitForTimeout(600);
-    assert.equal((await bounds(page)).width, 320);
+    assert.equal((await bounds(page)).width, 536);
     assert.equal(await page.locator(".calendar-day").count(), 42);
-    if (output) await page.screenshot({ path: `${output}/${style}-calendar.png`, clip: { x: 400, y: 0, width: 480, height: 200 } });
+    if (output) await page.screenshot({ path: `${output}/${style}-calendar.png`, clip: { x: 340, y: 0, width: 600, height: 260 } });
     const collapse = await sampleTransition(page, () => page.keyboard.press("Escape"));
     assert(collapse.some((frame) => frame.width > 148 && frame.width < 308), "collapse should pass through intermediate widths");
     await page.getByRole("button", { name: "Open calendar" }).waitFor();
@@ -740,101 +758,7 @@ async function testNotchInteractions() {
     console.log(`${style}: compact, continuous expand/collapse, dashboard, calendar and DPI payload passed`);
   }
 
-  for (const style of ["notch", "island"]) for (const bluetooth of [false, true]) {
-    const { context, page, errors } = await setup({ style, media: true, bluetooth });
-    const gapCenter = await page.evaluate(() => {
-      const art = document.querySelector(".notch-card-art").getBoundingClientRect();
-      const wave = document.querySelector(".notch-equalizer-wave").getBoundingClientRect();
-      const title = document.querySelector(".notch-card-title").getBoundingClientRect();
-      return Math.abs((art.right + wave.left) / 2 - (title.left + title.right) / 2);
-    });
-    assert(gapCenter < 2, "compact title must be centered between cover and equalizer");
-    assert((await bounds(page)).width <= 196);
-    if (bluetooth) assert.equal(await page.locator("[data-notch-surface]").count(), 2);
-    const mediaFrames = await sampleTransition(page, () => page.locator(".notch-surface").click());
-    assert(mediaFrames.some(frame => frame.width > 352), "the player should spring past its 348px resting width");
-    assert(mediaFrames.every((frame) => frame.mediaConnected), "media elements must stay mounted during expansion");
-    assert(mediaFrames.some((frame) => frame.artWidth > 25 && frame.artWidth < 46), "cover must grow with the surface");
-    assert(mediaFrames.some((frame) => frame.titleSize > 11.2 && frame.titleSize < 13.4), "title must resize with the surface");
-    assert(new Set(mediaFrames.map((frame) => Math.round(frame.waveX))).size >= 4, "equalizer must translate with the surface");
-    assert.equal((await bounds(page)).height, 152);
-    assert(await page.getByRole("button", { name: "Pause", exact: true }).isVisible());
-    assert(await page.getByRole("button", { name: "Next", exact: true }).isVisible());
-    const waveHeights = () => page.locator(".notch-content-current .notch-wave-bar").evaluateAll((bars) =>
-      bars.map((bar) => {
-        const style = getComputedStyle(bar);
-        return parseFloat(style.height) / parseFloat(style.getPropertyValue("--wave-max-height"));
-      }));
-    const emitLevel = async (level) => {
-      await page.evaluate((peak) => {
-        window.__audioTimer = setInterval(() => window.__emit("audio-output-bands", Array(6).fill(peak)), 33);
-      }, level);
-      await page.waitForFunction((peak) => {
-        const bars = [...document.querySelectorAll(".notch-content-current .notch-wave-bar")];
-        const paused = document.querySelector(".notch-equalizer-wave--paused");
-        const expected = paused ? 0.2 : 0.2 + peak * 0.8;
-        return bars.length === 6 && bars.every((bar) => {
-          const style = getComputedStyle(bar);
-          return Math.abs(parseFloat(style.height) / parseFloat(style.getPropertyValue("--wave-max-height")) - expected) < 0.01;
-        });
-      }, level);
-      const heights = await waveHeights();
-      await page.evaluate(() => clearInterval(window.__audioTimer));
-      return heights;
-    };
-    const quiet = await emitLevel(0.04);
-    const barColumns = () => page.locator(".notch-content-current .notch-wave-bar").evaluateAll(
-      (bars) => bars.map((bar) => {
-        const { x, y, width, height } = bar.getBoundingClientRect();
-        return { x, width, centerY: y + height / 2, radius: getComputedStyle(bar).borderRadius };
-      })
-    );
-    const quietColumns = await barColumns();
-    const loud = await emitLevel(0.81);
-    const loudColumns = await barColumns();
-    assert(loudColumns.every((bar, i) => bar.x === quietColumns[i].x && bar.width === quietColumns[i].width
-      && Math.abs(bar.centerY - quietColumns[i].centerY) < 0.05 && bar.radius === "999px"),
-    "bars must stay centered with rounded ends as their heights change");
-    assert(loud.every((height, i) => height > quiet[i] + 0.3), "bars must follow actual audio levels");
-    await page.waitForFunction(() => {
-      const bars = [...document.querySelectorAll(".notch-content-current .notch-wave-bar")];
-      return bars.length === 6 && bars.every((bar) => {
-        const style = getComputedStyle(bar);
-        return Math.abs(parseFloat(style.height) / parseFloat(style.getPropertyValue("--wave-max-height")) - 0.2) < 0.01;
-      });
-    }, undefined, { timeout: 2000 });
-    await page.getByRole("button", { name: "Pause", exact: true }).click();
-    assert((await emitLevel(1)).every((height) => Math.abs(height - 0.2) < 0.01), "paused media must stay still");
-    await page.getByRole("button", { name: "Play", exact: true }).click();
-    assert((await emitLevel(0)).every((height) => Math.abs(height - 0.2) < 0.01), "silence must stay still");
-    const mediaInset = await page.locator(".notch-content-current .notch-card-art").evaluate((art) =>
-      art.getBoundingClientRect().left - art.closest(".notch-surface").getBoundingClientRect().left);
-    assert(Math.abs(mediaInset - 16) < 1, "focusing media controls must keep the cover inset from the edge");
-    if (output) await page.screenshot({ path: `${output}/island-media.png`, clip: { x: 400, y: 0, width: 480, height: 200 } });
-    await page.evaluate(() => window.__emit("notch-peek-changed", true));
-    assert(await page.locator(".dynamic-notch-wrapper--peek-through").count());
-    await page.evaluate(() => window.__emit("notch-peek-changed", false));
-    const collapseFrames = await sampleTransition(page, () => page.evaluate(() => window.__emit("notch-outside-pointer-down", null)));
-    assert(collapseFrames.some(frame => frame.width < collapseFrames.at(-1).width - 2),
-      "the player should rebound to its compact width on close");
-    assert(collapseFrames.every((frame) => frame.mediaConnected), "media elements must stay mounted during collapse");
-    assert(collapseFrames.some((frame) => frame.artWidth > 25 && frame.artWidth < 46), "cover must shrink with the surface");
-    assert.equal(await page.getByRole("button", { name: "Pause", exact: true }).count(), 0, "collapsed controls must be inaccessible");
-    assert((await bounds(page)).width <= 196, JSON.stringify({ bounds: await bounds(page), className: await page.locator(".notch-surface").getAttribute("class"), errors }));
-    if (output) await page.screenshot({ path: `${output}/${style}-media-compact-${bluetooth}.png`, clip: { x: 400, y: 0, width: 480, height: 200 } });
-    await page.evaluate(() => { window.__mediaArt = document.querySelector(".notch-card-art"); document.querySelector(".notch-surface").click(); });
-    await page.waitForTimeout(80);
-    await page.keyboard.press("Escape");
-    await page.waitForTimeout(80);
-    await page.evaluate(() => document.querySelector(".notch-surface").click());
-    await page.waitForTimeout(600);
-    assert(await page.evaluate(() => window.__mediaArt === document.querySelector(".notch-card-art")), "rapid reversal must preserve the cover");
-    assert.equal((await bounds(page)).width, 348);
-    assert.equal(await page.locator(".notch-content-outgoing").count(), 0, "media reversals must not leave duplicate content");
-    assert.deepEqual(errors, []);
-    await context.close();
-    console.log(`${style} media (bluetooth=${bluetooth}): shared header, audio levels, controls, Peek and dismissal passed`);
-  }
+  await testMusicLayouts();
 
   const dual = await setup({ bluetooth: true });
   assert.equal(await dual.page.locator("[data-notch-surface]").count(), 2);
@@ -1497,7 +1421,409 @@ async function testPrivacyIndicators() {
   console.log("Horizontal privacy badges and active sensor controls passed in all three layouts");
 }
 
+async function testMusicLayouts() {
+  for (const style of ["notch", "island"]) for (const bluetooth of [false, true]) {
+    const { context, page, errors } = await setup({ style, media: true, bluetooth });
+    const gapCenter = await page.evaluate(() => {
+      const art = document.querySelector(".notch-card-art").getBoundingClientRect();
+      const wave = document.querySelector(".notch-equalizer-wave").getBoundingClientRect();
+      const title = document.querySelector(".notch-card-title").getBoundingClientRect();
+      return Math.abs((art.right + wave.left) / 2 - (title.left + title.right) / 2);
+    });
+    assert(gapCenter < 2, "compact title must be centered between cover and equalizer");
+    assert((await bounds(page)).width <= 196);
+    if (bluetooth) assert.equal(await page.locator("[data-notch-surface]").count(), 2);
+    const mediaFrames = await sampleTransition(page, () => page.locator(".notch-surface").click());
+    assert(mediaFrames.some(frame => frame.width > 352), "the player should spring past its 348px resting width");
+    assert(mediaFrames.every((frame) => frame.mediaConnected), "media elements must stay mounted during expansion");
+    assert(mediaFrames.some((frame) => frame.artWidth > 25 && frame.artWidth < 46), "cover must grow with the surface");
+    assert(mediaFrames.some((frame) => frame.titleSize > 11.2 && frame.titleSize < 13.4), "title must resize with the surface");
+    assert(new Set(mediaFrames.map((frame) => Math.round(frame.waveX))).size >= 4, "equalizer must translate with the surface");
+    assert.equal((await bounds(page)).height, 152);
+    assert(await page.getByRole("button", { name: "Pause", exact: true }).isVisible());
+    assert(await page.getByRole("button", { name: "Next", exact: true }).isVisible());
+    const waveHeights = () => page.locator(".notch-content-current .notch-wave-bar").evaluateAll((bars) =>
+      bars.map((bar) => {
+        const style = getComputedStyle(bar);
+        return parseFloat(style.height) / parseFloat(style.getPropertyValue("--wave-max-height"));
+      }));
+    const emitLevel = async (level) => {
+      await page.evaluate((peak) => {
+        window.__audioTimer = setInterval(() => window.__emit("audio-output-bands", Array(6).fill(peak)), 33);
+      }, level);
+      await page.waitForFunction((peak) => {
+        const bars = [...document.querySelectorAll(".notch-content-current .notch-wave-bar")];
+        const paused = document.querySelector(".notch-equalizer-wave--paused");
+        const expected = paused ? 0.2 : 0.2 + peak * 0.8;
+        return bars.length === 6 && bars.every((bar) => {
+          const style = getComputedStyle(bar);
+          return Math.abs(parseFloat(style.height) / parseFloat(style.getPropertyValue("--wave-max-height")) - expected) < 0.01;
+        });
+      }, level);
+      const heights = await waveHeights();
+      await page.evaluate(() => clearInterval(window.__audioTimer));
+      return heights;
+    };
+    const quiet = await emitLevel(0.04);
+    const barColumns = () => page.locator(".notch-content-current .notch-wave-bar").evaluateAll(
+      (bars) => bars.map((bar) => {
+        const { x, y, width, height } = bar.getBoundingClientRect();
+        return { x, width, centerY: y + height / 2, radius: getComputedStyle(bar).borderRadius };
+      })
+    );
+    const quietColumns = await barColumns();
+    const loud = await emitLevel(0.81);
+    const loudColumns = await barColumns();
+    assert(loudColumns.every((bar, i) => bar.x === quietColumns[i].x && bar.width === quietColumns[i].width
+      && Math.abs(bar.centerY - quietColumns[i].centerY) < 0.05 && bar.radius === "999px"),
+    "bars must stay centered with rounded ends as their heights change");
+    assert(loud.every((height, i) => height > quiet[i] + 0.3), "bars must follow actual audio levels");
+    await page.waitForFunction(() => {
+      const bars = [...document.querySelectorAll(".notch-content-current .notch-wave-bar")];
+      return bars.length === 6 && bars.every((bar) => {
+        const style = getComputedStyle(bar);
+        return Math.abs(parseFloat(style.height) / parseFloat(style.getPropertyValue("--wave-max-height")) - 0.2) < 0.01;
+      });
+    }, undefined, { timeout: 2000 });
+    await page.getByRole("button", { name: "Pause", exact: true }).click();
+    assert((await emitLevel(1)).every((height) => Math.abs(height - 0.2) < 0.01), "paused media must stay still");
+    await page.getByRole("button", { name: "Play", exact: true }).click();
+    assert((await emitLevel(0)).every((height) => Math.abs(height - 0.2) < 0.01), "silence must stay still");
+    const mediaInset = await page.locator(".notch-content-current .notch-card-art").evaluate((art) =>
+      art.getBoundingClientRect().left - art.closest(".notch-surface").getBoundingClientRect().left);
+    assert(Math.abs(mediaInset - 16) < 1, "focusing media controls must keep the cover inset from the edge");
+    if (output) await page.screenshot({ path: `${output}/island-media.png`, clip: { x: 400, y: 0, width: 480, height: 200 } });
+    await page.evaluate(() => window.__emit("notch-peek-changed", true));
+    assert(await page.locator(".dynamic-notch-wrapper--peek-through").count());
+    await page.evaluate(() => window.__emit("notch-peek-changed", false));
+    const collapseFrames = await sampleTransition(page, () => page.evaluate(() => window.__emit("notch-outside-pointer-down", null)));
+    assert(collapseFrames.some(frame => frame.width < collapseFrames.at(-1).width - 2),
+      "the player should rebound to its compact width on close");
+    assert(collapseFrames.every((frame) => frame.mediaConnected), "media elements must stay mounted during collapse");
+    assert(collapseFrames.some((frame) => frame.artWidth > 25 && frame.artWidth < 46), "cover must shrink with the surface");
+    assert.equal(await page.getByRole("button", { name: "Pause", exact: true }).count(), 0, "collapsed controls must be inaccessible");
+    assert((await bounds(page)).width <= 196, JSON.stringify({ bounds: await bounds(page), className: await page.locator(".notch-surface").getAttribute("class"), errors }));
+    if (output) await page.screenshot({ path: `${output}/${style}-media-compact-${bluetooth}.png`, clip: { x: 400, y: 0, width: 480, height: 200 } });
+    await page.evaluate(() => { window.__mediaArt = document.querySelector(".notch-card-art"); document.querySelector(".notch-surface").click(); });
+    await page.waitForTimeout(80);
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(80);
+    await page.evaluate(() => document.querySelector(".notch-surface").click());
+    await page.waitForTimeout(600);
+    assert(await page.evaluate(() => window.__mediaArt === document.querySelector(".notch-card-art")), "rapid reversal must preserve the cover");
+    assert.equal((await bounds(page)).width, 348);
+    assert.equal(await page.locator(".notch-content-outgoing").count(), 0, "media reversals must not leave duplicate content");
+    assert.deepEqual(errors, []);
+    await context.close();
+    console.log(`${style} media (bluetooth=${bluetooth}): shared header, audio levels, controls, Peek and dismissal passed`);
+  }
+}
+
+async function testMusicControls() {
+  const { page, context, errors } = await setup({
+    media: true, mediaTitle: "Northern Lights", mediaBg: "tint",
+    beforeNavigate: async (_context, page) => {
+      await page.route("https://lrclib.net/**", route => route.fulfill({ json: {
+        id: 49, trackName: "Northern Lights", artistName: "Test Artist", duration: 240,
+        syncedLyrics: "[00:30.00] Opening verse\n[01:29.00] Here we are again\n[02:35.00] Closing bridge",
+      } }));
+      await page.addInitScript(() => {
+        const { invoke } = window.__TAURI_INTERNALS__;
+        window.__choices = [];
+        window.__TAURI_INTERNALS__.invoke = async (command, args) => {
+          if (command === "media_focus_app") { window.__focusedPlayer = true; return; }
+          if (command === "list_media_players") return [
+            { id: 0, name: "Automatic", title: "", selected: true },
+            { id: 10, name: "Spotify", playing: true, title: "Northern Lights" },
+            { id: 12, name: "VLC", playing: false, title: "Local track" },
+          ];
+          if (command === "list_audio_outputs") return [
+            { id: "default", name: "Speakers", selected: true },
+            { id: "other", name: "Studio headphones", selected: false },
+          ];
+          if (command === "select_audio_output" || command === "select_media_player") {
+            if (window.__outputDisconnected && command === "select_audio_output") throw new Error("Device disconnected");
+            window.__choices.push([command, args.id]);
+            return;
+          }
+          return invoke(command, args);
+        };
+      });
+    },
+  });
+  page.setDefaultTimeout(6000);
+  const button = name => page.getByRole("button", { name, exact: true });
+  const capture = async (name, full = false) => {
+    if (output) {
+      await page.waitForTimeout(520);
+      await page.screenshot({ path: output + "/" + name + ".png",
+        clip: full ? undefined : { x: 320, y: 0, width: 640, height: 250 } });
+    }
+  };
+  const expanding = await sampleTransition(page, () => page.locator(".notch-surface").click());
+  assert(expanding.some(frame => frame.width > expanding.at(-1).width + 5), "music player should bounce on open");
+  await page.locator(".notch-card-art").getByRole("button", { name: "Open Playing App" }).click();
+  await page.waitForFunction(() => window.__focusedPlayer);
+  const checkPlayerPicker = async () => {
+    const bars = await page.locator(".music-source .notch-equalizer-wave").boundingBox();
+    const target = await button("Choose player").boundingBox();
+    const arrow = await button("Choose player").locator("svg").boundingBox();
+    assert(bars.x >= target.x && bars.x + bars.width < arrow.x && arrow.x + arrow.width <= target.x + target.width,
+      "the equalizer and arrow should be separate and share the same click area");
+  };
+  await checkPlayerPicker();
+  await page.mouse.move(0, 0);
+  const checkTimeline = async () => {
+    const dimensions = await page.locator(".notch-scrubber-track").evaluate(track => {
+      const thumb = getComputedStyle(track.querySelector(".notch-scrubber-thumb"));
+      return [
+        getComputedStyle(track).height,
+        getComputedStyle(track.querySelector(".notch-scrubber-wave")).height,
+        thumb.width, thumb.height, thumb.borderWidth,
+      ];
+    });
+    assert.deepEqual(dimensions, ["6px", "15px", "14px", "14px", "2px"]);
+  };
+  await checkTimeline();
+  await capture("player-default");
+  await button("Save to Notch favourites").click();
+  await capture("player");
+  await button("Choose player").click();
+  await capture("music-menu");
+  await page.locator(".music-choice", { hasText: "VLC" }).click();
+  await button("Choose audio output").click();
+  await capture("outputs");
+  await page.evaluate(() => { window.__outputDisconnected = true; });
+  await button("Studio headphones").click();
+  await page.getByText("Windows couldn’t switch outputs.", { exact: false }).waitFor();
+  await page.evaluate(() => { window.__outputDisconnected = false; });
+  await button("Refresh list").click();
+  await button("Studio headphones").click();
+  assert.deepEqual(await page.evaluate(() => window.__choices), [["select_media_player", 12], ["select_audio_output", "other"]]);
+  await button("Show lyrics").click();
+  const checkLyricsTools = async screenLabel => {
+    const labels = await page.locator(".lyrics-tools button").evaluateAll(
+      buttons => buttons.map(button => button.getAttribute("aria-label")));
+    assert.deepEqual(labels, ["Compact lyrics", screenLabel]);
+  };
+  await checkLyricsTools("Full-screen lyrics");
+  await button("Compact lyrics").click();
+  await page.mouse.move(0, 0);
+  await capture("synced");
+  await checkPlayerPicker();
+  await button("Full-screen lyrics").click();
+  await page.locator(".immersive-player .notch-lyrics-line--active", { hasText: "Here we are again" }).waitFor();
+  assert.equal(await page.locator(".notch-card-controls-row").isVisible(), false);
+  await capture("immersive", true);
+  await checkLyricsTools("Exit full-screen lyrics");
+  await checkTimeline();
+  const slider = page.getByRole("slider", { name: "Playback position" });
+  assert.equal(await slider.count(), 1);
+  await slider.press("Home");
+  await page.waitForFunction(() => window.__seeks.at(-1)?.positionSec === 0);
+  assert.deepEqual(await page.evaluate(() => {
+    const { x, y, width, height } = window.__regions.at(-1).regions[0];
+    return [x, y, width, height];
+  }), [0, 0, 1280, 720]);
+  await button("Opening verse").click();
+  await page.waitForFunction(() => window.__seeks.at(-1)?.positionSec === 30);
+  await page.keyboard.press("Escape");
+  await button("Full-screen lyrics").waitFor();
+  await page.waitForTimeout(520);
+  const closing = await sampleTransition(page, () => page.keyboard.press("Escape"));
+  assert(closing.some(frame => frame.width < closing.at(-1).width - 2), "compact lyrics should rebound on close");
+  assert.equal(await page.locator(".notch-page-dots").count(), 0);
+  await page.locator(".notch-card-title", { hasText: "Opening verse" }).waitFor();
+  await capture("compact-lyric");
+  await page.reload();
+  await page.locator(".notch-card-title", { hasText: "Here we are again" }).waitFor();
+  await page.locator(".notch-surface").click();
+  await button("Choose player").click();
+  await button("Favourites").click();
+  await button("Remove Northern Lights from favourites").click();
+  await button("Close music options").click();
+  await button("Save to Notch favourites").waitFor();
+  await button("Show lyrics").click();
+  await checkLyricsTools("Full-screen lyrics");
+  assert.equal(await button("Compact lyrics").getAttribute("aria-pressed"), "true");
+  assert.deepEqual(errors, []);
+  await context.close();
+
+  const plain = await setup({
+    style: "notch", media: true, mediaTitle: "Untimed song", reducedMotion: "reduce",
+    beforeNavigate: async (_context, p) => {
+      await p.route("https://lrclib.net/**", route => route.fulfill({ json: {
+        id: 50, trackName: "Untimed song", artistName: "Test Artist", duration: 240,
+        plainLyrics: "Opening verse\nClosing bridge",
+      } }));
+    },
+  });
+  const p = plain.page;
+  p.setDefaultTimeout(7000);
+  await p.locator(".notch-surface").click();
+  await p.getByRole("button", { name: "Show lyrics", exact: true }).click();
+  await p.locator(".notch-lyrics-line--plain").first().waitFor();
+  assert.equal(await p.locator(".lyrics-timing").count(), 0);
+  await p.getByRole("button", { name: "Compact lyrics", exact: true }).click();
+  await p.getByRole("button", { name: "Full-screen lyrics", exact: true }).click();
+  await p.setViewportSize({ width: 460, height: 690 });
+  const smallPanel = await p.locator(".immersive-player .notch-lyrics-panel").boundingBox();
+  assert(smallPanel.height > 300 && smallPanel.x + smallPanel.width <= 460);
+  await p.getByRole("button", { name: "Exit full-screen lyrics" }).click();
+  await p.setViewportSize({ width: 1280, height: 720 });
+  await p.keyboard.press("Escape");
+  await p.locator(".notch-surface.dynamic-notch--activity").waitFor();
+  assert.equal(await p.locator(".notch-card-title").textContent(), "Untimed song");
+  assert.equal(await p.locator(".notch-page-dots").count(), 0);
+  assert.deepEqual(plain.errors, []);
+  await plain.context.close();
+  console.log("Player, timeline, output picker, local favourites, compact and full-screen lyrics and persistence passed");
+}
+
+async function testProductivity(style = "island") {
+  const { context, page, errors } = await setup({ style, mockClock: true, beforeNavigate: async (_ctx, p) => {
+    await p.addInitScript(() => {
+      const original = window.__TAURI_INTERNALS__.invoke;
+      Object.defineProperty(navigator, "clipboard", {
+        value: { async writeText(text) { window.__copiedText = text; } },
+      });
+      window.__snapshots = 0;
+      window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+        if (cmd === "clipboard_snapshot") {
+          window.__snapshots++;
+          return { sequence: 2, text: args.since === null ? null : "Sample clipboard item" };
+        }
+        if (cmd === "shortcut_file") return false;
+        if (cmd === "shortcut_pick_folder") return "C:/Samples/Reports";
+        if (cmd === "shortcut_drag") { window.__dragged = args.path; return; }
+        if (cmd === "shortcut_thumbnail") return null;
+        return original(cmd, args);
+      };
+    });
+  }});
+  page.setDefaultTimeout(4500);
+  const surface = page.locator(".notch-surface");
+  const button = name => page.getByRole("button", { name, exact: true });
+  const swipe = async () => {
+    await surface.dispatchEvent("wheel", { deltaX: 75, bubbles: true });
+    await page.waitForTimeout(650);
+  };
+  const shot = async name => {
+    await page.waitForTimeout(320);
+    if (output) await page.screenshot({ path: output + "/" + style + "-" + name + ".png", clip: { x: 330, y: 0, width: 620, height: 310 } });
+  };
+  try {
+    await swipe();
+    await button("Open calendar").click();
+    await button("Add meeting").click();
+    await page.getByLabel("Meeting title").fill("Review meeting");
+    const time = await page.evaluate(() => {
+      const date = new Date(Date.now() + 12 * 60000);
+      return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    });
+    await page.getByLabel("Meeting time").fill(time);
+    await shot("meeting");
+    await button("Save").click();
+    await page.locator(".agenda-event").getByText("Review meeting").waitFor();
+    const chooser = page.waitForEvent("filechooser");
+    await button("Import calendar").click();
+    const file = await chooser;
+    await page.evaluate(() => window.__emit("notch-outside-pointer-down", null));
+    await file.setFiles({
+      name: "example.ics", mimeType: "text/calendar",
+      buffer: Buffer.from("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:mock\r\nSUMMARY:Demo sync\r\nDTSTART:20990504T121500Z\r\nEND:VEVENT\r\nEND:VCALENDAR"),
+    });
+    await page.getByText("Demo sync").waitFor();
+    await shot("agenda");
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(500);
+    await page.clock.fastForward(120000);
+    await page.locator(".osd-notif-title", { hasText: "Review meeting" }).waitFor();
+    await shot("reminder");
+    await page.locator(".osd-notif-title").click();
+    await page.locator(".agenda").waitFor();
+    await page.waitForTimeout(500);
+    await swipe();
+    await button("Pomodoro").click();
+    await button("5 minutes").click();
+    await button("Start focus").click();
+    await page.clock.fastForward(300100);
+    await page.getByText("Short break").waitFor();
+    await page.getByText("Today · 5 min · 1 session").waitFor();
+    await shot("break");
+    await button("Skip break").click();
+    await swipe();
+    await button("New capture").click();
+    await page.getByLabel("Capture text").fill("Trip ideas");
+    await button("Save").click();
+    await button("Pin capture").click();
+    await button("Edit capture").click();
+    await page.getByLabel("Capture text").fill("Trip ideas\nReserve train tickets");
+    await button("Save changes").click();
+    await page.getByLabel("Search captures").fill("train");
+    await button("Unpin capture").waitFor();
+    await button("Copy capture").click();
+    assert.equal(await page.evaluate(() => window.__copiedText), "Trip ideas\nReserve train tickets");
+    await shot("notes");
+    await button("Clipboard history").click();
+    assert.equal(await page.evaluate(() => window.__snapshots), 0);
+    await button("Enable history").click();
+    await page.getByRole("option", {name: /Sample clipboard/}).waitFor();
+    await button("Pin clipboard item").click();
+    await page.getByLabel("Search clipboard").fill("sample");
+    await button("Unpin clipboard item").waitFor();
+    await button("Copy clipboard item").click();
+    assert.equal(await page.evaluate(() => window.__copiedText), "Sample clipboard item");
+    await shot("clipboard");
+    await button("Recording").click();
+    await swipe();
+    await button("Add folder").click();
+    await button("Open folder Reports").waitFor();
+    await page.evaluate(() => window.__emit("shortcut-drop", ["C:/Samples/April.txt"]));
+    await button("Preview April.txt").waitFor();
+    await shot("hub");
+    await page.getByLabel("Search files and folders").fill("April");
+    assert.equal(await button("Open folder Reports").count(), 0);
+    const card = await button("Preview April.txt").boundingBox();
+    await page.mouse.move(card.x + 12, card.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(card.x + 100, card.y + 26, { steps: 6 });
+    await page.mouse.up();
+    await page.waitForFunction(() => window.__dragged === "C:/Samples/April.txt");
+    await button("Two-column list").click();
+    await page.getByLabel("Search files and folders").fill("Reports");
+    await button("Open folder Reports").waitFor();
+    await shot("folders");
+    await page.reload();
+    await page.locator(".notch-surface").waitFor();
+    await page.waitForTimeout(550);
+    await swipe();
+    await button("Open calendar").click();
+    await page.getByText("Demo sync").waitFor();
+    await page.waitForTimeout(500);
+    await swipe();
+    await page.getByText("Today · 5 min · 1 session").waitFor();
+    await swipe();
+    await button("Unpin capture").waitFor();
+    await button("Clipboard history").click();
+    await button("Unpin clipboard item").waitFor();
+    await button("Enable history").waitFor();
+    await button("Unpin clipboard item").click();
+    await button("Clear unpinned").click();
+    await page.getByText("No clips yet.").waitFor();
+    await swipe();
+    await button("Open folder Reports").waitFor();
+    assert.deepEqual(errors, []);
+    console.log(style + " productivity interactions passed");
+  } catch (error) {
+    await shot("failure");
+    console.log(errors, await page.locator("body").innerText());
+    throw error;
+  } finally { await context.close(); }
+}
+
 try {
+  const productivityOnly = process.argv.includes("--productivity");
   const powerOnly = process.argv.includes("--pip-power");
   const dragOnly = process.argv.includes("--drag-rim");
   const dashboardOnly = process.argv.includes("--dashboard");
@@ -1505,18 +1831,27 @@ try {
   const stabilityOnly = process.argv.includes("--stability");
   const offlineOnly = process.argv.includes("--offline-artwork");
   const privacyOnly = process.argv.includes("--privacy");
-  if (privacyOnly) await testPrivacyIndicators();
+  const musicOnly = process.argv.includes("--music-controls");
+  if (productivityOnly) {
+    await testProductivity("island");
+    await testProductivity("notch");
+  }
+  else if (musicOnly) await testMusicControls();
+  else if (privacyOnly) await testPrivacyIndicators();
   else if (offlineOnly) await testOfflineArtwork();
   else if (stabilityOnly) await testNotchStability();
   else if (resourcesOnly) await testResourceUse();
   else if (dashboardOnly) await testDashboard();
   else if (dragOnly) await testDragRim();
   else if (powerOnly) await testPipPowerTransitions();
-  else if (!process.argv.includes("--media")) {
+  else if (process.argv.includes("--media")) await testMusicLayouts();
+  else {
     await testNotchInteractions();
+    await testProductivity();
     await testPrivacyIndicators();
+    await testMusicControls();
   }
-  for (const reducedMotion of powerOnly || dragOnly || dashboardOnly || resourcesOnly || stabilityOnly || offlineOnly || privacyOnly ? [] : ["no-preference", "reduce"]) {
+  for (const reducedMotion of powerOnly || dragOnly || dashboardOnly || resourcesOnly || stabilityOnly || offlineOnly || privacyOnly || musicOnly || productivityOnly ? [] : ["no-preference", "reduce"]) {
     const clock = await setup({ media: true, mediaTitle: "Darshana", reducedMotion });
     const p = clock.page;
     await p.locator('.notch-media-layout[aria-label="Darshana"]').waitFor();
@@ -1741,7 +2076,7 @@ try {
   }
 
   // Lyrics toggle widens expanded notch, syncs active line, seeks on click, and restores compact width.
-  if (!privacyOnly) {
+  if (!privacyOnly && !musicOnly && !productivityOnly) {
     const lyricsSetup = await setup({
       media: true,
       mediaBg: "tint",

@@ -30,7 +30,7 @@ pub struct FilePreview {
     pub extension: String,
 }
 
-fn validate_shortcut_file(path: &str) -> Result<std::fs::Metadata, String> {
+fn validate_shortcut_path(path: &str) -> Result<std::fs::Metadata, String> {
     let file = Path::new(path);
     if !file.is_absolute() || path.contains('\0') || path.starts_with(r"\\.\") {
         return Err("Choose a file from File Explorer.".into());
@@ -39,6 +39,14 @@ fn validate_shortcut_file(path: &str) -> Result<std::fs::Metadata, String> {
         std::io::ErrorKind::NotFound => "File missing. Locate it again or remove the shortcut.".to_string(),
         _ => "File unavailable. Check the drive or access permissions.".to_string(),
     })?;
+    if !metadata.is_file() && !metadata.is_dir() {
+        return Err("Choose a regular file or folder.".into());
+    }
+    Ok(metadata)
+}
+
+fn validate_shortcut_file(path: &str) -> Result<std::fs::Metadata, String> {
+    let metadata = validate_shortcut_path(path)?;
     if !metadata.is_file() {
         return Err("Drop a file from File Explorer.".into());
     }
@@ -77,12 +85,67 @@ async fn open_with_shell(path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn shortcut_file(path: String, open: bool) -> Result<(), String> {
-    validate_shortcut_file(&path)?;
+pub async fn shortcut_file(path: String, open: bool) -> Result<bool, String> {
+    let is_folder = validate_shortcut_path(&path)?.is_dir();
     if open {
         open_with_shell(path).await?;
     }
-    Ok(())
+    Ok(is_folder)
+}
+
+fn shortcut_data_object(path: &str) -> windows::core::Result<windows::Win32::System::Com::IDataObject> {
+    use windows::Win32::UI::Shell::{BHID_DataObject, IShellItem, SHCreateItemFromParsingName};
+    unsafe {
+        let item: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(path), None)?;
+        item.BindToHandler(None, &BHID_DataObject)
+    }
+}
+
+// These synchronous commands run on the window's STA thread.
+#[tauri::command]
+pub fn shortcut_drag(window: WebviewWindow, path: String) -> Result<(), String> {
+    use windows::Win32::System::Ole::{OleInitialize, OleUninitialize, DROPEFFECT_COPY};
+    use windows::Win32::UI::Shell::SHDoDragDrop;
+
+    validate_shortcut_path(&path)?;
+    let hwnd = windows::Win32::Foundation::HWND(window.hwnd().map_err(|e| e.to_string())?.0);
+    unsafe {
+        OleInitialize(None).map_err(|e| e.to_string())?;
+        let result = (|| -> windows::core::Result<()> {
+            let data = shortcut_data_object(&path)?;
+            SHDoDragDrop(Some(hwnd), &data, None, DROPEFFECT_COPY)?;
+            Ok(())
+        })();
+        OleUninitialize();
+        result.map_err(|e| format!("Could not drag this shortcut. {e}"))
+    }
+}
+
+#[tauri::command]
+pub fn shortcut_pick_folder(window: WebviewWindow) -> Result<Option<String>, String> {
+    use windows::Win32::Foundation::ERROR_CANCELLED;
+    use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
+    use windows::Win32::UI::Shell::{
+        FileOpenDialog, IFileOpenDialog, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
+    };
+    let hwnd = windows::Win32::Foundation::HWND(window.hwnd().map_err(|e| e.to_string())?.0);
+    let pick = || -> windows::core::Result<Option<String>> {
+        unsafe {
+            let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+            dialog.SetOptions(dialog.GetOptions()? | FOS_FORCEFILESYSTEM | FOS_PICKFOLDERS)?;
+            if let Err(error) = dialog.Show(Some(hwnd)) {
+                if error.code() == ERROR_CANCELLED.to_hresult() {
+                    return Ok(None);
+                }
+                return Err(error);
+            }
+            let raw = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+            let path = raw.to_string();
+            CoTaskMemFree(Some(raw.0.cast()));
+            Ok(Some(path?))
+        }
+    };
+    pick().map_err(|e| format!("Could not select a folder. {e}"))
 }
 
 #[tauri::command]
@@ -411,6 +474,20 @@ mod preview_tests {
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
+    #[test]
+    fn windows_can_prepare_both_file_and_folder_for_drag_out() {
+        use windows::Win32::System::Ole::{OleInitialize, OleUninitialize};
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        unsafe { OleInitialize(None).unwrap() };
+        let results = [root.join("icons"), root.join("Cargo.toml")].map(|path| {
+            super::shortcut_data_object(path.to_str().unwrap()).map(drop)
+        });
+        unsafe { OleUninitialize() };
+        for result in results {
+            result.unwrap();
+        }
+    }
+
     fn unique_temp_path(name: &str) -> std::path::PathBuf {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         std::env::temp_dir().join(format!("notch_preview_{nanos}_{name}"))
@@ -461,6 +538,7 @@ mod preview_tests {
         assert!(err.contains("missing"));
 
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).display().to_string();
+        assert!(super::validate_shortcut_path(&dir).unwrap().is_dir());
         let dir_err = tauri::async_runtime::block_on(super::shortcut_preview(dir)).unwrap_err();
         assert!(dir_err.contains("Drop a file"));
     }

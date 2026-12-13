@@ -2,6 +2,16 @@ use crate::models::types::MediaSessionInfo;
 use crate::services::{media_host, ytm_lyrics};
 
 #[tauri::command(async)]
+pub fn list_media_players() -> Result<Vec<media_host::PlayerOption>, String> {
+    media_host::list_players()
+}
+
+#[tauri::command(async)]
+pub fn select_media_player(id: u64) -> Result<(), String> {
+    media_host::select_player(id)
+}
+
+#[tauri::command(async)]
 pub fn media_toggle_play_pause(session_id: Option<String>) -> Result<(), String> {
     media_host::toggle_play_pause(session_id.as_deref())
 }

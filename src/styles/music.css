@@ -1,0 +1,316 @@
+/* Shared control states. Keep the song and transport in the foreground. */
+:where(.music-actions, .music-transport, .lyrics-tools, .music-menu, .immersive-player footer) button {
+  display: grid;
+  place-items: center;
+  min-width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #ffffffb8;
+  font: inherit;
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease, scale 180ms var(--surface-spring);
+}
+:is(.music-actions, .music-transport, .lyrics-tools, .music-menu, .immersive-player footer) button:hover {
+  background: #ffffff14;
+  color: white;
+}
+:is(.music-actions, .music-transport, .lyrics-tools, .music-menu, .immersive-player footer) button:active {
+  scale: .92;
+}
+:is(.music-actions, .music-transport, .lyrics-tools, .music-menu, .immersive-player) button:focus-visible {
+  outline: 2px solid white;
+  outline-offset: -2px;
+}
+:is(.music-actions, .music-transport, .lyrics-tools, .music-menu, .immersive-player) button:disabled {
+  opacity: .42;
+  cursor: default;
+}
+
+.notch-media-layout--expanded .notch-card-text { right: 88px; gap: 2px; }
+.notch-card-art button {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: none;
+  background: #0007;
+  color: white;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+.notch-card-art button:is(:hover, :focus-visible) { opacity: 1; }
+.music-actions, .music-source { display: contents; }
+.notch-media-layout--expanded .music-actions {
+  position: absolute;
+  right: -4px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+.notch-media-layout--expanded .music-source {
+  position: relative;
+  display: block;
+  width: 50px;
+  height: 30px;
+}
+.music-actions .music-source button {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  padding-right: 4px;
+  justify-items: end;
+  color: #ffffff9e;
+  border-radius: 16px;
+}
+.notch-media-layout--expanded .music-source .notch-card-wave-right { right: 20px; }
+.music-actions .music-heart[aria-pressed="true"], .music-menu button.music-heart { color: #ff7892; }
+.music-heart[aria-pressed="true"] svg { scale: 1.08; }
+.music-heart svg { transition: scale 270ms var(--surface-spring); }
+.notch-card-controls-row.music-transport {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: 1fr 1fr 44px 1fr 1fr;
+  justify-items: center;
+  padding: 0;
+}
+.music-transport button { width: 34px; height: 34px; }
+.music-transport button:first-child { justify-self: start; }
+.music-transport button:last-child { justify-self: end; }
+.music-transport button:is(:nth-child(2), :nth-child(4)) { color: #fff; }
+.music-transport button.music-play, .immersive-player footer button:nth-child(2) {
+  background: #fff;
+  color: #101013;
+  height: 39px;
+  width: 39px;
+}
+.music-play .lucide-play, .immersive-player footer .lucide-play { translate: 1px; }
+.music-transport button:hover:not(:active), .immersive-player footer button:hover:not(:active) { scale: 1.07; }
+.music-transport button[aria-pressed="true"], .lyrics-tools button[aria-pressed="true"] {
+  color: white;
+  background: #ffffff24;
+}
+
+.notch-continuous[data-music-menu="true"] .notch-surface.dynamic-notch--expanded {
+  --surface-width: 348px;
+  --surface-height: 222px;
+}
+.notch-continuous[data-music-menu="true"] :is(.notch-card-top-row, .notch-media-details) {
+  visibility: hidden;
+  transition: none;
+}
+.music-menu {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 9px 13px 13px;
+  background: linear-gradient(150deg, #090b104d, #05050899);
+  color: white;
+  font-size: 12.5px;
+}
+.music-menu header, .lyrics-tools, .immersive-player footer {
+  display: flex;
+  align-items: center;
+}
+.music-menu header {
+  flex: none;
+  gap: 2px;
+  border-bottom: 1px solid #ffffff1c;
+  padding-bottom: 5px;
+  margin-bottom: 7px;
+}
+.music-menu header span { flex: 1; }
+.music-menu header button[aria-pressed] {
+  border-radius: 8px;
+  padding: 0 9px;
+  font-weight: 600;
+  position: relative;
+}
+.music-menu header [aria-pressed="true"] { color: white; }
+.music-menu header [aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  bottom: -6px;
+  inset-inline: 8px;
+  height: 2px;
+  border-radius: 4px;
+  background: white;
+}
+.music-menu p { margin: 4px 9px 8px; color: #ffffffb8; font-size: 11.5px; }
+.music-list { overflow: auto; scrollbar-width: thin; scrollbar-color: #ffffff40 transparent; }
+.music-menu .music-choice {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: auto;
+  min-height: 42px;
+  padding: 7px 11px;
+  border-radius: 11px;
+  box-sizing: border-box;
+  gap: 12px;
+  text-align: left;
+}
+.music-choice[aria-pressed="true"] { background: #ffffff12; color: #fff; }
+.music-choice > div { flex: 1; min-width: 0; }
+.music-choice :is(strong, small), .immersive-song > * {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.music-choice strong { font-weight: 600; color: white; }
+.music-choice small { margin-top: 2px; color: #ffffffa6; font-size: 11px; }
+.music-choice > svg:first-child { color: #ffffffb8; }
+.music-choice .lucide-audio-lines:first-child { color: var(--wave-gradient-top, #fff); }
+
+/* Lyrics share the album background and the player's center line. */
+.notch-continuous .notch-surface[data-compact-lyric="true"]:is(.dynamic-notch--activity, .notch-split-main--media) {
+  --surface-width: clamp(192px, calc(var(--compact-title-width) + 98px), 338px);
+}
+.notch-media-layout--lyrics::before {
+  content: "";
+  position: absolute;
+  inset: 16px auto 16px 50%;
+  width: 1px;
+  background: linear-gradient(transparent, #ffffff29 18%, #ffffff29 82%, transparent);
+}
+.notch-media-layout--lyrics .lyrics-tools {
+  position: absolute;
+  inset: 12px 14px auto calc(50% + 18px);
+}
+.lyrics-tools { gap: 4px; justify-content: flex-end; }
+.lyrics-tools strong { font-size: 13px; font-weight: 600; color: #ffffffbd; margin-right: auto; }
+
+/* Use the whole native hit region independently of notch scale and placement. */
+.dynamic-notch-wrapper.notch-continuous[data-immersive="true"] {
+  top: 0 !important;
+  left: 50% !important;
+  width: 100vw;
+  height: 100vh;
+  transform: translateX(-50%) !important;
+  transition: none !important;
+}
+.notch-continuous[data-immersive="true"] > .notch-surface { display: none !important; }
+.immersive-player {
+  --art-size: min(30vw, 47vh, 580px);
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: var(--art-size) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  padding: 9vh max(8vw, (100vw - 1680px) / 2);
+  column-gap: 7vw;
+  background: #13151b;
+  color: white;
+  overflow: hidden;
+  isolation: isolate;
+  pointer-events: auto;
+}
+.immersive-background {
+  position: absolute;
+  inset: -12%;
+  width: 124%;
+  height: 124%;
+  object-fit: cover;
+  filter: blur(6vw) saturate(1.4);
+  opacity: .52;
+  z-index: -2;
+  pointer-events: none;
+}
+.immersive-player::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(125deg, #0001 5%, #05050977 85%);
+  z-index: -1;
+}
+.immersive-player .lyrics-tools {
+  position: absolute;
+  top: 3vh;
+  right: 4vw;
+  gap: 10px;
+  z-index: 1;
+}
+.immersive-player .lyrics-tools button { min-width: 38px; height: 38px; font-size: 14px; }
+.immersive-player .lyrics-tools button > svg { width: 19px; height: 19px; }
+.immersive-now-playing {
+  align-self: center;
+  min-width: 0;
+  text-align: center;
+}
+.immersive-player header img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 5%;
+  object-fit: cover;
+  box-shadow: 0 16px 48px #0004, 0 2px 6px #0002;
+}
+.immersive-song {
+  margin: 3vh 0;
+  font-size: clamp(19px, min(2.2vw, 3.6vh), 36px);
+  letter-spacing: -.025em;
+}
+.immersive-song span { color: #ffffffa8; font-size: .69em; letter-spacing: 0; margin-top: .4em; }
+.immersive-player .notch-time-label { font-size: clamp(11px, 1vw, 15px); color: #ffffffbf; }
+.immersive-player footer { justify-content: center; margin-top: 2vh; gap: clamp(12px, 2vw, 40px); }
+.immersive-player footer button { width: 48px; height: 48px; color: white; }
+.immersive-player footer button:nth-child(2) { width: 54px; height: 54px; }
+.immersive-player .notch-lyrics-panel {
+  position: relative;
+  inset: auto;
+  min-height: 0;
+  animation: none !important;
+}
+.immersive-player .notch-lyrics-viewport { container-type: size; }
+.immersive-player .notch-lyrics-list { gap: 3vh; }
+.immersive-player .notch-lyrics-list--synced { padding-block: 50cqh; }
+.immersive-player .notch-lyrics-list--plain { padding-block: 14cqh; }
+.immersive-player .notch-lyrics-line {
+  font-size: clamp(25px, min(3.35vw, 6.2vh), 64px);
+  font-weight: 700;
+  line-height: 1.22;
+  letter-spacing: -.026em;
+  overflow-wrap: anywhere;
+  transform-origin: left;
+}
+.immersive-player .notch-lyrics-line--plain { color: #ffffffde; }
+.immersive-player .notch-lyrics-empty { font-size: 19px; }
+@media (max-aspect-ratio: 6/5), (max-width: 750px), (max-height: 490px) {
+  .immersive-player {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto auto;
+    padding: 18px 5vw;
+    row-gap: 10px;
+  }
+  .immersive-now-playing { display: contents; }
+  .immersive-player header {
+    grid-row: 1;
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    gap: 12px;
+    margin-right: 94px;
+  }
+  .immersive-player header img { width: 42px; border-radius: 10px; }
+  .immersive-song { text-align: left; min-width: 0; margin: 0; font-size: 16px; }
+  .immersive-player .lyrics-tools { top: 20px; right: 5vw; gap: 4px; }
+  .immersive-player .notch-lyrics-panel { grid-row: 2; }
+  .immersive-player .notch-card-scrubber-row { grid-row: 3; }
+  .immersive-player footer { grid-row: 4; margin: 0; }
+  .immersive-player footer button:nth-child(2) { width: 46px; height: 46px; }
+}
+@media (max-width: 540px) {
+  .immersive-player { padding-top: 66px; }
+  .immersive-player header { margin-right: 0; }
+  .immersive-player .lyrics-tools { inset: 14px 5vw auto; }
+}

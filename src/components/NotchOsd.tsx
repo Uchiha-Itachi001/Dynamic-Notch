@@ -1,5 +1,5 @@
 import React from "react";
-import { Mic, MicOff } from "lucide-react";
+import { CalendarDays, Mic, MicOff } from "lucide-react";
 import type { OSDState } from "../hooks/useOSDEvents";
 import { formatPrivacyAlertCopy } from "../services/privacyMonitor";
 import { PrivacyBadgeStack } from "./PrivacyBadge";
@@ -137,7 +137,7 @@ export const NotchOsd: React.FC<NotchOsdProps> = ({
         onClick={onNotificationClick ? (e) => { e.stopPropagation(); onNotificationClick(); } : undefined}
         style={onNotificationClick ? { cursor: "pointer" } : undefined}
       >
-        <div className="osd-notif-app-icon">{osd.notification.appIcon || "i"}</div>
+        <div className="osd-notif-app-icon">{osd.notification.app === "Calendar" ? <CalendarDays size={17} /> : osd.notification.appIcon || "i"}</div>
         <div className="osd-notif-content"><span className="osd-notif-title">{osd.notification.title}</span><span className="osd-notif-body">{osd.notification.body}</span></div>
         <div className="osd-notif-dot" />
       </div>,

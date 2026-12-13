@@ -212,7 +212,7 @@ unsafe fn watch(app: &AppHandle, enumerator: &IMMDeviceEnumerator, device: IMMDe
     }
 }
 
-unsafe fn endpoint_id(device: &IMMDevice) -> windows::core::Result<String> {
+pub(super) unsafe fn endpoint_id(device: &IMMDevice) -> windows::core::Result<String> {
     let id = device.GetId()?;
     let value = id.to_string();
     CoTaskMemFree(Some(id.0.cast()));

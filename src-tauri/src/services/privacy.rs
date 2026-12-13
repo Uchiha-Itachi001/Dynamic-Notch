@@ -397,7 +397,6 @@ mod imp {
         .is_ok()
     }
 
-    #[cfg(not(test))]
     pub fn start(app: AppHandle) {
         std::thread::spawn(move || {
             ensure_com_initialized();
@@ -469,12 +468,10 @@ mod imp {
         PrivacyAccessState::default()
     }
 
-    #[cfg(not(test))]
     pub fn start(_app: AppHandle) {}
 }
 
 pub use imp::read_privacy_access_state;
-#[cfg(not(test))]
 pub use imp::start;
 
 #[cfg(test)]
