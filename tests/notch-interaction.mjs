@@ -55,6 +55,7 @@ async function setup({ style = "island", islandTheme = "ios", media = false, med
       can_seek: true, can_toggle_play_pause: true, current_sec: Math.floor(seconds), duration_sec: 240,
       album_art_base64: "data:image/svg+xml," + encodeURIComponent(sampleCover),
     });
+    window.__sampleArt = mediaSample().album_art_base64;
     window.isTauri = true;
     window.__regions = [];
     window.__settingsCommands = [];
@@ -390,7 +391,7 @@ async function testNotchInteractions() {
     const capture = p.getByRole("region", { name: "Quick capture" });
     const newCapture = capture.getByRole("button", { name: "New capture" });
     const editor = capture.getByRole("textbox", { name: "Capture text" });
-    const savedNote = capture.getByRole("option", { name: /Draft for tomorrow/ });
+    const savedNote = capture.getByRole("button", { name: /Draft for tomorrow/ });
     const homeFromCapture = async () => {
       const nextPage = () => overlay.dispatchEvent("wheel", { deltaX: 75, bubbles: true });
       await verifyPageSlide(p, ".notch-files-card", nextPage);
@@ -405,7 +406,7 @@ async function testNotchInteractions() {
     await verifyPageSlide(p, ".notch-capture-card", () => focus.getByRole("button", { name: "Quick capture", exact: true }).click());
     await newCapture.click();
     assert.equal(await editor.inputValue(), "Draft for tomorrow");
-    if (output) await p.screenshot({ path: `${output}/${style}-capture.png`, clip: { x: 350, y: 0, width: 580, height: 260 } });
+    if (output) await p.screenshot({ path: `${output}/${style}-capture.png`, clip: { x: 260, y: 0, width: 760, height: 260 } });
     await editor.press("Control+Enter");
     await savedNote.waitFor();
     await newCapture.click();
@@ -419,7 +420,7 @@ async function testNotchInteractions() {
     await newCapture.click();
     assert.equal(await editor.inputValue(), "Keep this unfinished");
     await capture.getByRole("button", { name: "Saved (1)" }).click();
-    await savedNote.waitFor();
+    await savedNote.hover();
     await capture.getByRole("button", { name: "Delete capture" }).click();
     await capture.getByText("No saved captures yet.", { exact: true }).waitFor();
     await homeFromCapture();
@@ -486,7 +487,7 @@ async function testNotchInteractions() {
     assert.equal(await focus.count(), 1);
     await page.waitForTimeout(95);
     await wheel(focus.getByRole("button", { name: "Reset focus timer" }), 64);
-    const saved = capture.getByRole("listbox", { name: "Saved captures" });
+    const saved = capture.getByRole("list", { name: "Saved captures" });
     await saved.waitFor({ timeout: 1000 });
     await wheel(saved, -68); // Reverse without waiting for the previous slide to finish.
     await focus.waitFor({ timeout: 1000 });
@@ -495,7 +496,7 @@ async function testNotchInteractions() {
     const editor = capture.getByRole("textbox", { name: "Capture text" });
     await editor.fill("Swipe test note");
     await editor.press("Control+Enter");
-    await saved.getByRole("option", { name: /Swipe test note/ }).waitFor();
+    await saved.getByRole("button", { name: /Swipe test note/ }).waitFor();
     await wheel(saved, 0, 70);
     assert.deepEqual(await page.evaluate(() => window.__volumeSteps), []);
     await step(saved, 65);
@@ -1153,8 +1154,8 @@ async function testDashboard() {
     await calendarTip.waitFor({ state: "hidden" });
     await focus.getByRole("button", { name: "File Hub" }).click();
     await page.waitForTimeout(600);
-    await page.getByRole("button", { name: "Masonry preview" }).hover();
-    await tooltip.getByText("Masonry preview", { exact: true }).waitFor({ timeout: 3000 });
+    await page.getByRole("button", { name: "Two-column list" }).hover();
+    await tooltip.getByText("Two-column list", { exact: true }).waitFor({ timeout: 3000 });
     assert.equal(await page.locator("[title]").count(), 0);
     assert.deepEqual(errors, []);
     await context.close();
@@ -1680,6 +1681,256 @@ async function testMusicControls() {
   console.log("Player, timeline, output picker, local favourites, compact and full-screen lyrics and persistence passed");
 }
 
+async function testCaptureLayout(style, islandTheme = "ios") {
+  const { context, page, errors } = await setup({ style, islandTheme });
+  page.setDefaultTimeout(4000);
+  const surface = page.locator(".notch-surface");
+  const button = name => page.getByRole("button", { name, exact: true });
+  const shot = async (name) => {
+    await page.mouse.move(120, 200);
+    await page.waitForTimeout(500);
+    if (output) await page.screenshot({ path: output + "/" + style + "-" + islandTheme + "-" + name + ".png",
+      clip: { x:260, y:0, width:760, height:260 } });
+  };
+  try {
+    for (let i=0; i<3; i++) {
+      await surface.dispatchEvent("wheel", { deltaX:75, bubbles:true });
+      await page.waitForTimeout(280);
+    }
+    await button("Open quick capture").click();
+    await button("New capture").waitFor();
+    await shot("empty");
+    const editor = page.getByLabel("Capture text");
+    const notes = ["#FFB16A", "https://example.org/design/notes", "Weekend plans\nCatch the early train to the coast.", "Studio session\nBring the headphones and a spare cable.\n\nCheck the new mix before Friday."];
+    for (const note of notes) {
+      await button("New capture").click();
+      await editor.fill(note);
+      if (note === notes.at(-1)) await shot("editor");
+      await editor.press("Control+Enter");
+    }
+    const list = page.getByRole("list", {name:"Saved captures"});
+    const studio = list.getByRole("button", { name:/Studio session/ });
+    await studio.hover();
+    await list.getByRole("listitem").filter({hasText:"Studio session"}).getByRole("button", {name:"Pin capture"}).click();
+    await button("Unpin capture").waitFor();
+    await shot("library");
+    await studio.press("ArrowRight");
+    await page.keyboard.press("Enter");
+    await page.locator(".capture-body").getByText("Weekend plans").waitFor();
+    await page.keyboard.press("Escape");
+    await button("Pinned").click();
+    assert.equal(await list.getByRole("listitem").count(),1);
+    await button("All notes").click();
+    await page.keyboard.press("Control+f");
+    const search = page.getByLabel("Search captures");
+    assert(await search.evaluate(el => el === document.activeElement));
+    await search.fill("missing note");
+    await page.getByText("No matching notes").waitFor();
+    await search.press("Escape");
+    await studio.waitFor();
+    await button("New capture").click();
+    await editor.fill("Keep this draft");
+    await editor.press("Escape");
+    await studio.click();
+    await button("Edit capture").click();
+    await editor.fill("W".repeat(1200));
+    await button("Save changes").click();
+    await list.getByRole("button", { name:/WWWWW/ }).click();
+    assert(await page.locator(".capture-body").evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight > el.clientHeight));
+    await button("Back").click();
+    await button("New capture").click();
+    assert.equal(await editor.inputValue(),"Keep this draft");
+    await editor.press("Escape");
+    const original = await bounds(page);
+    await button("Clipboard history").click();
+    await shot("clipboard-empty");
+    const clipboard = await bounds(page);
+    assert.equal(original.width,clipboard.width);
+    assert.equal(original.height,clipboard.height);
+    await button("Notes").click();
+    assert.equal(await list.getByRole("listitem").count(),notes.length);
+    if (style === "island" && islandTheme === "ios") {
+      await page.setViewportSize({width: 540, height: 540});
+      const checkFit = async () => {
+        await page.waitForTimeout(650);
+        const frame = await surface.boundingBox();
+        assert(frame.x >= 0 && frame.x + frame.width <= 540);
+        for (const rect of await page.locator(".shelf-toolbar button, .clip-cell:first-child, .workbench-modes button, .workbench-save button")
+          .evaluateAll(nodes => nodes.map(n => n.getBoundingClientRect().toJSON()))) {
+          assert(rect.left >= frame.x && rect.right <= frame.x + frame.width &&
+            rect.top >= frame.y && rect.bottom <= frame.y + frame.height, "Shelf controls must stay inside the notch");
+        }
+      };
+      await checkFit();
+      await button("Next cards").click();
+      await page.waitForFunction(() => document.querySelector(".clip-strip").scrollLeft > 20);
+      await button("File Hub").click();
+      await button("Convert").click();
+      await checkFit();
+      await button("Close tools").click();
+    }
+    await button("Pocket").click();
+    await page.getByRole("region", { name:"File Hub" }).waitFor();
+    await button("Clipboard history").click();
+    await page.getByText("No clips yet.").waitFor();
+    await button("Notes").click();
+    assert.equal(await list.getByRole("listitem").count(),notes.length);
+    assert.deepEqual(errors, []);
+    console.log(style + " " + islandTheme + " capture layout and draft checks passed");
+  } catch (error) {
+    await shot("failed");
+    console.log(errors, await page.locator("body").innerText());
+    throw error;
+  } finally { await context.close(); }
+}
+
+async function testSmartTools(style) {
+  const { context, page, errors } = await setup({ style, mediaTitle: "Northern Lights", beforeNavigate: async (_, p) => {
+    await p.addInitScript(() => {
+      const original = window.__TAURI_INTERNALS__.invoke;
+      const now = Date.now();
+      const clips = [
+        {text: "#70B3FF"}, {text: "const message = 'Hello';\nfunction greet() {\n  return message;\n}"},
+        {text: "https://example.org/articles/design-tips"}, {text: "128 × 128", imageKey: "12345678abcdef12", screenshot: true},
+        {text: "Report.txt", paths: ["C:/Sample/Report.txt"]}, {text:"#24B178"}, {text:"rgb(245, 104, 144)"},
+        {text:"#AF5EE5"}, {text:"#FBB04F"},
+      ].map((item,i) => ({ ...item, id: String(i), copiedAt: now - 120000 * i }));
+      Object.defineProperty(navigator, "clipboard", {value:{
+        async writeText(text) {window.__copied = text;},
+        async write(items) {window.__imageCopied = (await items[0].getType("image/png")).size;},
+      }});
+      window.__TAURI_INTERNALS__.invoke = async (cmd,args) => {
+        if (cmd === "load_notch_data") return { ...await original(cmd,args),
+          notch_clipboard_history_v1: JSON.stringify(clips),
+          notch_file_hub_folders: JSON.stringify(["C:/Sample/Projects"]),
+          "notch.fileShortcuts.v1": JSON.stringify(["C:/Sample/Sketch.pdf","C:/Sample/Report.txt","C:/Sample/Sunset.png","C:/Sample/Projects"]) };
+        if (cmd === "clipboard_snapshot") return { sequence: 2 };
+        if (cmd === "clipboard_image") return (await fetch("/icon.png")).arrayBuffer();
+        if (cmd === "clipboard_copy_files") { window.__files = args.paths; return; }
+        if (cmd === "shortcut_file") return false;
+        if (cmd === "shortcut_thumbnail") return args.path.endsWith(".png") ? window.__sampleArt : null;
+        if (cmd === "shortcut_preview") return {kind:"image", src:window.__sampleArt, extension:"png", sizeBytes:101234};
+        if (cmd === "hub_image") {
+          window.__imageArgs = args;
+          return { before: 101234, after: 54321, width: 128, height: 128,
+            preview:window.__sampleArt,
+            path: args.save ? "C:/Sample/Result." + (args.tolerance ? "png" : args.format) : null };
+        }
+        if (cmd === "hub_archive") return {before:1200, after:320, path:args.unpack ? "C:/Sample/Unzipped" : "C:/Sample/Example.zip",folder:args.unpack};
+        if (cmd === "hub_share") {window.__shared = args.path; return;}
+        return original(cmd,args);
+      };
+    });
+  }});
+  page.setDefaultTimeout(4500);
+  const button = name => page.getByRole("button", { name, exact:true });
+  const swipe = async () => {
+    await page.locator(".notch-surface").dispatchEvent("wheel",{deltaX:75,bubbles:true});
+    await page.waitForTimeout(490);
+  };
+  const shot = async name => {
+    await page.mouse.move(100, 200);
+    await page.waitForTimeout(530);
+    if (output) await page.screenshot({path:output+"/"+style+"-"+name+".png",clip:{x:260,y:0,width:760,height:260}});
+  };
+  try {
+    await swipe(); await swipe(); await swipe();
+    await button("Open quick capture").click();
+    await button("Clipboard history").click();
+    await button("Images & files").click();
+    await button("Enable history").click();
+    await shot("gallery");
+    await button("Next cards").click();
+    await page.waitForFunction(() => document.querySelector(".clip-strip").scrollLeft > 20);
+    await button("Previous cards").click();
+    await button("Colors").click();
+    await shot("swatches");
+    await button("Colors #70B3FF").click();
+    await button("RGB").click();
+    assert.equal(await page.evaluate(() => window.__copied),"rgb(112, 179, 255)");
+    await button("Back").click();
+    await button("Screenshots").click();
+    await page.locator(".clip-image img").waitFor();
+    await page.locator(".clip-card").hover();
+    await button("Copy clipboard item").click();
+    await page.waitForFunction(() => window.__imageCopied > 0);
+    await button("Files").click();
+    await page.locator(".clip-card").hover();
+    await button("Copy clipboard item").click();
+    assert.deepEqual(await page.evaluate(() => window.__files),["C:/Sample/Report.txt"]);
+    await button("Code").click();
+    await page.locator(".clip-card").click();
+    await page.locator(".clip-detail .clip-keyword").first().waitFor();
+    await button("Back").click();
+    await swipe();
+    await shot("files");
+    await button("Filter and sort files").click();
+    await button("Images").click();
+    assert.equal(await button("Open folder Projects").count(),0);
+    await button("Preview Sunset.png").click();
+    await page.getByRole("region", {name:"File preview"}).waitFor();
+    await shot("file-preview");
+    await button("Back").click();
+    await button("Filter and sort files").click();
+    await button("All").click();
+    await button("Open folder Projects").waitFor();
+    await button("Convert").click();
+    await page.getByLabel("Quality").fill("60");
+    await button("Save copy").waitFor();
+    await shot("convert");
+    await button("Save copy").click();
+    await button("Open result").waitFor();
+    assert.equal(await page.evaluate(() => window.__imageArgs.quality),60);
+    await shot("conversion-done");
+    await button("Remove BG").click();
+    await page.getByLabel("Sensitivity").fill("48");
+    await button("Save copy").click();
+    await button("Open result").waitFor();
+    assert.equal(await page.evaluate(() => window.__imageArgs.tolerance),48);
+    await button("Share").click();
+    await button("Windows Share").click();
+    assert.equal(await page.evaluate(() => window.__shared),"C:/Sample/Sunset.png");
+    await button("Archive").click();
+    await button("Create ZIP").click();
+    await button("Open result").waitFor();
+    await page.getByLabel("Source file").selectOption("C:/Sample/Example.zip");
+    await button("Extract ZIP").click();
+    await button("Open result").waitFor();
+    await button("Close tools").click();
+    await button("Open folder Unzipped").waitFor();
+    await button("Pocket").click();
+    await page.waitForTimeout(300);
+    await page.evaluate(() => window.__emit("shortcut-drop", ["C:/Sample/Temporary.txt"]));
+    await button("Preview Temporary.txt").waitFor();
+    await button("File Hub").click();
+    assert.equal(await button("Preview Temporary.txt").count(),0);
+    await button("Pocket").click();
+    await button("Preview Temporary.txt").waitFor();
+    await button("Clear Pocket").click();
+    assert.equal(await button("Preview Temporary.txt").count(),0);
+    await shot("pocket-empty");
+    await button("Convert").evaluate(tile => {
+      window.chrome.webview = { postMessageWithAdditionalObjects(name, files) {
+        window.__emit(name, files.map(file => "C:/Sample/" + file.name));
+      }};
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(new File(["sample"],"Mock.png",{type:"image/png"}));
+      for (const type of ["dragenter","dragover","drop"]) {
+        tile.dispatchEvent(new DragEvent(type, {bubbles:true, cancelable:true, dataTransfer}));
+      }
+    });
+    await button("Save copy").waitFor();
+    assert.equal(await page.getByLabel("Source file").inputValue(),"C:/Sample/Mock.png");
+    assert.equal(await page.locator(".notch-rim--drop-target").count(),0);
+    assert.deepEqual(errors,[]);
+    console.log(style+" smart clipboard, file conversions, ZIP, sharing and Pocket interactions passed");
+  } catch(error) {
+    await shot("error");
+    console.log(errors, await page.locator("body").innerText());
+    throw error;
+  } finally { await context.close(); }
+}
+
 async function testProductivity(style = "island") {
   const { context, page, errors } = await setup({ style, mockClock: true, beforeNavigate: async (_ctx, p) => {
     await p.addInitScript(() => {
@@ -1710,7 +1961,7 @@ async function testProductivity(style = "island") {
   };
   const shot = async name => {
     await page.waitForTimeout(320);
-    if (output) await page.screenshot({ path: output + "/" + style + "-" + name + ".png", clip: { x: 330, y: 0, width: 620, height: 310 } });
+    if (output) await page.screenshot({ path: output + "/" + style + "-" + name + ".png", clip: { x: 260, y: 0, width: 760, height: 260 } });
   };
   try {
     await swipe();
@@ -1756,22 +2007,25 @@ async function testProductivity(style = "island") {
     await button("New capture").click();
     await page.getByLabel("Capture text").fill("Trip ideas");
     await button("Save").click();
+    await page.locator(".clip-card").hover();
     await button("Pin capture").click();
     await button("Edit capture").click();
     await page.getByLabel("Capture text").fill("Trip ideas\nReserve train tickets");
     await button("Save changes").click();
     await page.getByLabel("Search captures").fill("train");
     await button("Unpin capture").waitFor();
+    await page.locator(".clip-card").hover();
     await button("Copy capture").click();
     assert.equal(await page.evaluate(() => window.__copiedText), "Trip ideas\nReserve train tickets");
     await shot("notes");
     await button("Clipboard history").click();
     assert.equal(await page.evaluate(() => window.__snapshots), 0);
     await button("Enable history").click();
-    await page.getByRole("option", {name: /Sample clipboard/}).waitFor();
+    await page.getByRole("button", {name: /Sample clipboard/}).hover();
     await button("Pin clipboard item").click();
     await page.getByLabel("Search clipboard").fill("sample");
     await button("Unpin clipboard item").waitFor();
+    await page.locator(".clip-card").hover();
     await button("Copy clipboard item").click();
     assert.equal(await page.evaluate(() => window.__copiedText), "Sample clipboard item");
     await shot("clipboard");
@@ -1808,6 +2062,7 @@ async function testProductivity(style = "island") {
     await button("Clipboard history").click();
     await button("Unpin clipboard item").waitFor();
     await button("Enable history").waitFor();
+    await page.locator(".clip-card").hover();
     await button("Unpin clipboard item").click();
     await button("Clear unpinned").click();
     await page.getByText("No clips yet.").waitFor();
@@ -1823,7 +2078,9 @@ async function testProductivity(style = "island") {
 }
 
 try {
-  const productivityOnly = process.argv.includes("--productivity");
+  const captureOnly = process.argv.includes("--capture");
+  const smartOnly = process.argv.includes("--smart-tools") || captureOnly;
+  const productivityOnly = process.argv.includes("--productivity") || smartOnly;
   const powerOnly = process.argv.includes("--pip-power");
   const dragOnly = process.argv.includes("--drag-rim");
   const dashboardOnly = process.argv.includes("--dashboard");
@@ -1832,7 +2089,14 @@ try {
   const offlineOnly = process.argv.includes("--offline-artwork");
   const privacyOnly = process.argv.includes("--privacy");
   const musicOnly = process.argv.includes("--music-controls");
-  if (productivityOnly) {
+  if (captureOnly) {
+    await testCaptureLayout("island");
+    await testCaptureLayout("notch");
+    await testCaptureLayout("island", "oneui");
+  } else if (smartOnly) {
+    await testSmartTools("island");
+    await testSmartTools("notch");
+  } else if (productivityOnly) {
     await testProductivity("island");
     await testProductivity("notch");
   }
@@ -1848,6 +2112,7 @@ try {
   else {
     await testNotchInteractions();
     await testProductivity();
+    await testSmartTools("island");
     await testPrivacyIndicators();
     await testMusicControls();
   }

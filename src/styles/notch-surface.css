@@ -184,16 +184,20 @@
 .notch-continuous.dynamic-notch-wrapper--island.dynamic-notch-wrapper--oneui .notch-surface.dynamic-notch--compact-tool {
   --surface-width: 164px;
 }
-.notch-continuous .notch-surface.dynamic-notch--files {
-  --surface-width: 560px;
-  --surface-height: 268px;
+.notch-continuous:has(.dynamic-notch--files, .dynamic-notch--capture) {
+  --edge: min(50vw, calc(368px * var(--notch-scale)));
 }
+.notch-continuous .notch-surface.dynamic-notch--files,
 .notch-continuous .notch-surface.dynamic-notch--capture {
-  --surface-width: 504px;
+  --surface-width: 700px;
   --surface-height: 236px;
 }
 .notch-continuous.dynamic-notch-wrapper--drop-target .notch-surface {
   box-shadow: 0 0 16px rgba(48, 209, 88, 0.35) !important;
+}
+/* A second drop can start mid-collapse. Match the new rim's radius immediately. */
+.notch-continuous.dynamic-notch-wrapper--drop-target .notch-surface .notch-ear {
+  transition: none !important;
 }
 
 .notch-rim,

@@ -1,0 +1,50 @@
+.notch-capture-card .capture-primary, .notch-capture-card .capture-edit-bar button {
+  padding-inline: 12px;
+}
+.notch-capture-card .capture-primary {
+  background: #f3f3f6;
+  color: #101012;
+}
+.notch-capture-card .capture-primary:hover:not(:disabled) { background: #dddde2; color: #000; }
+.capture-editor {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+.capture-edit-bar, .capture-editor-info {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.capture-edit-bar .shelf-action:hover { filter: brightness(1.25); }
+.capture-composer {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 7px;
+  padding: 14px 16px 11px;
+  min-height: 0;
+  background: var(--shelf-panel);
+  border-radius: 16px;
+}
+.capture-composer textarea {
+  resize: none;
+  font-size: 14px;
+  line-height: 1.5;
+  min-height: 0;
+  scrollbar-width: thin;
+  color-scheme: dark;
+}
+.capture-editor-info {
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--shelf-subtle);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .notch-continuous .notch-content-clip .notch-capture-card :is(.clip-strip,.clip-detail,.capture-composer) {
+    animation: capture-reveal 165ms var(--surface-ease) both !important;
+  }
+}
+@keyframes capture-reveal { from { opacity: 0; transform: translateY(3px); } }

@@ -4,6 +4,15 @@ use windows::{core::HSTRING, Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_
 
 type Data = BTreeMap<String, String>;
 static LOCK: Mutex<()> = Mutex::new(());
+const CLIP_HISTORY: &str = "notch_clipboard_history_v1";
+
+fn image_keys(data: &Data) -> Vec<String> {
+    data.get(CLIP_HISTORY)
+        .and_then(|json| serde_json::from_str::<Vec<serde_json::Value>>(json).ok())
+        .unwrap_or_default().iter()
+        .filter_map(|item| Some(item.get("imageKey")?.as_str()?.to_owned()))
+        .collect()
+}
 
 fn data_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(app.path().app_local_data_dir().map_err(|e| e.to_string())?.join("notch-data.json"))
@@ -76,6 +85,7 @@ pub fn load_notch_data(app: AppHandle, legacy: Data) -> Result<Data, String> {
         }
     }
     if changed { write(&path, &data).map_err(|e| e.to_string())?; }
+    super::clipboard::prune_images(&app, &image_keys(&data), None);
     // An interrupted replacement may have left a temporary snapshot.
     let _ = fs::remove_file(path.with_extension("tmp"));
     Ok(data)
@@ -86,13 +96,18 @@ pub async fn update_notch_data(app: AppHandle, changes: BTreeMap<String, Option<
     let _lock = LOCK.lock().map_err(|e| e.to_string())?;
     let path = data_path(&app)?;
     let mut data = read(&path).map_err(|e| e.to_string())?;
+    let previous = changes.contains_key(CLIP_HISTORY).then(|| image_keys(&data));
     for (key, value) in changes {
         match value {
             Some(value) => { data.insert(key, value); }
             None => { data.remove(&key); }
         }
     }
-    write(&path, &data).map_err(|e| e.to_string())
+    write(&path, &data).map_err(|e| e.to_string())?;
+    if let Some(old) = previous {
+        super::clipboard::prune_images(&app, &image_keys(&data), Some(&old));
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -100,6 +115,7 @@ pub async fn clear_notch_data(app: AppHandle) -> Result<(), String> {
     let _lock = LOCK.lock().map_err(|e| e.to_string())?;
     let path = data_path(&app)?;
     write(&path, &Data::new()).map_err(|e| e.to_string())?;
+    super::clipboard::prune_images(&app, &[], None);
     let temp = path.with_extension("tmp");
     if temp.exists() { fs::remove_file(temp).map_err(|e| e.to_string())?; }
     app.restart()

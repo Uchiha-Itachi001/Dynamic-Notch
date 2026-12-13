@@ -7,20 +7,28 @@ import {
   ArrowDownWideNarrow,
   ArrowUpNarrowWide,
   Archive,
+  Check,
   ChevronLeft,
   ChevronRight,
   Code,
   File,
   FileImage,
   Folder,
+  FolderPlus,
+  FolderOpen,
   FileText,
   Film,
   LayoutGrid,
   List,
   Music,
   Pin,
+  Plus,
   Presentation,
   Sheet,
+  SlidersHorizontal,
+  Trash2,
+  Upload,
+  WandSparkles,
   X,
 } from "lucide-react";
 import {
@@ -39,7 +47,10 @@ import {
   type FilePreviewPayload,
   type TapDispatcher,
 } from "../services/shortcutPreview.ts";
+import { FileWorkbench, WorkbenchModes, acceptsFile, type Action } from "./FileWorkbench";
+import { ShelfToolbar, type ShelfNavigation } from "./ShelfToolbar";
 import "./shortcuts.css";
+import "./workbench.css";
 
 const key = "notch.fileShortcuts.v1";
 const foldersKey = "notch_file_hub_folders";
@@ -57,12 +68,21 @@ const thumbnailQueue = createThumbnailQueue(
 );
 
 const pinsKey = 'notch_file_hub_pins';
-function readPaths(storageKey = key): string[] {
+// Session-only references. Clearing Pocket never touches the original files.
+const pocketStore = new Map<string, string[]>();
+function readPaths(storageKey: string, temporary: boolean): string[] {
+  if (temporary) return pocketStore.get(storageKey) ?? [];
   try {
     const saved: unknown = JSON.parse(notchStorage.getItem(storageKey) ?? "[]");
     return Array.isArray(saved) ? saved.filter((p): p is string => typeof p === "string") : [];
   } catch { return []; }
 }
+function storePaths(storageKey: string, values: string[], temporary: boolean) {
+  if (temporary) pocketStore.set(storageKey, values);
+  else if (values.length) notchStorage.setItem(storageKey, JSON.stringify(values));
+  else notchStorage.removeItem(storageKey);
+}
+
 function readLayout(): ShortcutLayout {
   return notchStorage.getItem(layoutKey) === "list" ? "list" : "masonry";
 }
@@ -211,7 +231,7 @@ function MasonryCard({
       <button
         type="button"
         className="masonry-card-media"
-        data-tooltip={folder ? "Open folder or drag to copy" : "Click to preview, double-click to open or drag to copy"}
+        data-tooltip={folder ? fileName(path) + " · Drag to copy" : fileName(path) + " · Double-click to open or drag to copy"}
         aria-label={(folder ? "Open folder " : "Preview ") + fileName(path)}
         onClick={handleCardTap}
       >
@@ -229,22 +249,21 @@ function MasonryCard({
             }}
           />
         ) : (
-          <div className="masonry-card-placeholder" data-kind={fmt.name}>
-            <i data-kind={fmt.name}>{createElement(fmt.icon)}</i>
-            {ext && <span>{ext.toUpperCase()}</span>}
-          </div>
+          <span className="masonry-card-placeholder" data-kind={fmt.name} aria-hidden="true">
+            {folder ? <span className="shortcut-folder" /> : <span className="shortcut-document">
+              {createElement(fmt.icon, { size: 20 })}
+              <span>{ext.slice(0, 6).toUpperCase() || "FILE"}</span>
+            </span>}
+          </span>
         )}
       </button>
       <div className="masonry-card-bar">
         <button
           type="button"
           className="masonry-card-open"
-          data-tooltip={folder ? "Open folder or drag to copy" : "Click to preview, double-click to open or drag to copy"}
+          data-tooltip={path}
           onClick={handleCardTap}
         >
-          <i className="masonry-card-badge" data-kind={fmt.name} aria-hidden="true">
-            {createElement(fmt.icon)}
-          </i>
           <span>{fileName(path)}</span>
         </button>
         <PinButton path={path} pinned={pinned} toggle={toggle} />
@@ -271,7 +290,30 @@ function postFiles(files: File[]) {
   host.postMessageWithAdditionalObjects("shortcut-drop", files);
 }
 
-export default function Shortcuts({ initialFiles }: { initialFiles: File[] | null }) {
+function dropTarget(target: EventTarget): Action | "shelf" {
+  const tile = target instanceof Element && target.closest<HTMLElement>("[data-hub-tool]");
+  return tile ? tile.dataset.hubTool as Action : "shelf";
+}
+
+interface ShelfProps extends ShelfNavigation {
+  initialFiles: File[] | null;
+  view: "library" | "pocket";
+}
+
+export default function Shortcuts(props: ShelfProps) {
+  const sent = useRef<File[] | null>(null);
+  return <Shelf key={props.view} {...props} sent={sent} />;
+}
+
+function Shelf({ initialFiles, sent, view, onView, onHome }: ShelfProps & {
+  sent: { current: File[] | null };
+}) {
+  const temporary = view === "pocket";
+  const [tool, setTool] = useState<Action | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const filterTrigger = useRef<HTMLButtonElement>(null);
+  const [source, setSource] = useState("");
   const [preview, setPreview] = useState<PreviewState | null>(null);
   const previewReqId = useRef(0);
   const [selected, setFilter] = useState("All");
@@ -282,13 +324,12 @@ export default function Shortcuts({ initialFiles }: { initialFiles: File[] | nul
   const tapDispatcherRef = useRef<TapDispatcher | null>(null);
   const observerRef = useRef<IntersectionObserver | null>(null);
   const observerCallbacks = useRef(new Map<Element, (visible: boolean) => void>());
-  const sent = useRef<File[] | null>(null);
-  const [paths, setPaths] = useState(readPaths);
+  const [paths, setPaths] = useState(() => readPaths(key, temporary));
   const [query, setQuery] = useState("");
-  const [folders, setFolders] = useState(() => new Set(readPaths(foldersKey)));
-  const [pins, setPins] = useState(() => readPaths(pinsKey));
+  const [folders, setFolders] = useState(() => new Set(readPaths(foldersKey, temporary)));
+  const [pins, setPins] = useState(() => readPaths(pinsKey, temporary));
   function savePins(next: string[]) {
-    notchStorage.setItem(pinsKey, JSON.stringify(next));
+    storePaths(pinsKey, next, temporary);
     setPins(next);
   }
   function togglePin(path: string) {
@@ -309,17 +350,15 @@ export default function Shortcuts({ initialFiles }: { initialFiles: File[] | nul
   const [repair, setRepair] = useState("");
   const target = useRef("");
   const [ready, setReady] = useState(false);
-  const [hover, setHover] = useState(false);
+  const [hover, setHover] = useState<Action | "shelf" | null>(null);
   const [message, setMessage] = useState("");
   function locate(path: string) { target.current = path; setRepair(path); setMessage(""); }
   function save(next: string[], addedFolder?: string) {
-    const dirs = new Set(readPaths(foldersKey).filter(path => next.includes(path)));
+    const dirs = new Set(readPaths(foldersKey, temporary).filter(path => next.includes(path)));
     if (addedFolder) dirs.add(addedFolder);
-    if (dirs.size) notchStorage.setItem(foldersKey, JSON.stringify([...dirs]));
-    else notchStorage.removeItem(foldersKey);
+    storePaths(foldersKey, [...dirs], temporary);
     setFolders(dirs);
-    if (next.length) notchStorage.setItem(key, JSON.stringify(next));
-    else notchStorage.removeItem(key);
+    storePaths(key, next, temporary);
     current.current = next;
     setPaths(next);
   }
@@ -334,6 +373,7 @@ export default function Shortcuts({ initialFiles }: { initialFiles: File[] | nul
       if (!path) return;
       const existing = current.current.find(p => p.toLowerCase() === path.toLowerCase());
       save(existing ? current.current : [...current.current, path], existing ?? path);
+      setSource(existing ?? path);
       setQuery("");
       setFilter("Folders");
       setMessage("");
@@ -442,8 +482,10 @@ export default function Shortcuts({ initialFiles }: { initialFiles: File[] | nul
           invalidateCachedAspectRatio(path);
           const next = current.current.filter(p => p !== old);
           if (!next.some(p => p.toLowerCase() === path.toLowerCase())) next.push(path);
-          if (old) savePins([...new Set(readPaths(pinsKey).map(p => p === old ? next.find(n => n.toLowerCase() === path.toLowerCase())! : p))]);
-          save(next, folder ? next.find(p => p.toLowerCase() === path.toLowerCase()) : undefined);
+          if (old) savePins([...new Set(readPaths(pinsKey, temporary).map(p => p === old ? next.find(n => n.toLowerCase() === path.toLowerCase())! : p))]);
+          const actual = next.find(p => p.toLowerCase() === path.toLowerCase())!;
+          save(next, folder ? actual : undefined);
+          setSource(actual);
           if (old) locate("");
         } catch (error) { errors.push(String(error)); }
       }
@@ -517,6 +559,30 @@ export default function Shortcuts({ initialFiles }: { initialFiles: File[] | nul
       estimateMasonryCardHeight(format(path).name, getCachedAspectRatio(path)))
     : [];
 
+  const toolPath = paths.includes(source) ? source : "";
+  function closeTools() {
+    setTool(null);
+    setMessage("");
+  }
+  function showTool(next: Action, requested?: string) {
+    tapDispatcherRef.current?.cancel();
+    setFilterOpen(false);
+    setMessage("");
+    closePreview();
+    const compatible = (path: string) => acceptsFile(next, path, folders.has(path));
+    setSource(requested ?? ((tool && toolPath && compatible(toolPath)) ? toolPath : visiblePaths.find(compatible) ?? ""));
+    setTool(next);
+  }
+  function search(value: string) {
+    closePreview();
+    closeTools();
+    setFilterOpen(false);
+    setQuery(value);
+  }
+  function clearFilters() {
+    setFilter("All");
+    setQuery("");
+  }
   const previewFmt = preview ? format(preview.path) : null;
   const previewImageSrc = preview ? (preview.data?.src ?? (preview.loading ? preview.fallbackSrc : null)) : null;
   const previewMetaParts = preview?.data
@@ -527,34 +593,99 @@ export default function Shortcuts({ initialFiles }: { initialFiles: File[] | nul
       ].filter(Boolean)
     : [];
 
+  const layoutAction = layout === "list" ? "Masonry preview" : "Two-column list";
+  const selectFiles = () => chooseFiles(picker.current);
+  const addLabel = repair ? "Locate file" : tool ? "Choose file" : "Add shortcut";
+
   return <section className="shortcut-page" data-volume-gesture-ignore
     onClick={e => e.stopPropagation()}
-    onDragOver={e => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); e.stopPropagation(); setHover(true); } }}
-    onDragLeave={() => setHover(false)}
+    onPointerDown={e => {
+      if (filterOpen && !(e.target as Element).closest(".shortcut-filter")) setFilterOpen(false);
+    }}
+    onKeyDown={e => {
+      if (e.key !== "Escape") return;
+      if (filterOpen) { setFilterOpen(false); filterTrigger.current?.focus(); }
+      else if (tool && !busy) closeTools();
+      else return;
+      e.stopPropagation();
+      e.preventDefault();
+    }}
+    onDragOver={e => {
+      if (!e.dataTransfer.types.includes("Files")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = busy ? "none" : "copy";
+      setHover(busy ? null : repair ? "shelf" : dropTarget(e.target));
+    }}
+    onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setHover(null); }}
     onDrop={e => {
       if (!e.dataTransfer.files.length) return;
-      e.preventDefault(); e.stopPropagation(); setHover(false);
+      e.preventDefault(); e.stopPropagation(); setHover(null);
+      if (busy) return;
+      setFilterOpen(false);
+      closePreview();
+      const destination = dropTarget(e.target);
+      if (!repair && destination !== "shelf") showTool(destination, "");
       try { postFiles(Array.from(e.dataTransfer.files)); } catch (error) { setMessage(String(error)); }
     }}>
-    <div className="shortcut-toolbar">
-      <nav aria-label="File types">{filters.map(f => <button key={f} aria-pressed={filter === f} onClick={() => setFilter(f)}>{f}</button>)}</nav>
-      <div className="shortcut-toolbar-actions">
-        <div className="shortcut-layout-toggle" role="group" aria-label="View layout">
-          <button type="button" aria-label="Masonry preview" aria-pressed={layout === "masonry"} data-tooltip="Masonry preview"
-            onClick={() => changeLayout("masonry")}><LayoutGrid size={13} /></button>
-          <button type="button" aria-label="Two-column list" aria-pressed={layout === "list"} data-tooltip="Two-column list"
-            onClick={() => changeLayout("list")}><List size={13} /></button>
+    <ShelfToolbar view={view} onView={next => {
+      if (next === view) { closeTools(); closePreview(); }
+      else onView(next);
+    }} onHome={onHome} query={query} onSearch={search}
+      placeholder={temporary ? "Search Pocket" : "Search files"} searchLabel="Search files and folders">
+      {!tool && !preview && <>
+        {temporary && paths.length > 0 && <button className="shelf-action" aria-label="Clear Pocket"
+          data-tooltip="Clear Pocket and keep originals" onClick={() => { save([]); savePins([]); locate(""); clearFilters(); }}>
+          <Trash2 size={15} />
+        </button>}
+        <div className="shortcut-filter" onBlur={e => {
+          if (!e.currentTarget.contains(e.relatedTarget)) setFilterOpen(false);
+        }}>
+          <button ref={filterTrigger} className="shelf-action" aria-label="Filter and sort files" aria-expanded={filterOpen}
+            data-active={filter !== "All" || !newestFirst} data-tooltip={filter === "All" ? "Filter and sort" : "Showing " + filter}
+            onClick={() => setFilterOpen(value => !value)}>
+            <SlidersHorizontal size={14} />
+          </button>
+          {filterOpen && <div className="shortcut-filters">
+            <button aria-label="Newest shortcuts first" aria-pressed={newestFirst}
+              onClick={() => setNewestFirst(value => !value)}>
+              {newestFirst ? <ArrowDownWideNarrow size={14}/> : <ArrowUpNarrowWide size={14}/>}
+              {newestFirst ? "Newest first" : "Oldest first"}
+            </button>
+            <nav aria-label="File types">
+              {filters.map(f => <button key={f} aria-pressed={filter === f} onClick={() => {
+                setFilter(f);
+                setFilterOpen(false);
+                filterTrigger.current?.focus();
+              }}>{f}{f === filter && <Check size={14} />}</button>)}
+            </nav>
+          </div>}
         </div>
-        <button type="button" aria-label="Newest shortcuts first" aria-pressed={newestFirst}
-          data-tooltip={newestFirst ? "Newest first - Switch to oldest first" : "Oldest first - Switch to newest first"}
-          onClick={() => setNewestFirst(value => !value)}>
-          {newestFirst ? <ArrowDownWideNarrow size={14}/> : <ArrowUpNarrowWide size={14}/>}
+        <button className="shelf-action" aria-label={layoutAction} data-tooltip={layoutAction}
+          onClick={() => changeLayout(layout === "list" ? "masonry" : "list")}>
+          {layout === "list" ? <LayoutGrid size={15} /> : <List size={15} />}
         </button>
-      </div>
-    </div>
-    {message && <p role="status">{message}</p>}
-    {repair && <aside>Drop a replacement for {fileName(repair)} <button onClick={() => locate("")}>Cancel</button></aside>}
-    <div ref={scrollRef} className="shortcut-scroll" data-hover={hover}>
+      </>}
+      {!preview && !repair && (!tool || tool === "zip") && <button className="shelf-action" aria-label="Add folder"
+        disabled={busy} data-tooltip="Add folder" onClick={pickFolder}><FolderPlus size={15} /></button>}
+      {!preview && <button className="shelf-action" aria-label={addLabel} data-tooltip={addLabel}
+        disabled={!ready || busy} onClick={selectFiles}><Plus size={17} /></button>}
+      {preview && <button className="shelf-action" aria-label="Back" data-tooltip="Close preview" autoFocus onClick={closePreview}>
+        <X size={15} />
+      </button>}
+    </ShelfToolbar>
+    <div className="shortcut-body" data-hover={hover === "shelf"}>
+      <WorkbenchModes action={tool} path={tool ? toolPath : preview?.path ?? visiblePaths[0] ?? ""}
+        busy={busy} hover={hover} onSelect={action => action === tool ? closeTools() : showTool(action, preview?.path)} />
+      {tool && <FileWorkbench key={tool + ":" + toolPath} action={tool} path={toolPath} paths={paths}
+        folder={folders.has(toolPath)} busy={busy} setBusy={setBusy} close={closeTools}
+        select={setSource} dragOut={dragOut} pick={selectFiles}
+        onSaved={(path, folder) => {
+          const next = readPaths(key, temporary);
+          if (!next.includes(path)) save([...next, path], folder ? path : undefined);
+          clearFilters();
+        }} />}
+      <div ref={scrollRef} className="shortcut-scroll" hidden={!!tool || !!preview}>
       {visiblePaths.length > 0 && layout === "masonry" && (
         <div className="shortcut-masonry">
           {masonryColumns.map((col, colIdx) => (
@@ -592,15 +723,19 @@ export default function Shortcuts({ initialFiles }: { initialFiles: File[] | nul
           ))}
         </ul>
       )}
-      {visiblePaths.length === 0 && <small className="hub-empty">{query.trim() ? "No matching shortcuts." : filter === "All" ? "Drop files or folders here or onto the compact notch." : "No shortcuts in this category."}</small>}
+      {visiblePaths.length === 0 && <div className="hub-empty">
+        {paths.length ? <>
+          <strong>No matching files</strong>
+          <button onClick={clearFilters}>Show all files</button>
+        </> : <>
+          <button className="hub-drop" onClick={selectFiles} disabled={!ready}>
+            <span className="hub-drop-icon" aria-hidden="true"><FolderOpen size={39} /><Upload size={16} /></span>
+            {temporary ? "Drop files into Pocket" : "Drop files or folders here"}
+          </button>
+          <span>{temporary ? "Shortcuts clear when Notch closes" : "Or click to choose files"}</span>
+        </>}
+      </div>}
     </div>
-    <footer>
-      <input type="search" className="productivity-input" placeholder="Search files and folders" aria-label="Search files and folders"
-        value={query} onChange={event => setQuery(event.target.value)} />
-      <span>{visiblePaths.length} {visiblePaths.length === 1 ? "shortcut" : "shortcuts"}</span>
-      {!repair && <button className="add-folder" onClick={pickFolder}>Add folder</button>}
-      <button disabled={!ready} onClick={() => chooseFiles(picker.current)}>{repair ? "Locate file" : "Add shortcut"}</button>
-    </footer>
     {preview && previewFmt && <div className="file-preview" role="region" aria-label="File preview">
       <div className="file-preview-stage" onDoubleClick={() => { void open(preview.path); closePreview(); }}>
         {previewImageSrc ? (
@@ -619,7 +754,7 @@ export default function Shortcuts({ initialFiles }: { initialFiles: File[] | nul
       </div>
       <div className="file-preview-meta">
         <b data-tooltip={preview.path}>{fileName(preview.path)}</b>
-        {previewMetaParts.length > 0 && <small className="file-preview-stats">{previewMetaParts.join(" | ")}</small>}
+        {previewMetaParts.length > 0 && <small className="file-preview-stats">{previewMetaParts.join(" · ")}</small>}
         <small className="file-preview-dir" data-tooltip={dirName(preview.path)}>{dirName(preview.path)}</small>
         <div className="file-preview-actions">
           {preview.error ? (
@@ -627,16 +762,22 @@ export default function Shortcuts({ initialFiles }: { initialFiles: File[] | nul
           ) : (
             <button type="button" className="file-preview-primary" onClick={() => { void open(preview.path); closePreview(); }}>Open file</button>
           )}
-          <div className="file-preview-nav">
-            {previewPaths.length > 1 && <>
-              <button type="button" aria-label="Previous file" data-tooltip="Previous file" onClick={() => stepPreview(-1)}><ChevronLeft size={13} /></button>
-              <button type="button" aria-label="Next file" data-tooltip="Next file" onClick={() => stepPreview(1)}><ChevronRight size={13} /></button>
-            </>}
-            <button type="button" autoFocus onClick={closePreview}>Back</button>
-          </div>
+          {!preview.error && <button aria-label="File tools" data-tooltip="File tools" onClick={() =>
+            showTool(acceptsFile("convert", preview.path, false) ? "convert" : "zip", preview.path)
+          }><WandSparkles size={14} /></button>}
+          {previewPaths.length > 1 && <>
+            <button type="button" aria-label="Previous file" data-tooltip="Previous file" onClick={() => stepPreview(-1)}><ChevronLeft size={14} /></button>
+            <button type="button" aria-label="Next file" data-tooltip="Next file" onClick={() => stepPreview(1)}><ChevronRight size={14} /></button>
+          </>}
         </div>
       </div>
     </div>}
+      {(repair || message) && <div className="shortcut-notice" role="status">
+        <span>{repair ? "Drop a replacement for " + fileName(repair) : message}</span>
+        {repair && <button onClick={selectFiles}>Browse</button>}
+        <button aria-label={repair ? "Cancel" : "Dismiss"} onClick={() => locate("")}><X size={14}/></button>
+      </div>}
+    </div>
     <input hidden multiple={!repair} ref={picker} type="file" onChange={e => {
       const files = Array.from(e.target.files ?? []); e.target.value = "";
       try { if (files.length) postFiles(files); } catch (error) { setMessage(String(error)); }

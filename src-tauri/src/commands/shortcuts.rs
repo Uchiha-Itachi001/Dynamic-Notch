@@ -30,7 +30,7 @@ pub struct FilePreview {
     pub extension: String,
 }
 
-fn validate_shortcut_path(path: &str) -> Result<std::fs::Metadata, String> {
+pub(super) fn validate_shortcut_path(path: &str) -> Result<std::fs::Metadata, String> {
     let file = Path::new(path);
     if !file.is_absolute() || path.contains('\0') || path.starts_with(r"\\.\") {
         return Err("Choose a file from File Explorer.".into());
@@ -45,7 +45,7 @@ fn validate_shortcut_path(path: &str) -> Result<std::fs::Metadata, String> {
     Ok(metadata)
 }
 
-fn validate_shortcut_file(path: &str) -> Result<std::fs::Metadata, String> {
+pub(super) fn validate_shortcut_file(path: &str) -> Result<std::fs::Metadata, String> {
     let metadata = validate_shortcut_path(path)?;
     if !metadata.is_file() {
         return Err("Drop a file from File Explorer.".into());

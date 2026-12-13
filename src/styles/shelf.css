@@ -1,0 +1,91 @@
+.notch-tool-layout:is(.notch-files-card, .notch-capture-card) .notch-tool-details {
+  top: 12px;
+  bottom: 14px;
+  gap: 10px;
+  container-type: inline-size;
+  font: 500 12px/1.4 system-ui, sans-serif;
+  text-align: left;
+  color: #f7f7fa;
+  --shelf-panel: #19191c;
+  --shelf-subtle: #a9a9b0;
+  --shelf-blue: #83bfff;
+}
+
+.shelf-toolbar {
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr) minmax(86px, 28%) minmax(max-content, 1fr);
+  flex: 0 0 26px;
+  height: 26px;
+  gap: 8px;
+  align-items: center;
+}
+.shelf-toolbar .shelf-pages, .shelf-actions, .shelf-search {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.shelf-actions { justify-content: flex-end; }
+.notch-tool-layout .shelf-action, .shelf-search button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 26px;
+  min-width: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 20px;
+  cursor: pointer;
+  font: 600 11.5px/1 system-ui, sans-serif;
+  color: #ceced4;
+  background: #1a1a1d;
+  transition: background-color 140ms ease, color 140ms ease, transform 140ms ease;
+}
+.shelf-toolbar .shelf-action:hover:not(:disabled) { color: white; background: #333338; }
+.shelf-toolbar .shelf-pages button[aria-pressed=true], .shelf-toolbar .shelf-pages button[aria-pressed=true]:hover {
+  background: #f6f6f7;
+  color: #121214;
+}
+.shelf-toolbar .shelf-action:active:not(:disabled) { transform: scale(.94); }
+.shelf-search {
+  min-width: 0;
+  align-self: stretch;
+  padding: 0 10px;
+  border-radius: 24px;
+  color: #9999a2;
+  background: #18181a;
+  transition: background-color 140ms ease, box-shadow 140ms ease;
+}
+.shelf-search:hover { background: #222225; }
+.shelf-search:focus-within { box-shadow: inset 0 0 0 1px #7ab9fb99; color: var(--shelf-blue); }
+.shelf-search input, .capture-composer textarea {
+  min-width: 0;
+  flex: 1;
+  border: none;
+  padding: 0;
+  outline: none;
+  background: none;
+  color: white;
+  font: 450 12px/1.4 system-ui, sans-serif;
+  user-select: text;
+}
+.shelf-search input { height: 100%; }
+.shelf-search input::placeholder, .capture-composer textarea::placeholder { color: #a0a0a9; }
+.shelf-search input::-webkit-search-cancel-button { display:none; }
+.shelf-search button { height: 20px; min-width: 20px; margin-right: -6px; background: none; }
+.shelf-search button:hover { background: #ffffff20; }
+.notch-tool-layout .shelf-toolbar button:focus-visible,
+.notch-tool-layout.notch-capture-card button:focus-visible {
+  outline: 2px solid var(--shelf-blue);
+  outline-offset: 1px;
+}
+@container (max-width: 460px) {
+  .shelf-toolbar .shelf-pages, .shelf-actions { gap: 2px; }
+  .shelf-toolbar { grid-template-columns: auto minmax(0, 1fr) auto; gap: 5px; }
+  .shelf-toolbar .shelf-action { min-width: 23px; height: 23px; }
+  .shelf-search { padding: 0 6px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .notch-tool-layout .shelf-action, .shelf-search { transition: none; }
+}

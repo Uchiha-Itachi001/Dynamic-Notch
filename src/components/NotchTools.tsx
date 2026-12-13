@@ -1,9 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Pin, Pencil, Folder, House, CalendarDays, Check, Clipboard, LayoutDashboard, NotebookPen, Timer, Trash2, Volume2 } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { Folder, House, CalendarDays, Check, LayoutDashboard, NotebookPen, Timer, Volume2 } from "lucide-react";
 import { FOCUS_PRESETS, MAX_FOCUS_MINUTES, MIN_FOCUS_MINUTES, normalizeFocusMinutes, type FocusTimerState } from "../hooks/useFocusTimer";
-import { CAPTURE_MAX_LENGTH, type QuickCaptureState } from "../hooks/useQuickCapture";
 import { formatCompactDate, formatTime } from "../services/notchFormatters";
-import type { ClipboardHistory } from "../hooks/useClipboardHistory";
 import type { Agenda } from "../hooks/useAgenda";
 import { CalendarPanel } from "./CalendarPanel";
 import "../styles/notch-tools.css";
@@ -79,8 +77,6 @@ export function SharedToolShell({
   compactText,
   compactTimer = false,
   centerTitle = false,
-  hideBadgeExpanded = false,
-  expandedLeft,
   headerNav,
   children,
 }: {
@@ -91,16 +87,15 @@ export function SharedToolShell({
   compactText: string;
   compactTimer?: boolean;
   centerTitle?: boolean;
-  hideBadgeExpanded?: boolean;
-  expandedLeft?: ReactNode;
   headerNav?: ReactNode;
   children: ReactNode;
 }) {
   const label = PAGE_LABELS[page];
   const compactVolume = !expanded && volume !== null;
   const compactCelebrate = !expanded && complete && volume === null;
-  const hideBadge = compactVolume || compactCelebrate || (expanded && hideBadgeExpanded);
-  const glideTitle = !expandedLeft && (centerTitle || compactText === label);
+  const hideBadge = compactVolume || compactCelebrate;
+  const glideTitle = centerTitle || compactText === label;
+  const hasToolbar = page === "files" || page === "capture";
 
   return (
     <section
@@ -109,6 +104,7 @@ export function SharedToolShell({
     >
       <div
         className="notch-tool-shared-row"
+        hidden={expanded && hasToolbar}
         aria-label={expanded ? undefined : (compactVolume ? "Volume feedback" : label)}
       >
         <div className={`notch-tool-shared-badge-wrap ${hideBadge ? "notch-tool-shared-badge-wrap--hidden" : ""}`}>
@@ -120,9 +116,7 @@ export function SharedToolShell({
           </div>
         )}
         <div className={page === "calendar" ? undefined : "notch-tool-label-area"}>
-        {expanded && expandedLeft ? (
-          <div className="notch-tool-shared-expanded-left">{expandedLeft}</div>
-        ) : glideTitle ? (
+        {glideTitle ? (
           <h2
             aria-hidden={!expanded}
             className={`notch-tool-shared-title ${centerTitle ? "notch-tool-shared-title--center" : ""} ${compactVolume ? "notch-tool-shared-title--hidden" : ""}`}
@@ -310,157 +304,6 @@ export function FocusCard({
         </button>
         <span>Today · {timer.today.minutes} min · {timer.today.sessions} {timer.today.sessions === 1 ? "session" : "sessions"}</span>
       </div>
-    </SharedToolShell>
-  );
-}
-
-function summarizeCapture(text: string): { title: string; subtitle: string } {
-  const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-  try {
-    const url = new URL(text.trim());
-    if (/^https?:$/.test(url.protocol)) return { title: url.hostname, subtitle: url.pathname === "/" ? "Web link" : url.pathname };
-  } catch { /* Plain text capture. */ }
-  const title = lines[0] || "Empty capture";
-  const subtitle = lines[1] || `${text.length} chars`;
-  return { title, subtitle };
-}
-
-export function CaptureCard({
-  capture, clipboard, expanded = true, volume = null,
-}: {
-  capture: QuickCaptureState;
-  clipboard: ClipboardHistory;
-  expanded?: boolean;
-  volume?: number | null;
-}) {
-  const [mode, setMode] = useState<"notes" | "clipboard" | "new" | "edit">("notes");
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [query, setQuery] = useState("");
-  const [edited, setEdited] = useState("");
-  const [copyResult, setCopyResult] = useState("");
-  const copiedTimerRef = useRef<number | undefined>(undefined);
-  const history = mode === "clipboard";
-  const editing = mode === "edit";
-  const composing = mode === "new" || editing;
-  const text = editing ? edited : capture.draft;
-  const all = history ? clipboard.items : capture.notes;
-  const list = all.filter(note => note.text.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
-  const active = list.find(note => note.id === selectedId) ?? list[0];
-  const source = history ? clipboard : capture;
-  const noun = history ? "clipboard item" : "capture";
-
-  useEffect(() => () => window.clearTimeout(copiedTimerRef.current), []);
-
-  function showList(next: "notes" | "clipboard", id: string | null = null) {
-    setQuery("");
-    setSelectedId(id);
-    setMode(next);
-    setCopyResult("");
-  }
-
-  function save() {
-    if (editing) {
-      if (selectedId && capture.update(selectedId, edited)) showList("notes", selectedId);
-    } else {
-      const saved = capture.save();
-      if (saved) showList("notes", saved.id);
-    }
-  }
-
-  async function copy() {
-    const ok = await capture.copy(active.text);
-    setCopyResult(ok ? "Copied" : "Copy failed");
-    window.clearTimeout(copiedTimerRef.current);
-    copiedTimerRef.current = window.setTimeout(() => setCopyResult(""), 1500);
-  }
-
-  const actions = !composing && (
-    <div className="capture-actions">
-      <button aria-pressed={!history} onClick={() => showList("notes")}>Notes</button>
-      <button aria-pressed={history} aria-label="Clipboard history" onClick={() => showList("clipboard")}>Clipboard</button>
-      <button className="notch-tool-nav-button notch-tool-nav-button--accent"
-        onClick={() => setMode("new")} aria-label="New capture" data-tooltip="New capture"><NotebookPen size={14} /></button>
-    </div>
-  );
-
-  return (
-    <SharedToolShell page="capture" expanded={expanded} volume={volume} compactText="Quick capture" headerNav={actions}>
-      {composing ? (
-        <>
-          <textarea className="notch-capture-editor" aria-label="Capture text" placeholder="A thought, a link, or drop text onto the island…"
-            autoFocus value={text} maxLength={CAPTURE_MAX_LENGTH}
-            onChange={event => editing ? setEdited(event.target.value) : capture.edit(event.target.value)}
-            onKeyDown={event => {
-              if (event.ctrlKey && !event.nativeEvent.isComposing && event.key === "Enter") {
-                event.preventDefault();
-                save();
-              } else if (editing && event.key === "Escape") {
-                event.stopPropagation();
-                setMode("notes");
-              }
-            }} />
-          <div className="notch-capture-footer">
-            <button className="notch-tool-button" onClick={() => setMode("notes")}>
-              {editing ? "Cancel" : `Saved (${capture.notes.length})`}
-            </button>
-            <span role="status" className="notch-capture-status">{capture.message}</span>
-            <button className="notch-tool-button notch-tool-button--primary" onClick={save}
-              disabled={!text.trim()} data-tooltip="Save capture (Ctrl+Enter)">{editing ? "Save changes" : "Save"}</button>
-          </div>
-        </>
-      ) : (
-        <>
-          <div className="capture-search">
-            <input type="search" className="productivity-input" aria-label={history ? "Search clipboard" : "Search captures"}
-              placeholder={history ? "Search clipboard" : "Search notes"} value={query} onChange={e => setQuery(e.target.value)} />
-            {history && <>
-              <button className="productivity-toggle" aria-pressed={clipboard.enabled} onClick={clipboard.toggle}>
-                <i /> {clipboard.enabled ? "Recording" : "Enable history"}
-              </button>
-              <button className="notch-tool-button" disabled={!all.some(item => !item.pinned)} onClick={clipboard.clear}>Clear unpinned</button>
-            </>}
-          </div>
-          <div className="notch-capture-split" data-volume-gesture-ignore>
-            <div className="notch-capture-capsules" role="listbox" aria-label={history ? "Clipboard items" : "Saved captures"}>
-              {!list.length && <p className="notch-capture-empty">{all.length ? "No matches." : history ? "No clips yet." : "No saved captures yet."}</p>}
-              {list.map(note => {
-                const selected = active?.id === note.id;
-                const { title, subtitle } = summarizeCapture(note.text);
-                return <button key={note.id} role="option" aria-selected={selected}
-                  className={`notch-capture-capsule ${selected ? "notch-capture-capsule--active" : ""}`}
-                  onClick={() => { setSelectedId(note.id); setCopyResult(""); }}>
-                  <span className="notch-capture-capsule-title">{note.pinned && <Pin size={10} fill="currentColor" />} {title}</span>
-                  <span className="notch-capture-capsule-meta">{subtitle}</span>
-                </button>;
-              })}
-            </div>
-            <div className="notch-capture-detail">
-              {active ? (
-                <>
-                  <div key={active.id} className="notch-capture-detail-body">{active.text}</div>
-                  <div className="notch-capture-detail-actions">
-                    <span className="notch-capture-detail-meta">{active.text.length} chars</span>
-                    <div className="notch-capture-detail-btns">
-                      <button onClick={() => { setSelectedId(active.id); source.pin(active.id); }}
-                        aria-label={(active.pinned ? "Unpin " : "Pin ") + noun} aria-pressed={!!active.pinned}
-                        data-tooltip={active.pinned ? "Unpin" : "Pin"}><Pin size={12} /></button>
-                      {!history && <button onClick={() => { setSelectedId(active.id); setEdited(active.text); setMode("edit"); }}
-                        aria-label="Edit capture" data-tooltip="Edit"><Pencil size={12} /></button>}
-                      <button onClick={copy} aria-label={"Copy " + noun} data-tooltip="Copy">
-                        {copyResult === "Copied" ? <Check size={12} /> : <Clipboard size={12} />} {copyResult || "Copy"}
-                      </button>
-                      <button onClick={() => source.remove(active.id)} aria-label={"Delete " + noun} data-tooltip="Delete"><Trash2 size={12} /></button>
-                    </div>
-                  </div>
-                </>
-              ) : (
-                <p className="notch-capture-empty">{history ? clipboard.error || "When enabled, the last 40 copied texts are saved in plain text on this PC. Pause before copying sensitive information."
-                  : all.length ? "Try another search." : "Create a note or drop text onto the notch."}</p>
-              )}
-            </div>
-          </div>
-        </>
-      )}
     </SharedToolShell>
   );
 }

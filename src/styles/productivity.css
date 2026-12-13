@@ -15,14 +15,11 @@
 
 .productivity-input::placeholder { color: #a1a1aa; }
 .productivity-input:focus, .agenda select:focus { outline: 1px solid #49dc88; outline-offset: -1px; }
-.capture-search, .capture-actions, .focus-stats, .agenda-toolbar, .agenda-event, .agenda-form > div {
+.focus-stats, .agenda-toolbar, .agenda-event, .agenda-form > div {
   display: flex;
   align-items: center;
   gap: 7px;
 }
-.capture-search .productivity-input, .shortcut-page .productivity-input { flex: 1; }
-.capture-actions { gap: 3px; }
-.capture-actions > button:not(.notch-tool-nav-button),
 .productivity-toggle,
 .agenda-toolbar button,
 .agenda-empty button,
@@ -41,16 +38,8 @@
   color: #c4c4cc;
   cursor: pointer;
 }
-.capture-actions button[aria-pressed="true"]:not(.notch-tool-nav-button),
 .agenda-toolbar button, .agenda-empty button { background: #ffffff14; color: #fafafa; }
-.capture-actions .notch-tool-nav-button { margin-left: 6px; }
-.capture-actions > button:hover:not(.notch-tool-nav-button),
 .agenda button:hover:not(:disabled) { background: #ffffff22; color: #fff; }
-.notch-capture-detail-btns button[aria-pressed=true],
-.notch-capture-capsule-title svg { color: #51e992; }
-.notch-capture-capsules .notch-capture-empty { padding: 5px; }
-.notch-capture-detail > .notch-capture-empty { margin: auto 2px; line-height: 1.55; }
-.notch-capture-split { grid-template-columns: 169px minmax(0, 1fr); }
 .focus-stats { justify-content: space-between; font: 500 10.5px system-ui; color: #bdbdc6; padding: 0 3px; }
 .productivity-toggle { padding: 0; gap: 6px; color: #eee; }
 .productivity-toggle i { padding: 2px; width: 26px; height: 15px; box-sizing: border-box; background: #48484e; border-radius: 16px; }
@@ -113,8 +102,6 @@
 .meeting-alert button:first-child {
   flex: 1; min-width: 0; display: block; text-align: left; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: white;
 }
-.shortcut-page footer { gap: 9px; }
-.shortcut-page footer button.add-folder { background: #232326; color: #eee; border-color: #ffffff1a; }
 .shortcut-page [draggable=true] { cursor: grab; }
 .shortcut-page i[data-kind="Folders"] { background: #fac456; color: #412908; }
 @media (prefers-reduced-motion: reduce) {

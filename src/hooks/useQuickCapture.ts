@@ -16,6 +16,7 @@ const DRAFT_WRITE_DELAY_MS = 350;
 const DRAFT_MAX_DELAY_MS = 1_400;
 
 export interface Capture {
+  updatedAt?: number;
   pinned?: boolean;
   id: string;
   text: string;
@@ -37,7 +38,9 @@ function readNotes(): Capture[] {
     return raw
       .filter((item): item is Capture =>
         typeof item?.id === "string" && typeof item?.text === "string")
-      .map((item) => ({ id: item.id, pinned: item.pinned === true, text: sanitizeCaptureText(item.text).slice(0, CAPTURE_MAX_LENGTH) }))
+      .map((item) => ({ id: item.id, pinned: item.pinned === true,
+        updatedAt: typeof item.updatedAt === "number" && Number.isFinite(new Date(item.updatedAt).getTime()) ? item.updatedAt : undefined,
+        text: sanitizeCaptureText(item.text).slice(0, CAPTURE_MAX_LENGTH) }))
       .filter((item) => item.text.length > 0)
       .sort(pinnedFirst).slice(0, MAX_CAPTURES);
   } catch { return []; }
@@ -174,7 +177,7 @@ export function useQuickCapture() {
       setMessage("Unpin or delete a capture to make room.");
       return null;
     }
-    const capture = { id: crypto.randomUUID(), text };
+    const capture = { id: crypto.randomUUID(), text, updatedAt: Date.now() };
     if (!storeNotes([capture, ...notes])) return null;
     setMessage(clipped ? `Saved first ${CAPTURE_MAX_LENGTH} chars.` : savedMessage);
     return capture;
@@ -197,7 +200,7 @@ export function useQuickCapture() {
     pin: (id: string) => storeNotes(notes.map(note => note.id === id ? { ...note, pinned: !note.pinned } : note)),
     update: (id: string, raw: string) => {
       const { text } = clipCaptureText(raw);
-      return !!text && storeNotes(notes.map(note => note.id === id ? { ...note, text } : note));
+      return !!text && storeNotes(notes.map(note => note.id === id ? { ...note, text, updatedAt: Date.now() } : note));
     },
     saveText: (rawText: string) => Boolean(addTextNote(rawText, "Saved dropped text.")),
     copy: async (text: string) => {

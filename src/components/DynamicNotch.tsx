@@ -23,7 +23,9 @@ import { useNotchRegion } from "../hooks/useNotchRegion";
 import { useAudioLevels } from "../hooks/useAudioLevels";
 import { VocalSyncEngine } from "../services/vocalSyncEngine";
 import { IdleCompanion } from "./IdleCompanion";
-import { SharedToolShell, ToolNav, CalendarCard, CaptureCard, FocusCard, TOOL_PAGES, type CompactTool, type ToolPage } from "./NotchTools";
+import { SharedToolShell, CalendarCard, FocusCard, TOOL_PAGES, type CompactTool, type ToolPage } from "./NotchTools";
+import type { ShelfView } from "./ShelfToolbar";
+import { CaptureCard } from "./CaptureCard";
 import { PrivacyBadgeStack, PrivacyExpandedCard } from "./PrivacyBadge";
 import { useFocusTimer } from "../hooks/useFocusTimer";
 import { useAgenda } from "../hooks/useAgenda";
@@ -360,6 +362,7 @@ export const DynamicNotch: React.FC = () => {
   const previousHomeCard = useRef<HomeCard | null>(null);
   const focusTimer = useFocusTimer();
   const [hubFiles, setHubFiles] = useState<File[] | null>(null);
+  const [shelfView, setShelfView] = useState<ShelfView>("notes");
   const [dropReceipt, setDropReceipt] = useState<{ destination: string; detail: string } | null>(null);
   useEffect(() => {
     if (!dropReceipt) return;
@@ -727,6 +730,7 @@ export const DynamicNotch: React.FC = () => {
 
   const navigatePage = (page: ToolPage, from?: PageSlide["from"]) => {
     if (page === activeToolPage && !(expandedType === null && (activeCompactPage === "idle" || activeCompactPage === "calendar"))) return;
+    if (page === "home") setShelfView("notes");
     setPageSlide({ from: from ?? (TOOL_PAGES.indexOf(page) > TOOL_PAGES.indexOf(activeToolPage) ? "right" : "left") });
     setCompactPage(page);
     focusTimer.dismissCompletion();
@@ -737,6 +741,11 @@ export const DynamicNotch: React.FC = () => {
       previousHomeCard.current = expandedType;
     }
     setExpandedType(page === "home" ? resolveHomeCard() : page);
+  };
+
+  const showShelf = (view: ShelfView) => {
+    setShelfView(view);
+    navigatePage(view === "notes" || view === "clipboard" ? "capture" : "files");
   };
 
   const pageSwipe = useNotchPageSwipe(!immersive && !musicMenu && !isPeekActive && stylePhase === "idle" && (expandedType !== null || osd.type === null || osd.type === "notification"), (direction) => {
@@ -753,6 +762,7 @@ export const DynamicNotch: React.FC = () => {
     }
     const next = stepExpandedSwipePage(expandedType, direction, hasMediaSession);
     if (next === expandedType) return;
+    setShelfView("notes");
     clearSurfaceTimers();
     setPageSlide({ from: slideFrom });
     setCompactPage(next === "calendar" || next === "focus" || next === "capture" || next === "files" ? next : "home");
@@ -1006,6 +1016,7 @@ export const DynamicNotch: React.FC = () => {
     ? activeCompactPage
     : null;
   const openCompactTool = (tool: CompactTool) => {
+    setShelfView("notes");
     if (hoverTimeoutRef.current !== null) window.clearTimeout(hoverTimeoutRef.current);
     hoverTimeoutRef.current = null;
     previousHomeCard.current = null;
@@ -1181,8 +1192,8 @@ export const DynamicNotch: React.FC = () => {
             setIsTextDragOver(false);
           }
         }}
+        onDropCapture={() => setIsTextDragOver(false)}
         onDrop={(event) => {
-          setIsTextDragOver(false);
           if (fullscreen || stylePhase !== "idle" || isPeekActive || event.target instanceof HTMLTextAreaElement) return;
           if (!(event.target instanceof Element) || !event.target.closest("[data-notch-surface]")) return;
           if (event.dataTransfer.files.length) {
@@ -1268,7 +1279,7 @@ export const DynamicNotch: React.FC = () => {
           }}
         >
           <div className="notch-ear notch-ear--left" /><div className="notch-ear notch-ear--right" />
-          {renderLightBorder()}
+          {expandedType !== "files" && expandedType !== "capture" && renderLightBorder()}
           {renderNotchBgCover(showMediaBackdrop, retainMediaBackdrop)}
           {showMediaSurface && (
             <span ref={titleMeasureRef} className="notch-title-measure" aria-hidden="true"
@@ -1310,9 +1321,11 @@ export const DynamicNotch: React.FC = () => {
             slide={pageSlide}
           >
         {sharedTool === "files" && <SharedToolShell page="files" expanded={toolExpanded} compactText="File Hub"
-          volume={!toolExpanded && volumeFeedbackVisible ? inlineVolumePct : null}
-          headerNav={<ToolNav page="files" onNavigate={navigatePage} />}>
-          {toolExpanded && <React.Suspense fallback={null}><FileHub initialFiles={hubFiles} /></React.Suspense>}
+          volume={!toolExpanded && volumeFeedbackVisible ? inlineVolumePct : null}>
+          {toolExpanded && <React.Suspense fallback={null}>
+            <FileHub initialFiles={hubFiles} view={shelfView === "pocket" ? "pocket" : "library"}
+              onView={showShelf} onHome={() => navigatePage("home")} />
+          </React.Suspense>}
         </SharedToolShell>}
         {sharedTool === "focus" && (
           <FocusCard
@@ -1326,6 +1339,9 @@ export const DynamicNotch: React.FC = () => {
           <CaptureCard
             capture={capture}
             clipboard={clipboard}
+            view={shelfView === "clipboard" ? "clipboard" : "notes"}
+            onView={showShelf}
+            onHome={() => navigatePage("home")}
             expanded={toolExpanded}
             volume={!toolExpanded && volumeFeedbackVisible ? inlineVolumePct : null}
           />
