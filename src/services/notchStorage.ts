@@ -7,6 +7,7 @@ const defaults: Record<string, string> = {
   notch_peek_key: "Shift",
   notch_media_background: "cover",
   notch_focus_timer_v1: JSON.stringify({ phase: "idle", minutes: 25 }),
+  notch_clipboard_rich_v1: "true",
 };
 const pending = new Map<string, string | null>();
 let native = false;

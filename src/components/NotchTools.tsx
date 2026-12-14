@@ -1,6 +1,14 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { Folder, House, CalendarDays, Check, LayoutDashboard, NotebookPen, Timer, Volume2 } from "lucide-react";
-import { FOCUS_PRESETS, MAX_FOCUS_MINUTES, MIN_FOCUS_MINUTES, normalizeFocusMinutes, type FocusTimerState } from "../hooks/useFocusTimer";
+import { useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type WheelEvent as ReactWheelEvent } from "react";
+import { Folder, House, CalendarDays, LayoutDashboard, NotebookPen, Repeat, RotateCcw, Timer, Volume2 } from "lucide-react";
+import {
+  FOCUS_PRESETS,
+  formatFocusRulerLabel,
+  MAX_FOCUS_MINUTES,
+  MIN_FOCUS_MINUTES,
+  resolveFocusRulerMinute,
+  resolveFocusRulerScale,
+  type FocusTimerState,
+} from "../hooks/useFocusTimer";
 import { formatCompactDate, formatTime } from "../services/notchFormatters";
 import type { Agenda } from "../hooks/useAgenda";
 import { CalendarPanel } from "./CalendarPanel";
@@ -20,23 +28,64 @@ const PAGE_LABELS: Record<ToolPage | "calendar", string> = {
   files: "File Hub",
 };
 
-function FocusStopwatchGlyph() {
+export function FocusDialGlyph({
+  progress = 1,
+  active = false,
+  complete = false,
+  size = 16,
+}: {
+  progress?: number;
+  active?: boolean;
+  complete?: boolean;
+  size?: number;
+}) {
+  const clamped = Math.min(1, Math.max(0, progress));
+  const arcProgress = active ? Math.max(0.05, clamped) : complete ? 1 : 0.25;
   return (
-    <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
-      <rect x="9.5" y="2" width="5" height="2.2" rx="1.1" fill="#ffffff" />
-      <rect x="17.2" y="4.2" width="2.4" height="3.2" rx="1" transform="rotate(38 18.4 5.8)" fill="#ffffff" />
-      <circle cx="12" cy="13.5" r="7.8" fill="#ffffff" />
-      <rect x="11.1" y="8.8" width="1.8" height="5.2" rx="0.9" fill="#4338ca" />
+    <svg className="notch-focus-dial-glyph" viewBox="0 0 24 24" width={size} height={size} aria-hidden="true">
+      <circle cx="12" cy="12" r="8.4" fill="none" stroke="rgba(234, 138, 51, 0.24)" strokeWidth="2.2" />
+      <circle
+        className="notch-focus-dial-glyph-arc"
+        cx="12"
+        cy="12"
+        r="8.4"
+        fill="none"
+        stroke={complete ? "#fbbf24" : "#f59e0b"}
+        strokeOpacity={active || complete ? 0.96 : 0.7}
+        strokeWidth="2.2"
+        strokeLinecap="round"
+        pathLength="100"
+        strokeDasharray="100"
+        strokeDashoffset={100 * (1 - arcProgress)}
+        transform="rotate(-90 12 12)"
+      />
     </svg>
   );
 }
 
-export function ToolBadge({ page, size = "sm" }: { page: ToolBadgePage; size?: "sm" | "md" }) {
+export function ToolBadge({
+  page,
+  size = "sm",
+  focusProgress = 1,
+  focusActive = false,
+  focusComplete = false,
+}: {
+  page: ToolBadgePage;
+  size?: "sm" | "md";
+  focusProgress?: number;
+  focusActive?: boolean;
+  focusComplete?: boolean;
+}) {
   const iconSize = 12;
   return (
     <span className={`notch-tool-badge notch-tool-badge--${page} notch-tool-badge--${size}`} aria-hidden="true">
       {page === "files" ? <Folder size={iconSize} /> : page === "focus" ? (
-        <FocusStopwatchGlyph />
+        <FocusDialGlyph
+          progress={focusProgress}
+          active={focusActive}
+          complete={focusComplete}
+          size={size === "md" ? 17 : 15}
+        />
       ) : page === "calendar" ? (
         <CalendarDays size={iconSize} strokeWidth={2.4} color="#ffffff" />
       ) : page === "dashboard" ? (
@@ -59,16 +108,6 @@ export function ToolNav({ page, onNavigate }: { page: Tool; onNavigate: (page: T
   </nav>;
 }
 
-function FocusRing({ progress }: { progress: number }) {
-  return (
-    <svg className="notch-focus-ring" viewBox="0 0 40 40" aria-hidden="true">
-      <circle cx="20" cy="20" r="17" />
-      <circle className="notch-focus-ring-fill" cx="20" cy="20" r="17" pathLength="100"
-        strokeDasharray="100" strokeDashoffset={100 * (1 - progress)} />
-    </svg>
-  );
-}
-
 export function SharedToolShell({
   page,
   expanded,
@@ -77,6 +116,7 @@ export function SharedToolShell({
   compactText,
   compactTimer = false,
   centerTitle = false,
+  badge,
   headerNav,
   children,
 }: {
@@ -87,6 +127,7 @@ export function SharedToolShell({
   compactText: string;
   compactTimer?: boolean;
   centerTitle?: boolean;
+  badge?: ReactNode;
   headerNav?: ReactNode;
   children: ReactNode;
 }) {
@@ -96,6 +137,7 @@ export function SharedToolShell({
   const hideBadge = compactVolume || compactCelebrate;
   const glideTitle = centerTitle || compactText === label;
   const hasToolbar = page === "files" || page === "capture";
+  const focusRowHidden = expanded && page === "focus";
 
   return (
     <section
@@ -105,10 +147,12 @@ export function SharedToolShell({
       <div
         className="notch-tool-shared-row"
         hidden={expanded && hasToolbar}
-        aria-label={expanded ? undefined : (compactVolume ? "Volume feedback" : label)}
+        inert={focusRowHidden || undefined}
+        aria-hidden={focusRowHidden || undefined}
+        aria-label={expanded || focusRowHidden ? undefined : (compactVolume ? "Volume feedback" : label)}
       >
         <div className={`notch-tool-shared-badge-wrap ${hideBadge ? "notch-tool-shared-badge-wrap--hidden" : ""}`}>
-          <ToolBadge page={page} size={expanded ? "md" : "sm"} />
+          {badge ?? <ToolBadge page={page} size={expanded ? "md" : "sm"} />}
         </div>
         {(compactVolume || compactCelebrate) && (
           <div className="notch-tool-shared-icon-alt" aria-hidden="true">
@@ -167,6 +211,180 @@ export function CalendarCard({ expanded = true, volume = null, agenda }: { agend
   );
 }
 
+const RULER_STEP_PX = 8;
+const RULER_HALF_WIDTH_PX = 224;
+
+function FocusRuler({
+  minutes,
+  totalMinutes,
+  remaining,
+  locked,
+  onSelect,
+}: {
+  minutes: number;
+  totalMinutes: number;
+  remaining: number;
+  locked: boolean;
+  onSelect: (minutes: number) => void;
+}) {
+  const [dragMinute, setDragMinute] = useState<number | null>(null);
+  const dragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startMinute: number;
+    lastCommitted: number;
+    moved: boolean;
+  } | null>(null);
+  const wheelAccRef = useRef(0);
+  const lastDragMovedRef = useRef(false);
+
+  const scale = resolveFocusRulerScale(totalMinutes, locked);
+  const displayMinute = locked ? Math.min(scale.maxMinute, Math.max(0, remaining / 60)) : (dragMinute ?? minutes);
+  const subStepPx = scale.minutePx / scale.subdivisions;
+  const halfSpanSteps = Math.ceil(RULER_HALF_WIDTH_PX / subStepPx);
+  const minStepIndex = scale.minMinute * scale.subdivisions;
+  const maxStepIndex = scale.maxMinute * scale.subdivisions;
+  const anchorStep = Math.floor(displayMinute * scale.subdivisions);
+  const steps: number[] = [];
+  for (
+    let step = Math.max(minStepIndex, anchorStep - halfSpanSteps);
+    step <= Math.min(maxStepIndex, anchorStep + halfSpanSteps);
+    step += 1
+  ) {
+    steps.push(step);
+  }
+
+  const handlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    event.stopPropagation();
+    lastDragMovedRef.current = false;
+    if (locked || event.button !== 0) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    dragRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startMinute: minutes,
+      lastCommitted: minutes,
+      moved: false,
+    };
+    setDragMinute(minutes);
+  };
+
+  const handlePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    event.stopPropagation();
+    const dx = event.clientX - drag.startX;
+    if (Math.abs(dx) >= 3) {
+      drag.moved = true;
+      lastDragMovedRef.current = true;
+    }
+    const raw = Math.min(MAX_FOCUS_MINUTES, Math.max(MIN_FOCUS_MINUTES, drag.startMinute - dx / RULER_STEP_PX));
+    setDragMinute(raw);
+    const snapped = resolveFocusRulerMinute(drag.startMinute, dx, RULER_STEP_PX);
+    if (drag.moved && snapped !== drag.lastCommitted) {
+      drag.lastCommitted = snapped;
+      onSelect(snapped);
+    }
+  };
+
+  const finishDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    event.stopPropagation();
+    lastDragMovedRef.current = drag.moved;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    dragRef.current = null;
+    setDragMinute(null);
+  };
+
+  const handleWheel = (event: ReactWheelEvent<HTMLDivElement>) => {
+    if (locked) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const unitScale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 120 : 1;
+    const rawDelta = (Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY) * unitScale;
+    wheelAccRef.current += rawDelta;
+    const steps = Math.trunc(wheelAccRef.current / 18);
+    if (steps === 0) return;
+    wheelAccRef.current -= steps * 18;
+    const next = Math.min(MAX_FOCUS_MINUTES, Math.max(MIN_FOCUS_MINUTES, minutes + steps));
+    if (next !== minutes) onSelect(next);
+  };
+
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (locked) return;
+    const step = event.shiftKey ? 5 : 1;
+    let next: number | null = null;
+    if (event.key === "ArrowRight" || event.key === "ArrowUp") next = minutes + step;
+    else if (event.key === "ArrowLeft" || event.key === "ArrowDown") next = minutes - step;
+    else if (event.key === "Home") next = MIN_FOCUS_MINUTES;
+    else if (event.key === "End") next = MAX_FOCUS_MINUTES;
+    if (next === null) return;
+    event.preventDefault();
+    const clamped = Math.min(MAX_FOCUS_MINUTES, Math.max(MIN_FOCUS_MINUTES, next));
+    if (clamped !== minutes) onSelect(clamped);
+  };
+
+  return (
+    <div
+      className="notch-focus-ruler"
+      role="slider"
+      tabIndex={locked ? -1 : 0}
+      aria-label="Focus duration minutes"
+      aria-valuemin={locked ? 0 : MIN_FOCUS_MINUTES}
+      aria-valuemax={scale.maxMinute}
+      aria-valuenow={locked ? Math.ceil(remaining / 60) : minutes}
+      aria-disabled={locked || undefined}
+      data-locked={locked ? "true" : "false"}
+      data-dragging={dragMinute !== null ? "true" : "false"}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={finishDrag}
+      onPointerCancel={finishDrag}
+      onWheel={handleWheel}
+      onKeyDown={handleKeyDown}
+    >
+      <div className="notch-focus-ruler-viewport">
+        {steps.map((step) => {
+          const stepSec = Math.round(60 / scale.subdivisions);
+          const sec = step * stepSec;
+          const minuteValue = step / scale.subdivisions;
+          const wholeMinute = sec % 60 === 0;
+          const endpoint = locked && step === maxStepIndex;
+          const labeled = sec % scale.labelSeconds === 0 || endpoint;
+          const medium = !labeled && locked && sec % 5 === 0;
+          const major = labeled && (wholeMinute || !locked || endpoint);
+          const ghost = !locked && minuteValue < MIN_FOCUS_MINUTES;
+          const deltaX = (minuteValue - displayMinute) * scale.minutePx;
+          return (
+            <div
+              key={wholeMinute ? `m-${Math.round(minuteValue)}` : `s-${sec}`}
+              className={`notch-focus-tick ${major ? "notch-focus-tick--major" : medium ? "notch-focus-tick--medium" : ""} ${ghost ? "notch-focus-tick--ghost" : ""}`}
+              style={{ transform: `translate3d(${deltaX.toFixed(2)}px, 0, 0) translateX(-50%)` }}
+              onClick={() => {
+                const dragged = lastDragMovedRef.current;
+                lastDragMovedRef.current = false;
+                if (!locked && !dragged && minuteValue >= MIN_FOCUS_MINUTES) onSelect(Math.round(minuteValue));
+              }}
+            >
+              {labeled && <span className="notch-focus-tick-label">{formatFocusRulerLabel(minuteValue)}</span>}
+              <span className="notch-focus-tick-line" />
+            </div>
+          );
+        })}
+      </div>
+      <div className="notch-focus-needle" aria-hidden="true">
+        <span className="notch-focus-needle-bar" />
+        <svg className="notch-focus-needle-tip" viewBox="0 0 10 6" width="10" height="6">
+          <polygon points="5,0 10,6 0,6" />
+        </svg>
+      </div>
+    </div>
+  );
+}
+
 export function FocusCard({
   timer,
   expanded = true,
@@ -180,36 +398,21 @@ export function FocusCard({
 }) {
   const active = timer.phase === "running" || timer.phase === "paused";
   const complete = timer.phase === "complete";
-  const [editingCustom, setEditingCustom] = useState(false);
-  const [draftMinutes, setDraftMinutes] = useState(String(timer.minutes));
-  const isCustomPreset = !(FOCUS_PRESETS as readonly number[]).includes(timer.minutes);
-  const label = timer.phase === "running" ? "Pause" : timer.phase === "paused" ? "Resume" : "Start focus";
-  const status = timer.breakMinutes ? (complete ? "Break complete" : (timer.phase === "paused" ? "Break paused" : timer.breakMinutes === 15 ? "Long break" : "Short break")) : complete ? "Session complete" : timer.phase === "running" ? "Focusing"
-    : timer.phase === "paused" ? "Paused" : "Ready to focus";
-  const compactText = timer.breakMinutes ? (complete ? "Break over" : "Break " + formatTime(timer.remaining)) : complete ? "Focus complete" : timer.phase === "idle" ? "Focus timer" : formatTime(timer.remaining);
-
-  useEffect(() => {
-    if (active) setEditingCustom(false);
-  }, [active]);
-
-  const openCustomEditor = () => {
-    if (active) return;
-    setDraftMinutes(String(timer.minutes));
-    setEditingCustom(true);
-  };
-
-  const applyCustomMinutes = (nextValue: unknown = draftMinutes) => {
-    const valid = normalizeFocusMinutes(nextValue);
-    if (valid !== null) timer.select(valid);
-    setEditingCustom(false);
-  };
-
-  const stepDraft = (delta: number) => {
-    const base = normalizeFocusMinutes(draftMinutes) ?? timer.minutes;
-    const next = Math.min(MAX_FOCUS_MINUTES, Math.max(MIN_FOCUS_MINUTES, base + delta));
-    setDraftMinutes(String(next));
-    timer.select(next);
-  };
+  const ctaAriaLabel = timer.phase === "running" ? "Pause" : timer.phase === "paused" ? "Resume" : "Start focus";
+  const ctaText = timer.phase === "running" ? "Pause" : timer.phase === "paused" ? "Resume" : "Start timer";
+  const status = timer.breakMinutes
+    ? (complete ? "Break complete" : (timer.phase === "paused" ? "Break paused" : timer.breakMinutes === 15 ? "Long break" : "Short break"))
+    : complete ? "Session complete"
+      : timer.phase === "running" ? "Focusing"
+        : timer.phase === "paused" ? "Paused"
+          : "Ready";
+  const compactText = timer.breakMinutes
+    ? (complete ? "Break over" : "Break " + formatTime(timer.remaining))
+    : complete ? "Focus complete" : timer.phase === "idle" ? "Focus timer" : formatTime(timer.remaining);
+  const showStatusPill = active || complete || !!timer.breakMinutes || timer.today.sessions > 0;
+  const statusLabel = active || complete || !!timer.breakMinutes
+    ? status
+    : `${timer.today.sessions}x ${timer.today.minutes}m today`;
 
   return (
     <SharedToolShell
@@ -219,90 +422,103 @@ export function FocusCard({
       complete={complete}
       compactText={compactText}
       compactTimer={timer.phase === "running" && volume === null}
+      badge={
+        <ToolBadge
+          page="focus"
+          size={expanded ? "md" : "sm"}
+          focusProgress={complete ? 1 : timer.progress}
+          focusActive={active}
+          focusComplete={complete}
+        />
+      }
       headerNav={<ToolNav page="focus" onNavigate={onNavigate} />}
     >
-      <div className="notch-focus-main" data-phase={timer.phase}>
-        <div className="notch-focus-readout">
-          <span
-            role="timer"
-            aria-label="Time remaining"
-            className={!active ? "notch-focus-timer--editable" : undefined}
-            onClick={() => { if (!active) openCustomEditor(); }}
-          >
-            {formatTime(timer.remaining)}
+      <div className="notch-focus-topbar">
+        <nav className="notch-focus-nav" aria-label="Notch pages">
+          <button type="button" className="notch-focus-nav-pill" data-tooltip="Home" aria-label="Home" onClick={() => onNavigate("home")}>
+            <House size={13} />
+          </button>
+          <button type="button" className="notch-focus-nav-pill" data-tooltip="Quick capture" aria-label="Quick capture" onClick={() => onNavigate("capture")}>
+            <NotebookPen size={13} />
+          </button>
+          <button type="button" className="notch-focus-nav-pill" data-tooltip="File Hub" aria-label="File Hub" onClick={() => onNavigate("files")}>
+            <Folder size={13} />
+          </button>
+          <span className="notch-focus-nav-pill notch-focus-nav-pill--current" aria-current="page" title="Focus timer">
+            <Timer size={13} />
           </span>
-          <small role="status">{status}</small>
+        </nav>
+
+        <div className="notch-focus-status" data-phase={timer.phase}>
+          {showStatusPill && (
+            <span className="notch-focus-status-pill">
+              {(active || complete) && <i aria-hidden="true" />}
+              <span role={complete ? "status" : undefined}>{statusLabel}</span>
+            </span>
+          )}
         </div>
-        <div className="notch-focus-dial" aria-hidden="true">
-          <FocusRing progress={timer.phase === "complete" ? 1 : timer.progress} />
-          {timer.phase === "complete" ? <Check size={20} /> : <Timer size={19} />}
+
+        <div className="notch-focus-actions">
+          <button
+            type="button"
+            className={`notch-focus-icon-btn ${timer.pomodoro ? "notch-focus-icon-btn--active" : ""}`}
+            aria-label="Pomodoro mode"
+            aria-pressed={timer.pomodoro}
+            disabled={!!timer.breakMinutes}
+            data-tooltip={timer.pomodoro ? "Pomodoro 25/5 on" : "Auto-start 5m and 15m breaks"}
+            onClick={timer.toggleMode}
+          >
+            <Repeat size={13} />
+          </button>
+          <button
+            type="button"
+            className="notch-focus-icon-btn"
+            aria-label={timer.breakMinutes ? "Skip break" : "Reset focus timer"}
+            disabled={timer.phase === "idle"}
+            data-tooltip={timer.breakMinutes ? "Skip break" : "Reset"}
+            onClick={timer.reset}
+          >
+            <RotateCcw size={13} />
+          </button>
         </div>
       </div>
+
+      <FocusRuler
+        minutes={timer.minutes}
+        totalMinutes={timer.breakMinutes ?? timer.minutes}
+        remaining={timer.remaining}
+        locked={active}
+        onSelect={timer.select}
+      />
+
       <div className="notch-focus-footer">
-        {editingCustom && !active ? (
-          <div className="notch-focus-custom" data-volume-gesture-ignore role="group" aria-label="Custom duration">
-            <button type="button" className="notch-focus-step" aria-label="Decrease minutes" onClick={() => stepDraft(-1)}>-</button>
-            <input
-              type="number"
-              className="notch-focus-input"
-              min={MIN_FOCUS_MINUTES}
-              max={MAX_FOCUS_MINUTES}
-              value={draftMinutes}
-              autoFocus
-              aria-label="Custom minutes"
-              onFocus={(e) => e.currentTarget.select()}
-              onChange={(e) => setDraftMinutes(e.target.value)}
-              onWheel={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                stepDraft(e.deltaY < 0 ? 1 : -1);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  applyCustomMinutes();
-                } else if (e.key === "Escape") {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setEditingCustom(false);
-                }
-              }}
-            />
-            <span className="notch-focus-unit">m</span>
-            <button type="button" className="notch-focus-step" aria-label="Increase minutes" onClick={() => stepDraft(1)}>+</button>
-            <button type="button" className="notch-focus-apply" aria-label="Set custom duration" onClick={() => applyCustomMinutes()}>Set</button>
-          </div>
-        ) : (
-          <div className="notch-focus-presets" role="group" aria-label="Duration">
-            {FOCUS_PRESETS.map((minutes) => (
-              <button key={minutes} type="button" disabled={active} aria-label={`${minutes} minutes`}
-                aria-pressed={timer.minutes === minutes} onClick={() => timer.select(minutes)}>{minutes}m</button>
-            ))}
+        <strong role="timer" aria-label="Time remaining" className="notch-focus-readout-time">
+          {formatTime(timer.remaining)}
+        </strong>
+
+        <div className="notch-focus-presets" role="group" aria-label="Duration">
+          {FOCUS_PRESETS.map((preset) => (
             <button
+              key={preset}
               type="button"
-              className="notch-focus-custom-trigger"
               disabled={active}
-              aria-label="Custom focus duration"
-              aria-pressed={isCustomPreset}
-              onClick={openCustomEditor}
+              aria-label={`${preset} minutes`}
+              aria-pressed={timer.minutes === preset}
+              onClick={() => timer.select(preset)}
             >
-              Custom
+              {preset}m
             </button>
-          </div>
-        )}
-        <button type="button" className="notch-tool-button" aria-label={timer.breakMinutes ? "Skip break" : "Reset focus timer"}
-          disabled={timer.phase === "idle"} onClick={timer.reset}>{timer.breakMinutes ? "Skip" : "Reset"}</button>
-        <button type="button" className="notch-tool-button notch-tool-button--primary" onClick={() => {
-          if (editingCustom) applyCustomMinutes();
-          timer.toggle();
-        }}>{label}</button>
-      </div>
-      <div className="focus-stats">
-        <button className="productivity-toggle" aria-pressed={timer.pomodoro} disabled={!!timer.breakMinutes}
-          onClick={timer.toggleMode} data-tooltip="Auto-start 5 min breaks, 15 min every fourth round">
-          <i /> Pomodoro
+          ))}
+        </div>
+
+        <button
+          type="button"
+          className={`notch-focus-cta ${timer.phase === "running" ? "notch-focus-cta--running" : ""}`}
+          aria-label={ctaAriaLabel}
+          onClick={timer.toggle}
+        >
+          {ctaText}
         </button>
-        <span>Today · {timer.today.minutes} min · {timer.today.sessions} {timer.today.sessions === 1 ? "session" : "sessions"}</span>
       </div>
     </SharedToolShell>
   );

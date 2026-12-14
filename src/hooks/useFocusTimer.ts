@@ -17,6 +17,62 @@ export function normalizeFocusMinutes(value: unknown): number | null {
   return Math.min(MAX_FOCUS_MINUTES, Math.round(num));
 }
 
+export type FocusPhase = "idle" | "running" | "paused" | "complete";
+
+export function formatFocusRulerLabel(tick: number): string {
+  // Show cyclic 120-min wrap labels to the left of 0 so idle dials keep symmetrical markings.
+  if (tick < 0) {
+    const wrapped = ((tick % 125) + 125) % 125;
+    return String(wrapped);
+  }
+  const totalSec = Math.round(tick * 60);
+  if (totalSec % 60 === 0) return String(totalSec / 60);
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${mins}:${String(secs).padStart(2, "0")}`;
+}
+
+export function resolveFocusRulerMinute(startMinute: number, deltaPx: number, stepPx = 8): number {
+  const safeStep = stepPx > 0 ? stepPx : 8;
+  const candidate = Math.round(startMinute - deltaPx / safeStep);
+  return Math.min(MAX_FOCUS_MINUTES, Math.max(MIN_FOCUS_MINUTES, candidate));
+}
+
+export type FocusRulerScale = {
+  minMinute: number;
+  maxMinute: number;
+  minutePx: number;
+  subdivisions: number;
+  labelSeconds: number;
+};
+
+export function resolveFocusRulerScale(totalMinutes: number, active: boolean): FocusRulerScale {
+  if (!active) {
+    return { minMinute: -20, maxMinute: MAX_FOCUS_MINUTES, minutePx: 8, subdivisions: 1, labelSeconds: 300 };
+  }
+  const maxMinute = Math.min(MAX_FOCUS_MINUTES, Math.max(MIN_FOCUS_MINUTES, Math.round(totalMinutes)));
+  // Zoom to 1-second ticks (6px/s) bounded strictly to [0..maxMinute] so ticks visibly advance each second.
+  return { minMinute: 0, maxMinute, minutePx: 360, subdivisions: 60, labelSeconds: 10 };
+}
+
+export function resolveDetachedFocusSlot(input: {
+  phase: FocusPhase;
+  hasExpandedCard: boolean;
+  isCompactFocus: boolean;
+  showingOSD: boolean;
+  isPeekActive: boolean;
+  showPrivacyPill: boolean;
+  rightSlotOccupied: boolean;
+}): { visible: boolean; side: "left" | "right" } {
+  if (input.phase === "idle" || input.hasExpandedCard || input.isCompactFocus || input.showingOSD || input.isPeekActive) {
+    return { visible: false, side: "left" };
+  }
+  if (!input.showPrivacyPill) return { visible: true, side: "left" };
+  // Respect the Win32 3-region cap (main + left privacy + right secondary) before adding a detached pill.
+  if (!input.rightSlotOccupied) return { visible: true, side: "right" };
+  return { visible: false, side: "left" };
+}
+
 type Session = {
   minutes: number;
   pomodoro?: boolean;

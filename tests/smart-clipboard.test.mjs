@@ -3,6 +3,15 @@ import assert from "node:assert/strict";
 import { fromSnapshot, parseColor, linkInfo, filterClips, clipType, sameClip } from "../src/services/smartClipboard.ts";
 import { rememberClip } from "../src/hooks/useClipboardHistory.ts";
 
+test("clipboard rich capture defaults on unless explicitly disabled", async () => {
+  const mod = await import("../src/hooks/useClipboardHistory.ts");
+  assert.equal(typeof mod.resolveRichEnabled, "function");
+  assert.equal(mod.resolveRichEnabled(null), true);
+  assert.equal(mod.resolveRichEnabled(undefined), true);
+  assert.equal(mod.resolveRichEnabled("true"), true);
+  assert.equal(mod.resolveRichEnabled("false"), false);
+});
+
 test("records images and copied paths only with separate permission", () => {
   const files = { sequence: 8, paths: ["C:/pics/a.png","C:/pics/b.png"] };
   const image = { sequence: 9, imageKey: "1234567890abcdef", screenshot: true, text: "500 × 500" };

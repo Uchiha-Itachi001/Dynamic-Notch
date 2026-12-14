@@ -23,11 +23,11 @@ import { useNotchRegion } from "../hooks/useNotchRegion";
 import { useAudioLevels } from "../hooks/useAudioLevels";
 import { VocalSyncEngine } from "../services/vocalSyncEngine";
 import { IdleCompanion } from "./IdleCompanion";
-import { SharedToolShell, CalendarCard, FocusCard, TOOL_PAGES, type CompactTool, type ToolPage } from "./NotchTools";
+import { SharedToolShell, CalendarCard, FocusCard, FocusDialGlyph, TOOL_PAGES, type CompactTool, type ToolPage } from "./NotchTools";
 import type { ShelfView } from "./ShelfToolbar";
 import { CaptureCard } from "./CaptureCard";
 import { PrivacyBadgeStack, PrivacyExpandedCard } from "./PrivacyBadge";
-import { useFocusTimer } from "../hooks/useFocusTimer";
+import { resolveDetachedFocusSlot, useFocusTimer } from "../hooks/useFocusTimer";
 import { useAgenda } from "../hooks/useAgenda";
 import { filePickerOpen } from "../services/filePicker";
 import { useClipboardHistory } from "../hooks/useClipboardHistory";
@@ -1043,6 +1043,15 @@ export const DynamicNotch: React.FC = () => {
   const showPrivacyPill = privacyActive && expandedType === null && osd.type !== "privacy" && !isPeekActive;
   const showDetachedBluetooth = !showMultiSplit && isBtConnected && activeBtDevice !== null
     && (showDualSplit || (compactTool !== null && !showingOSD && expandedType === null));
+  const detachedFocusSlot = resolveDetachedFocusSlot({
+    phase: focusTimer.phase,
+    hasExpandedCard: expandedType !== null,
+    isCompactFocus: compactTool === "focus",
+    showingOSD,
+    isPeekActive,
+    showPrivacyPill,
+    rightSlotOccupied: showMultiSplit || showDetachedBluetooth,
+  });
   const companionEligible = (showIdleCompact || showDualSplit) && !volumeFeedbackVisible && !isPeekActive && companionDelay > 0;
   const companionVisible = companionEligible && companionReady;
   const [pipPowerFlash, setPipPowerFlash] = useState<{ id: number; pluggedIn: boolean } | null>(null);
@@ -1112,7 +1121,7 @@ export const DynamicNotch: React.FC = () => {
     : expandedType === "privacy" ? `dynamic-notch--ios-active dynamic-notch--privacy-expanded dynamic-notch--privacy-${privacyCount >= 3 ? "triple" : privacyCount === 2 ? "dual" : "single"}`
     : expandedType === "files" ? "dynamic-notch--ios-active dynamic-notch--tool dynamic-notch--files"
     : expandedType === "capture" ? "dynamic-notch--ios-active dynamic-notch--tool dynamic-notch--capture"
-    : expandedType === "focus" ? "dynamic-notch--ios-active dynamic-notch--tool"
+    : expandedType === "focus" ? "dynamic-notch--ios-active dynamic-notch--tool dynamic-notch--focus"
     : showingOSD ? `dynamic-notch--osd dynamic-notch--${osd.type === "call_incoming" ? "call" : osd.type === "mic_muted" ? "mic" : osd.type}`
     : showMultiSplit ? `notch-split-main notch-split-main--${splitViewMode === "media_main" ? "media" : "bluetooth"}`
     : showDualSplit ? "notch-split-main notch-split-main--default"
@@ -1146,7 +1155,7 @@ export const DynamicNotch: React.FC = () => {
       audioEnabled={audioEnabled} onSeek={seekTrack} onRetry={lyricsState.retry} />
   );
   const geometryKey = `${appearance.position}-${appearance.size}-${appearance.corners}-${titleWidth}-${fullscreen}-${!!musicMenu}-${!!compactLyric}`;
-  useNotchRegion(wrapperRef, `${surfaceKey}-${displayStyle}-${islandTheme}-${volumeFeedbackVisible}-${stylePhase}-${showDetachedBluetooth}-${showPrivacyPill}-${privacyCount}-${lyricsVisible}-${geometryKey}`);
+  useNotchRegion(wrapperRef, `${surfaceKey}-${displayStyle}-${islandTheme}-${volumeFeedbackVisible}-${stylePhase}-${showDetachedBluetooth}-${showPrivacyPill}-${privacyCount}-${detachedFocusSlot.visible}-${detachedFocusSlot.side}-${lyricsVisible}-${geometryKey}`);
 
   return (
     <>
@@ -1581,6 +1590,25 @@ export const DynamicNotch: React.FC = () => {
           >
             <span className="notch-ear notch-ear--left" /><span className="notch-ear notch-ear--right" />
             <PrivacyBadgeStack privacy={privacy} micMuted={osd.isMicMuted} size="pill" />
+          </button>
+        )}
+        {detachedFocusSlot.visible && (
+          <button
+            type="button"
+            data-notch-surface
+            className={`dynamic-notch notch-split-secondary--focus ${detachedFocusSlot.side === "right" ? "notch-split-secondary--focus-right" : ""}`}
+            data-phase={focusTimer.phase}
+            onClick={() => openCompactTool("focus")}
+            onMouseEnter={() => scheduleHoverExpand("focus")}
+            aria-label="Open focus timer"
+          >
+            <span className="notch-ear notch-ear--left" /><span className="notch-ear notch-ear--right" />
+            <FocusDialGlyph
+              progress={focusTimer.progress}
+              active={focusTimer.phase === "running" || focusTimer.phase === "paused"}
+              complete={focusTimer.phase === "complete"}
+              size={22}
+            />
           </button>
         )}
         {showMultiSplit && (<div data-notch-surface className="dynamic-notch notch-split-secondary" onClick={handleSecondaryPillClick}

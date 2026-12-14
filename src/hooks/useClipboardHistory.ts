@@ -21,6 +21,10 @@ function readHistory(): Clip[] {
   return [];
 }
 
+export function resolveRichEnabled(stored: string | null | undefined): boolean {
+  return stored !== "false";
+}
+
 export function rememberClip(items: Clip[], text: string, id: string) {
   return mergeClip(items, fromSnapshot({ sequence: 0, text }, false, id, Date.now()));
 }
@@ -35,7 +39,7 @@ function mergeClip(items: Clip[], incoming: Clip | null) {
 
 export function useClipboardHistory() {
   const [enabled, setEnabled] = useState(() => notchStorage.getItem(ENABLED) === "true");
-  const [rich, setRich] = useState(() => notchStorage.getItem(RICH) === "true");
+  const [rich, setRich] = useState(() => resolveRichEnabled(notchStorage.getItem(RICH)));
   const [items, setItems] = useState(readHistory);
   const full = items.length >= LIMIT && items.every(item => item.pinned);
   const [error, setError] = useState("");
@@ -78,7 +82,7 @@ export function useClipboardHistory() {
   return {
     enabled, rich, items, error: full ? "Unpin a clip to resume history." : error,
     toggleRich() {
-      if (rich) notchStorage.removeItem(RICH);
+      if (rich) notchStorage.setItem(RICH, "false");
       else notchStorage.setItem(RICH, "true");
       setRich(!rich);
       setError("");

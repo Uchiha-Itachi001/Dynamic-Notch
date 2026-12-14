@@ -1,7 +1,7 @@
 import { useRef, type PointerEvent, type WheelEvent } from "react";
 
 const REGION = "[data-notch-surface]";
-const DRAG_CONTROLS = "input, select, [draggable=true], [contenteditable], .notch-scrubber-track";
+const DRAG_CONTROLS = "input, select, [draggable=true], [contenteditable], .notch-scrubber-track, .notch-focus-ruler";
 const THRESHOLD = 40;
 
 export type CompactSwipePage = "home" | "idle" | "calendar" | "focus" | "capture" | "files";

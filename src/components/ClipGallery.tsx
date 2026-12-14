@@ -14,31 +14,38 @@ function CodePreview({ text }: { text: string }) {
     <span key={i} className={token.startsWith("//") ? "clip-comment" : /^['"]/.test(token) ? "clip-string" : /^\d/.test(token) ? "clip-number" : "clip-keyword"}>{token}</span>)}</code>;
 }
 
-function ClipImage({ imageKey }: { imageKey: string }) {
+function ClipImage({ imageKey, detail = false }: { imageKey: string; detail?: boolean }) {
   const ref = useRef<HTMLSpanElement>(null);
   const [src, setSrc] = useState("");
   useEffect(() => {
     let disposed = false;
     let url = "";
-    const observer = new IntersectionObserver(entries => {
-      if (!entries.some(entry => entry.isIntersecting)) return;
-      observer.disconnect();
-      void invoke<ArrayBuffer>("clipboard_image", { key: imageKey, thumbnail: true }).then(data => {
+    const load = () => {
+      void invoke<ArrayBuffer>("clipboard_image", { key: imageKey, thumbnail: !detail }).then(data => {
         if (disposed) return;
         url = URL.createObjectURL(new Blob([data], { type: "image/png" }));
         setSrc(url);
       }).catch(() => { if (!disposed) setSrc("missing"); });
+    };
+    if (detail) {
+      load();
+      return () => { disposed = true; if (url) URL.revokeObjectURL(url); };
+    }
+    const observer = new IntersectionObserver(entries => {
+      if (!entries.some(entry => entry.isIntersecting)) return;
+      observer.disconnect();
+      load();
     });
     if (ref.current) observer.observe(ref.current);
     return () => { disposed = true; observer.disconnect(); if (url) URL.revokeObjectURL(url); };
-  }, [imageKey]);
+  }, [imageKey, detail]);
   return <span className="clip-image" ref={ref}>{src === "missing" ? "Image missing" :
     src ? <img src={src} alt="" draggable={false} /> : <Image size={20} />}</span>;
 }
 
 function Visual({ item, detail = false }: { item: Clip; detail?: boolean }) {
   const type = clipType(item);
-  if (item.imageKey) return <ClipImage imageKey={item.imageKey} />;
+  if (item.imageKey) return <ClipImage imageKey={item.imageKey} detail={detail} />;
   if (item.paths) return <span className="clip-files">{item.paths.map(path =>
     <span key={path}><File size={16}/>{detail ? path : path.split(/[\\/]/).pop()}</span>)}</span>;
   if (type === "Code") return <CodePreview text={item.text} />;
@@ -87,8 +94,7 @@ function EmptyGallery({ clipboard, filtered }: { clipboard: ClipboardHistory | n
 
 async function copyClip(item: Clip, value?: string) {
   if (item.imageKey) {
-    const bytes = invoke<ArrayBuffer>("clipboard_image", { key: item.imageKey, thumbnail: false });
-    await navigator.clipboard.write([new ClipboardItem({ "image/png": bytes.then(data => new Blob([data], { type: "image/png" })) })]);
+    await invoke("clipboard_copy_image", { key: item.imageKey });
   } else if (item.paths) {
     await invoke("clipboard_copy_files", { paths: item.paths });
   } else await navigator.clipboard.writeText(value ?? item.text);

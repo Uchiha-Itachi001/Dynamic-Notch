@@ -41,6 +41,7 @@ pub fn run() {
             commands::shortcuts::shortcut_pick_folder,
             commands::clipboard::clipboard_snapshot,
             commands::clipboard::clipboard_image,
+            commands::clipboard::clipboard_copy_image,
             commands::clipboard::clipboard_copy_files,
             commands::file_tools::hub_archive,
             commands::images::hub_image,
