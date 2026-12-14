@@ -6,6 +6,7 @@ import { version } from "../../package.json";
 import {
   Sliders,
   Eye,
+  Layers,
   Music,
   Cpu,
   Info,
@@ -60,6 +61,8 @@ export function SettingsWindow() {
       return "Shift";
     }
   });
+
+  const [playbackStack, setPlaybackStack] = useState(() => notchStorage.getItem("notch_playback_stack") !== "false");
 
   // State: Media background mode
   const [mediaBgMode, setMediaBgMode] = useState<"cover" | "tint" | "plain">(() => {
@@ -519,6 +522,34 @@ export function SettingsWindow() {
                         OLED Plain
                       </button>
                     </div>
+                  </div>
+                </div>
+
+                <div className="settings-row">
+                  <div className="settings-row-left">
+                    <div className="settings-icon-squircle gradient-blue">
+                      <Layers size={16} strokeWidth={2.4} />
+                    </div>
+                    <div className="settings-row-info">
+                      <span className="settings-row-title" id="playback-stack-label">Playback stack</span>
+                      <span className="settings-row-desc" id="playback-stack-help">Pause the previous player when another starts. Resume it when the new player pauses, stops or closes.</span>
+                    </div>
+                  </div>
+                  <div className="settings-row-right">
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-labelledby="playback-stack-label"
+                      aria-describedby="playback-stack-help"
+                      aria-checked={playbackStack}
+                      className={`settings-switch ${playbackStack ? "settings-switch--active" : ""}`}
+                      onClick={() => {
+                        notchStorage.setItem("notch_playback_stack", String(!playbackStack));
+                        setPlaybackStack(!playbackStack);
+                      }}
+                    >
+                      <span className="settings-switch-thumb" />
+                    </button>
                   </div>
                 </div>
 

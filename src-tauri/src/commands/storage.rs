@@ -5,6 +5,13 @@ use windows::{core::HSTRING, Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_
 type Data = BTreeMap<String, String>;
 static LOCK: Mutex<()> = Mutex::new(());
 const CLIP_HISTORY: &str = "notch_clipboard_history_v1";
+const PLAYBACK_STACK: &str = "notch_playback_stack";
+
+fn apply_playback_setting(data: &Data) {
+    crate::services::media_host::set_playback_stack(
+        data.get(PLAYBACK_STACK).map(String::as_str) != Some("false"),
+    );
+}
 
 fn image_keys(data: &Data) -> Vec<String> {
     data.get(CLIP_HISTORY)
@@ -85,6 +92,7 @@ pub fn load_notch_data(app: AppHandle, legacy: Data) -> Result<Data, String> {
         }
     }
     if changed { write(&path, &data).map_err(|e| e.to_string())?; }
+    apply_playback_setting(&data);
     super::clipboard::prune_images(&app, &image_keys(&data), None);
     // An interrupted replacement may have left a temporary snapshot.
     let _ = fs::remove_file(path.with_extension("tmp"));
@@ -97,6 +105,7 @@ pub async fn update_notch_data(app: AppHandle, changes: BTreeMap<String, Option<
     let path = data_path(&app)?;
     let mut data = read(&path).map_err(|e| e.to_string())?;
     let previous = changes.contains_key(CLIP_HISTORY).then(|| image_keys(&data));
+    let playback_changed = changes.contains_key(PLAYBACK_STACK);
     for (key, value) in changes {
         match value {
             Some(value) => { data.insert(key, value); }
@@ -104,6 +113,7 @@ pub async fn update_notch_data(app: AppHandle, changes: BTreeMap<String, Option<
         }
     }
     write(&path, &data).map_err(|e| e.to_string())?;
+    if playback_changed { apply_playback_setting(&data); }
     if let Some(old) = previous {
         super::clipboard::prune_images(&app, &image_keys(&data), Some(&old));
     }

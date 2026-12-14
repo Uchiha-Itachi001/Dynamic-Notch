@@ -1,41 +1,76 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { Airplay, AudioLines, Check, ChevronDown, Disc3, Heart, Maximize2, MessageSquareQuote,
-  Minimize2, Music2, PanelTop, Pause, Play, RefreshCw,
-  Speaker, X } from "lucide-react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Airplay, AudioLines, Check, ChevronDown, Disc3, Headphones, Heart, Maximize2,
+  Minimize2, Monitor, Music2, PanelTop, Pause, Play, Radio, RefreshCw, Speaker, X } from "lucide-react";
+import { albumArtService } from "../services/albumArtService";
 import { tauriBridge, type AudioOutput, type PlayerOption } from "../services/tauriBridge";
 import { songId, type Song } from "../services/musicPreferences";
 
 const menuLabels = { players: "Players", outputs: "Output", favourites: "Favourites" };
 export type MusicMenuPage = keyof typeof menuLabels;
 
-export function MusicActions({ saved, canSave, onSave, onPlayers, expanded, children }: {
-  saved: boolean; canSave: boolean; onSave: () => void; onPlayers: () => void;
-  expanded: boolean; children: ReactNode;
-}) {
-  const label = saved ? "Remove from Notch favourites" : "Save to Notch favourites";
+// Retain the outgoing content only while it fades. A fast reversal can then
+// continue from the same DOM node and the browser's current transition position.
+export function MusicPane({ kind, children }: { kind: "lyrics" | "options"; children: ReactNode }) {
+  const panel = useRef<HTMLDivElement>(null);
+  const last = useRef<ReactNode>(null);
+  const active = Boolean(children);
+  const [mounted, setMounted] = useState(active);
+
+  useLayoutEffect(() => {
+    if (children) last.current = children;
+  }, [children]);
+
+  useLayoutEffect(() => {
+    if (active) {
+      setMounted(true);
+      return;
+    }
+    if (!mounted) return;
+    let cancelled = false;
+    const finish = () => {
+      if (cancelled) return;
+      last.current = null;
+      setMounted(false);
+    };
+    const transitions = panel.current?.getAnimations() ?? [];
+    if (transitions.length) {
+      void Promise.allSettled(transitions.map(t => t.finished)).then(finish);
+    } else {
+      finish();
+    }
+    return () => { cancelled = true; };
+  }, [active, mounted]);
+
+  if (!mounted && !active) return null;
   return (
-    <div className="music-actions">
-      {expanded && <button type="button" className="music-heart" aria-label={label} title={label} disabled={!canSave}
-        aria-pressed={saved} onClick={onSave}><Heart size={17} fill={saved ? "currentColor" : "none"} /></button>}
-      <div className="music-source">
-        {children}
-        {expanded && <button type="button" aria-label="Choose player" title="Choose player or view favourites"
-          onClick={onPlayers}><ChevronDown size={13} /></button>}
-      </div>
+    <div ref={panel} className={`music-pane music-pane--${kind}`} inert={!active} aria-hidden={!active}>
+      {active ? children : last.current}
     </div>
   );
 }
 
-export function PlaybackControls({ playing, known, disabled, onPrevious, onToggle, onNext, onOutput, onLyrics, lyrics }: {
+export function MusicSource({ onPlayers, expanded, open, children }: {
+  onPlayers: () => void; expanded: boolean; open: boolean; children: ReactNode;
+}) {
+  return (
+    <div className="music-source">
+      {children}
+      {expanded && <button type="button" aria-label="Choose player" title="Choose player or view favourites"
+        aria-expanded={open} onClick={onPlayers}><ChevronDown size={13} /></button>}
+    </div>
+  );
+}
+
+export function PlaybackControls({ playing, known, disabled, onPrevious, onToggle, onNext, onOutput, outputOpen, saved, canSave, onSave }: {
   playing: boolean; known: boolean; disabled: boolean; onPrevious: () => void; onToggle: () => void;
-  onNext: () => void; onOutput: () => void; onLyrics: () => void; lyrics: boolean;
+  onNext: () => void; onOutput: () => void; outputOpen: boolean; saved: boolean; canSave: boolean; onSave: () => void;
 }) {
   const playLabel = playing ? "Pause" : known ? "Play" : "Play or pause";
-  const lyricsLabel = lyrics ? "Hide lyrics" : "Show lyrics";
+  const saveLabel = saved ? "Remove from Notch favourites" : "Save to Notch favourites";
   return (
     <div className="notch-card-controls-row music-transport">
       <button type="button" aria-label="Choose audio output" title="Choose Windows audio output"
-        onClick={onOutput}><Airplay size={18} /></button>
+        aria-expanded={outputOpen} onClick={onOutput}><Airplay size={18} /></button>
       <button type="button" aria-label="Previous" title="Previous" onClick={onPrevious}>
         <TrackSkip previous />
       </button>
@@ -44,8 +79,9 @@ export function PlaybackControls({ playing, known, disabled, onPrevious, onToggl
         {playing ? <Pause size={18} fill="currentColor" /> : <Play size={18} fill="currentColor" />}
       </button>
       <button type="button" aria-label="Next" title="Next" onClick={onNext}><TrackSkip /></button>
-      <button type="button" aria-label={lyricsLabel} title={lyricsLabel} aria-pressed={lyrics} onClick={onLyrics}>
-        <MessageSquareQuote size={18} />
+      <button type="button" className="music-heart" aria-label={saveLabel} title={saveLabel}
+        aria-pressed={saved} disabled={!canSave} onClick={onSave}>
+        <Heart size={18} fill={saved ? "currentColor" : "none"} />
       </button>
     </div>
   );
@@ -62,75 +98,122 @@ function TrackSkip({ previous = false }: { previous?: boolean }) {
   );
 }
 
-export function MusicMenu({ page, onPage, onClose, favourites, onRemove }: {
+function FavouriteCover({ song, artwork }: { song: Song; artwork?: string }) {
+  const [cached] = useState(() => albumArtService.getCached(song.title, song.artist));
+  const [broken, setBroken] = useState(false);
+  const cover = artwork || cached;
+  return (
+    <span className="music-thumbnail" aria-hidden="true">
+      {cover && !broken
+        ? <img src={cover} alt="" loading="lazy" onError={() => setBroken(true)} />
+        : <Music2 size={15} />}
+    </span>
+  );
+}
+
+function choiceIcon(item: PlayerOption | AudioOutput) {
+  if ("title" in item) return item.id === 0 ? Radio : item.playing ? AudioLines : Disc3;
+  if (/head(phone|set)|ear(phone|bud)|airpods/i.test(item.name)) return Headphones;
+  if (/hdmi|monitor|display/i.test(item.name)) return Monitor;
+  return Speaker;
+}
+
+export function MusicMenu({ page, onPage, onClose, favourites, onRemove, currentSong, artwork }: {
   page: MusicMenuPage; onPage: (page: MusicMenuPage) => void; onClose: () => void;
   favourites: Song[]; onRemove: (song: Song) => void;
+  currentSong: Song; artwork?: string;
 }) {
   const [refresh, setRefresh] = useState(0);
   const [choices, setChoices] = useState<(PlayerOption | AudioOutput)[] | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const selection = useRef(0);
 
-  useEffect(() => {
-    if (page === "favourites") return;
-    let cancelled = false;
+  useLayoutEffect(() => {
+    setBusy(false);
     setChoices(null);
     setError("");
+    if (page === "favourites") return;
+    let cancelled = false;
     const request = page === "players" ? tauriBridge.listPlayers() : tauriBridge.listAudioOutputs();
     request.then(items => { if (!cancelled) setChoices(items); })
       .catch(() => { if (!cancelled) setError("Unable to load " + menuLabels[page].toLowerCase() + ". Refresh to retry."); });
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      // The player stays interactive and can switch panes during a device change.
+      selection.current++;
+    };
   }, [page, refresh]);
 
   async function choose(id: string | number) {
+    const request = ++selection.current;
     setBusy(true);
     setError("");
     try {
       if (typeof id === "number") await tauriBridge.selectPlayer(id);
       else await tauriBridge.selectAudioOutput(id);
-      onClose();
+      if (selection.current === request) {
+        setBusy(false);
+        onClose();
+      }
     } catch {
+      if (selection.current !== request) return;
       setError(page === "players" ? "Couldn’t select that player. Refresh to retry." : "Windows couldn’t switch outputs. Refresh to retry.");
       setBusy(false);
     }
   }
 
+  const singleOutput = page === "outputs" && choices?.length === 1;
+  const currentId = songId(currentSong);
   return (
-    <section className="music-menu" data-volume-gesture-ignore aria-label="Music options">
+    <section className="music-menu" data-volume-gesture-ignore aria-label="Music options" data-page={page}>
       <header>
-        {(Object.keys(menuLabels) as MusicMenuPage[]).map(key => (
-          <button key={key} type="button" disabled={busy} aria-pressed={page === key}
-            onClick={() => onPage(key)}>{menuLabels[key]}</button>
-        ))}
-        <span />
-        {page !== "favourites" && <button type="button" aria-label="Refresh list" title="Refresh list"
-          disabled={busy} onClick={() => setRefresh(n => n + 1)}><RefreshCw size={14} /></button>}
-        <button type="button" aria-label="Close music options" title="Close" onClick={onClose}><X size={17} /></button>
+        <div className="music-tabs" role="group" aria-label="Music options">
+          {(Object.keys(menuLabels) as MusicMenuPage[]).map(key => (
+            <button key={key} type="button" disabled={busy} aria-pressed={page === key}
+              onClick={() => onPage(key)}>{menuLabels[key]}</button>
+          ))}
+        </div>
+        {page === "favourites"
+          ? <span className="music-count" title="Saved on this device">{favourites.length}</span>
+          : <button type="button" aria-label="Refresh list" title="Refresh list"
+              disabled={busy || (!choices && !error)} onClick={() => setRefresh(n => n + 1)}><RefreshCw size={14} /></button>}
+        <button type="button" className="music-close" aria-label="Close music options" title="Back to lyrics"
+          onClick={onClose}><X size={16} /></button>
       </header>
-      {(error || page !== "players") && <p role="status">{error || (page === "outputs"
-        ? "Changes the default Windows playback device." : "Saved in Notch on this device.")}</p>}
-      <div className="music-list">
+      {error && <p role="alert" className="music-error">{error}</p>}
+      <div key={page} className="music-list" aria-label={menuLabels[page]} aria-busy={busy}>
         {page === "favourites" ? favourites.length ? favourites.map(song => (
           <div className="music-choice" key={songId(song)}>
-            <Music2 size={17} />
-            <div><strong>{song.title}</strong><small>{song.artist}</small></div>
+            <FavouriteCover song={song} artwork={songId(song) === currentId ? artwork : undefined} />
+            <div><strong title={song.title}>{song.title}</strong><small title={song.artist}>{song.artist}</small></div>
             <button type="button" aria-label={"Remove " + song.title + " from favourites"} title="Remove from favourites"
               className="music-heart" onClick={() => onRemove(song)}><Heart size={15} fill="currentColor" /></button>
           </div>
-        )) : <p>Tap the heart on a song to save it here.</p>
-          : !choices ? !error && <p>Loading…</p> : !choices.length ? <p>No devices available.</p> :
-            choices.map(item => (
-              <button type="button" className="music-choice" key={item.id} disabled={busy}
-                aria-pressed={item.selected} onClick={() => choose(item.id)}>
-                {"title" in item ? item.id === 0 ? <RefreshCw size={16} /> :
-                  item.playing ? <AudioLines size={18} /> : <Disc3 size={18} /> : <Speaker size={17} />}
-                <div><strong>{item.name}</strong>
-                  {"title" in item && <small>{item.id === 0 ? "Follow active playback" :
-                    [item.playing ? "Playing" : "Paused", item.title].filter(Boolean).join(" · ")}</small>}
-                </div>
-                {item.selected && <Check size={16} />}
-              </button>
-            ))}
+        )) : <div className="music-empty" role="status">
+          <Heart size={23} /><strong>No favourites yet</strong><small>Tap the heart to save a song on this device.</small>
+        </div> : !choices ? !error && <div className="music-loading" role="status" aria-label="Loading">
+          <span /><span /><span />
+        </div> : !choices.length ? <div className="music-empty" role="status">
+          {page === "outputs" ? <Speaker size={22} /> : <AudioLines size={22} />}
+          <strong>{page === "outputs" ? "No audio outputs" : "No active players"}</strong>
+          <small>{page === "outputs" ? "Connect a device and refresh." : "Start playback and refresh."}</small>
+        </div> : choices.map(item => {
+          const Icon = choiceIcon(item);
+          const detail = "title" in item
+            ? item.id === 0 ? "Follow active playback" :
+              [item.playing ? "Playing" : "Paused", item.title].filter(Boolean).join(" · ")
+            : item.selected ? "Windows default" : "Set as Windows default";
+          return (
+            <button type="button" className={singleOutput && !error ? "music-choice music-choice--solo" : "music-choice"}
+              key={item.id} disabled={busy} aria-pressed={item.selected} onClick={() => choose(item.id)}
+              aria-label={item.name} aria-description={detail}>
+              <span className="music-thumbnail" aria-hidden="true"><Icon size={16} /></span>
+              <div><strong title={item.name}>{item.name}</strong><small title={detail}>{detail}</small></div>
+              {item.selected && <span className="music-check"><Check size={11} strokeWidth={3} /></span>}
+            </button>
+          );
+        })}
       </div>
     </section>
   );

@@ -194,7 +194,12 @@ async function sampleTransition(page, action) {
     const wave = surface.querySelector(".notch-equalizer-wave");
     const sample = () => {
       const r = surface.getBoundingClientRect();
+      const lyrics = surface.querySelector(".notch-media-layout .notch-lyrics-panel");
+      const bounds = selector => surface.querySelector(selector).getBoundingClientRect();
+      const columnGap = lyrics && Math.min(lyrics.getBoundingClientRect().left, bounds(".lyrics-tools").left)
+        - Math.max(bounds(".notch-card-top-row").right, bounds(".notch-media-details").right);
       window.__samples.push({ time: performance.now(), width: r.width, height: r.height, connected: surface.isConnected,
+        columnGap,
         mediaConnected: !art || (art.isConnected && title.isConnected && wave.isConnected),
         artWidth: art?.getBoundingClientRect().width,
         titleSize: title ? parseFloat(getComputedStyle(title).fontSize) : null,
@@ -208,11 +213,14 @@ async function sampleTransition(page, action) {
   await page.waitForTimeout(600);
   const samples = await page.evaluate(() => { window.__sampling = false; return window.__samples; });
   assert(samples.every((sample) => sample.connected), "surface was replaced during expansion");
+  assert(samples.every(({ columnGap }) => columnGap === null || columnGap > 0),
+    "lyrics and their toolbar must stay clear of the player throughout the transition");
   assert(new Set(samples.map((sample) => Math.round(sample.width))).size >= 4, JSON.stringify({ samples, css: await page.locator(".notch-surface").evaluate(el => ({ transition: getComputedStyle(el).transition, cls: el.className })) }));
   for (let i = 1; i < samples.length; i++) {
     // A busy desktop can skip several frames; only compare adjacent rendered frames.
     if (samples[i].time - samples[i - 1].time < 40) {
-      assert(Math.abs(samples[i].width - samples[i - 1].width) < 100, "surface snapped between widths");
+      assert(Math.abs(samples[i].width - samples[i - 1].width) < 100,
+        "surface snapped between widths " + JSON.stringify(samples.map(s => [Math.round(s.time - samples[0].time), Math.round(s.width)])));
     }
   }
   return samples;
@@ -255,7 +263,7 @@ async function openToolsFromHome(page) {
   if (await mediaControls.isVisible()) {
     assert.deepEqual(await mediaControls.getByRole("button").evaluateAll(
       (buttons) => buttons.map((button) => button.getAttribute("aria-label")),
-    ), ["Choose audio output", "Previous", "Pause", "Next", "Show lyrics"]);
+    ), ["Choose audio output", "Previous", "Pause", "Next", "Save to Notch favourites"]);
     assert(await page.getByRole("button", { name: "Open Playing App" }).isVisible());
     await verifyPageSlide(page, ".notch-expanded-settings-card", nextPage);
   }
@@ -521,6 +529,7 @@ async function testNotchInteractions() {
 
   const preferences = await setup({ settings: true, hover: true });
   const settingsPage = preferences.page;
+  await settingsPage.setViewportSize({ width: 840, height: 580 });
   const apply = async (name) => settingsPage.getByRole("button", { name, exact: true }).click();
   const selected = async (name) => assert.match(
     await settingsPage.getByRole("button", { name, exact: true }).getAttribute("class"), /--active/);
@@ -558,6 +567,11 @@ async function testNotchInteractions() {
   await apply("Shift");
   await selected("Shift");
   await apply("Media & Island");
+  const playbackStack = settingsPage.getByRole("switch", { name: "Playback stack" });
+  assert.equal(await playbackStack.getAttribute("aria-checked"), "true");
+  if (output) await settingsPage.screenshot({ path: output + "/playback-stack.png", animations: "disabled" });
+  await playbackStack.click();
+  assert.equal(await playbackStack.getAttribute("aria-checked"), "false");
   for (const mode of ["Cover Blur", "Tint", "OLED Plain"]) {
     await apply(mode);
     await selected(mode);
@@ -586,6 +600,12 @@ async function testNotchInteractions() {
   assert.equal(stored.notch_expand_on_hover, undefined);
   assert.equal(stored.notch_peek_key, undefined);
   assert.equal(stored.notch_media_background, "plain");
+  assert.equal(stored.notch_playback_stack, "false");
+  await settingsPage.reload();
+  await apply("Media & Island");
+  assert.equal(await playbackStack.getAttribute("aria-checked"), "false");
+  await playbackStack.press("Space");
+  assert.equal(await playbackStack.getAttribute("aria-checked"), "true");
   assert.deepEqual(preferences.errors, []);
   await preferences.context.close();
   console.log("Settings: all six tabs, preferences, telemetry and native command wiring passed");
@@ -1423,6 +1443,19 @@ async function testPrivacyIndicators() {
 }
 
 async function testMusicLayouts() {
+  const idle = await setup({ style: "notch" });
+  await idle.page.evaluate(() => {
+    window.__mediaReveals = [];
+    document.addEventListener("transitionrun", event => {
+      if (event.target.matches(".notch-content-current--media")) window.__mediaReveals.push(event.propertyName);
+    });
+    window.__reportMediaPlayback(true);
+  });
+  await idle.page.locator(".notch-content-current--media").waitFor({ timeout: 3000 });
+  await idle.page.waitForFunction(() => window.__mediaReveals.includes("opacity"), null, { timeout: 2000 });
+  await idle.page.waitForFunction(() => getComputedStyle(document.querySelector(".notch-content-current--media")).opacity === "1");
+  assert.deepEqual(idle.errors, []);
+  await idle.context.close();
   for (const style of ["notch", "island"]) for (const bluetooth of [false, true]) {
     const { context, page, errors } = await setup({ style, media: true, bluetooth });
     const gapCenter = await page.evaluate(() => {
@@ -1435,12 +1468,12 @@ async function testMusicLayouts() {
     assert((await bounds(page)).width <= 196);
     if (bluetooth) assert.equal(await page.locator("[data-notch-surface]").count(), 2);
     const mediaFrames = await sampleTransition(page, () => page.locator(".notch-surface").click());
-    assert(mediaFrames.some(frame => frame.width > 352), "the player should spring past its 348px resting width");
+    assert(mediaFrames.some(frame => frame.width > 654), "the player should spring past its 650px resting width");
     assert(mediaFrames.every((frame) => frame.mediaConnected), "media elements must stay mounted during expansion");
     assert(mediaFrames.some((frame) => frame.artWidth > 25 && frame.artWidth < 46), "cover must grow with the surface");
     assert(mediaFrames.some((frame) => frame.titleSize > 11.2 && frame.titleSize < 13.4), "title must resize with the surface");
     assert(new Set(mediaFrames.map((frame) => Math.round(frame.waveX))).size >= 4, "equalizer must translate with the surface");
-    assert.equal((await bounds(page)).height, 152);
+    assert.equal((await bounds(page)).height, 184);
     assert(await page.getByRole("button", { name: "Pause", exact: true }).isVisible());
     assert(await page.getByRole("button", { name: "Next", exact: true }).isVisible());
     const waveHeights = () => page.locator(".notch-content-current .notch-wave-bar").evaluateAll((bars) =>
@@ -1493,7 +1526,7 @@ async function testMusicLayouts() {
     const mediaInset = await page.locator(".notch-content-current .notch-card-art").evaluate((art) =>
       art.getBoundingClientRect().left - art.closest(".notch-surface").getBoundingClientRect().left);
     assert(Math.abs(mediaInset - 16) < 1, "focusing media controls must keep the cover inset from the edge");
-    if (output) await page.screenshot({ path: `${output}/island-media.png`, clip: { x: 400, y: 0, width: 480, height: 200 } });
+    if (output) await page.screenshot({ path: `${output}/island-media.png`, clip: { x: 280, y: 0, width: 720, height: 210 } });
     await page.evaluate(() => window.__emit("notch-peek-changed", true));
     assert(await page.locator(".dynamic-notch-wrapper--peek-through").count());
     await page.evaluate(() => window.__emit("notch-peek-changed", false));
@@ -1512,7 +1545,7 @@ async function testMusicLayouts() {
     await page.evaluate(() => document.querySelector(".notch-surface").click());
     await page.waitForTimeout(600);
     assert(await page.evaluate(() => window.__mediaArt === document.querySelector(".notch-card-art")), "rapid reversal must preserve the cover");
-    assert.equal((await bounds(page)).width, 348);
+    assert.equal((await bounds(page)).width, 650);
     assert.equal(await page.locator(".notch-content-outgoing").count(), 0, "media reversals must not leave duplicate content");
     assert.deepEqual(errors, []);
     await context.close();
@@ -1538,6 +1571,9 @@ async function testMusicControls() {
             { id: 10, name: "Spotify", playing: true, title: "Northern Lights" },
             { id: 12, name: "VLC", playing: false, title: "Local track" },
           ];
+          if (command === "list_audio_outputs" && window.__singleOutput) return [
+            { id: "default", name: "Speaker (Realtek(R) Audio)", selected: true },
+          ];
           if (command === "list_audio_outputs") return [
             { id: "default", name: "Speakers", selected: true },
             { id: "other", name: "Studio headphones", selected: false },
@@ -1556,9 +1592,10 @@ async function testMusicControls() {
   const button = name => page.getByRole("button", { name, exact: true });
   const capture = async (name, full = false) => {
     if (output) {
+      await page.mouse.move(0, 0);
       await page.waitForTimeout(520);
       await page.screenshot({ path: output + "/" + name + ".png",
-        clip: full ? undefined : { x: 320, y: 0, width: 640, height: 250 } });
+        clip: full ? undefined : { x: 280, y: 0, width: 720, height: 250 } });
     }
   };
   const expanding = await sampleTransition(page, () => page.locator(".notch-surface").click());
@@ -1586,14 +1623,100 @@ async function testMusicControls() {
     assert.deepEqual(dimensions, ["6px", "15px", "14px", "14px", "2px"]);
   };
   await checkTimeline();
+  await page.locator(".notch-lyrics-line--active", { hasText: "Here we are again" }).waitFor();
+  const media = page.locator(".notch-media-layout--lyrics");
+  assert.equal(await media.locator(".music-heart").count(), 1);
+  assert.equal(await media.locator(".music-transport > button:last-child.music-heart").count(), 1);
+  assert.equal(await page.getByRole("button", { name: /^(Show|Hide) lyrics$/ }).count(), 0);
+  const header = await media.locator(".notch-card-top-row").boundingBox();
+  const details = await media.locator(".notch-media-details").boundingBox();
+  const panel = await media.locator(".notch-lyrics-panel").boundingBox();
+  assert.equal(header.width, 348 - 32, "player keeps its standalone width minus side padding");
+  assert.equal(details.width, header.width);
+  assert.equal(panel.width, 302 - 10, "lyrics keep their previous width minus side padding");
+  assert.equal(panel.x - (details.x + details.width), 20);
+  const menu = page.locator(".music-menu");
+  const slider = page.getByRole("slider", { name: "Playback position" });
+  const mediaDuration = () => page.locator(".notch-surface").evaluate(node =>
+    parseFloat(getComputedStyle(node).getPropertyValue("--surface-duration")));
+  assert(await mediaDuration() <= 300, "the media card should open in 300ms or less");
+  const checkMenu = async (tab, narrow = false) => {
+    await menu.waitFor();
+    for (const name of ["Players", "Output", "Favourites"]) {
+      assert.equal(await button(name).getAttribute("aria-pressed"), String(tab === name));
+    }
+    await page.locator(".notch-lyrics-panel").waitFor({ state: "hidden" });
+    await page.locator(".notch-surface").evaluate(node => Promise.allSettled(
+      node.getAnimations({ subtree: true }).filter(a => a.effect.getTiming().iterations !== Infinity).map(a => a.finished),
+    ));
+    const frame = await bounds(page);
+    const pane = await menu.boundingBox();
+    assert.equal(await menu.evaluate(node => getComputedStyle(node).backgroundColor), "rgba(0, 0, 0, 0)",
+      "the menu must share the lyrics background");
+    assert(pane.x >= frame.x - 1 && pane.y >= frame.y - 1 &&
+      pane.x + pane.width <= frame.x + frame.width + 1 && pane.y + pane.height <= frame.y + frame.height + 1);
+    assert(await menu.evaluate(node => node.scrollWidth <= node.clientWidth + 1), "picker must not overflow horizontally");
+    if (narrow) {
+      assert(frame.width <= 460 && pane.width >= frame.width * .85, "narrow picker takes the full surface");
+      assert.equal(await button("Choose player").count(), 0);
+      assert.equal(await slider.count(), 0);
+      return;
+    }
+    assert.deepEqual([frame.width, frame.height], [650, 184]);
+    assert(pane.x >= details.x + details.width && pane.width >= 260, "picker must stay in the lyrics pane");
+    assert.deepEqual(await page.locator(".notch-card-top-row").boundingBox(), header);
+    assert.deepEqual(await page.locator(".notch-media-details").boundingBox(), details);
+    assert(await slider.isEnabled());
+    assert(await button("Remove from Notch favourites").isVisible());
+  };
   await capture("player-default");
   await button("Save to Notch favourites").click();
+  assert.equal(await button("Remove from Notch favourites").getAttribute("aria-pressed"), "true");
   await capture("player");
   await button("Choose player").click();
+  await checkMenu("Players");
   await capture("music-menu");
+  // Interrupt a close before it finishes. The controls must be inert while
+  // departing and reverse on the very same element, without a second picker.
+  const reversal = await page.evaluate(async () => {
+    const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
+    const options = document.querySelector(".music-pane--options");
+    const moving = node => node.getAnimations().some(a => a.transitionProperty === "opacity");
+    options.querySelector(".music-close").click();
+    await nextFrame();
+    const lyrics = document.querySelector(".music-pane--lyrics");
+    const exiting = options.inert && moving(options) && !lyrics.inert && moving(lyrics);
+    await nextFrame();
+    document.querySelector(".music-source button").click();
+    await nextFrame();
+    return {
+      exiting,
+      reversed: !options.inert && options === document.querySelector(".music-pane--options") && moving(options),
+    };
+  });
+  assert.deepEqual(reversal, { exiting: true, reversed: true });
+  await checkMenu("Players");
+  assert.equal(await menu.count(), 1);
+  await button("Pause").click();
+  await button("Play").waitFor();
+  await slider.press("ArrowRight");
+  await page.waitForFunction(() => window.__seeks.length > 0);
+  await button("Play").click();
+  await button("Pause").waitFor();
+  await page.evaluate(() => { window.__focusedPlayer = false; });
+  await button("Open Playing App").click();
+  await page.waitForFunction(() => window.__focusedPlayer);
   await page.locator(".music-choice", { hasText: "VLC" }).click();
+  await page.locator(".notch-lyrics-panel").waitFor();
   await button("Choose audio output").click();
+  await checkMenu("Output");
   await capture("outputs");
+  await page.evaluate(() => { window.__singleOutput = true; });
+  await button("Refresh list").click();
+  await button("Speaker (Realtek(R) Audio)").waitFor();
+  await capture("output-single");
+  await page.evaluate(() => { window.__singleOutput = false; });
+  await button("Refresh list").click();
   await page.evaluate(() => { window.__outputDisconnected = true; });
   await button("Studio headphones").click();
   await page.getByText("Windows couldn’t switch outputs.", { exact: false }).waitFor();
@@ -1601,7 +1724,7 @@ async function testMusicControls() {
   await button("Refresh list").click();
   await button("Studio headphones").click();
   assert.deepEqual(await page.evaluate(() => window.__choices), [["select_media_player", 12], ["select_audio_output", "other"]]);
-  await button("Show lyrics").click();
+  await page.locator(".notch-lyrics-panel").waitFor();
   const checkLyricsTools = async screenLabel => {
     const labels = await page.locator(".lyrics-tools button").evaluateAll(
       buttons => buttons.map(button => button.getAttribute("aria-label")));
@@ -1618,7 +1741,6 @@ async function testMusicControls() {
   await capture("immersive", true);
   await checkLyricsTools("Exit full-screen lyrics");
   await checkTimeline();
-  const slider = page.getByRole("slider", { name: "Playback position" });
   assert.equal(await slider.count(), 1);
   await slider.press("Home");
   await page.waitForFunction(() => window.__seeks.at(-1)?.positionSec === 0);
@@ -1632,6 +1754,7 @@ async function testMusicControls() {
   await button("Full-screen lyrics").waitFor();
   await page.waitForTimeout(520);
   const closing = await sampleTransition(page, () => page.keyboard.press("Escape"));
+  assert(await mediaDuration() <= 300, "the media card should close in 300ms or less");
   assert(closing.some(frame => frame.width < closing.at(-1).width - 2), "compact lyrics should rebound on close");
   assert.equal(await page.locator(".notch-page-dots").count(), 0);
   await page.locator(".notch-card-title", { hasText: "Opening verse" }).waitFor();
@@ -1641,12 +1764,63 @@ async function testMusicControls() {
   await page.locator(".notch-surface").click();
   await button("Choose player").click();
   await button("Favourites").click();
+  await checkMenu("Favourites");
+  await capture("favourites");
   await button("Remove Northern Lights from favourites").click();
-  await button("Close music options").click();
+  assert.equal(await menu.locator(".music-choice").count(), 0);
   await button("Save to Notch favourites").waitFor();
-  await button("Show lyrics").click();
+  await capture("favourites-empty");
+  await button("Save to Notch favourites").click();
+  await button("Remove Northern Lights from favourites").waitFor();
+  await button("Remove from Notch favourites").click();
+  await button("Players").click();
+  await page.setViewportSize({ width: 460, height: 690 });
+  await checkMenu("Players", true);
+  await button("Close music options").click();
+  await page.locator(".notch-lyrics-panel").waitFor();
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await button("Save to Notch favourites").waitFor();
   await checkLyricsTools("Full-screen lyrics");
   assert.equal(await button("Compact lyrics").getAttribute("aria-pressed"), "true");
+  await page.evaluate(() => {
+    const data = JSON.parse(localStorage.getItem("mock-native-data"));
+    data.notch_music_preferences_v1 = JSON.stringify({ compact: true, favourites: [
+      { title: "Northern Lights", artist: "Test Artist" },
+      { title: "The Pool", artist: "Stephen Sanchez" },
+      { title: "The Fate of the One Not Chosen", artist: "mudi" },
+      { title: "K.", artist: "Cigarettes After Sex" },
+      { title: "A long song name that should truncate without covering the heart", artist: "Very long artist name" },
+    ] });
+    localStorage.setItem("mock-native-data", JSON.stringify(data));
+  });
+  await page.reload();
+  await page.locator(".notch-surface.dynamic-notch--activity").click();
+  await button("Choose player").click();
+  await button("Favourites").click();
+  await checkMenu("Favourites");
+  await capture("favourites-list");
+  const list = menu.locator(".music-list");
+  await list.hover();
+  await page.mouse.wheel(0, 250);
+  await page.waitForFunction(() => document.querySelector(".music-list")?.scrollTop > 50);
+  assert.equal(await page.evaluate(() => window.__volumeSteps.length), 0, "scrolling favourites must not change volume");
+  assert(await list.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+  await list.locator(".music-heart").last().click();
+  assert.equal(await list.locator(".music-choice").count(), 4);
+  await button("Close music options").click();
+  await menu.waitFor({ state: "detached" });
+  await page.evaluate(() => window.__emit("notch-settings-updated", { key: "displayStyle", value: "notch" }));
+  await page.waitForFunction(() => document.querySelector('[data-style-phase="idle"] .notch-surface')
+    ?.getBoundingClientRect().y === 0);
+  await page.evaluate(() => window.__emit("notch-settings-updated", { key: "appearance",
+    value: { position: "center", size: 125, opacity: 100, corners: 100 } }));
+  await page.waitForFunction(() => Math.abs(document.querySelector(".notch-surface").getBoundingClientRect().width - 812.5) < 0.1);
+  const controls = await media.locator(".notch-media-details").boundingBox();
+  for (const selector of [".lyrics-tools", ".notch-lyrics-panel", ".notch-lyrics-line--active"]) {
+    const lyrics = await media.locator(selector).boundingBox();
+    assert(lyrics.x >= controls.x + controls.width + 20, selector + " overlaps the player at 125% size");
+  }
+  if (output) await page.screenshot({ path: output + "/lyrics-125.png", clip: { x: 200, y: 0, width: 880, height: 260 } });
   assert.deepEqual(errors, []);
   await context.close();
 
@@ -1662,9 +1836,15 @@ async function testMusicControls() {
   const p = plain.page;
   p.setDefaultTimeout(7000);
   await p.locator(".notch-surface").click();
-  await p.getByRole("button", { name: "Show lyrics", exact: true }).click();
   await p.locator(".notch-lyrics-line--plain").first().waitFor();
   assert.equal(await p.locator(".lyrics-timing").count(), 0);
+  await p.getByRole("button", { name: "Choose player", exact: true }).click();
+  await p.locator(".music-pane--lyrics").waitFor({ state: "detached" });
+  assert.equal(await p.locator(".music-pane--options").evaluate(node =>
+    getComputedStyle(node).transitionProperty), "none", "respect reduced motion when opening options");
+  await p.keyboard.press("Escape");
+  await p.locator(".music-pane--options").waitFor({ state: "detached" });
+  await p.locator(".notch-lyrics-line--plain").first().waitFor();
   await p.getByRole("button", { name: "Compact lyrics", exact: true }).click();
   await p.getByRole("button", { name: "Full-screen lyrics", exact: true }).click();
   await p.setViewportSize({ width: 460, height: 690 });
@@ -2340,7 +2520,7 @@ try {
     console.log(`media timeline (${reducedMotion}): continuous clock, pause, seek and resume passed`);
   }
 
-  // Lyrics toggle widens expanded notch, syncs active line, seeks on click, and restores compact width.
+  // Opening media shows lyrics, syncs the active line and supports seeking.
   if (!privacyOnly && !musicOnly && !productivityOnly) {
     const lyricsSetup = await setup({
       media: true,
@@ -2365,14 +2545,8 @@ try {
       },
     });
     const { page, context, errors } = lyricsSetup;
-    await page.locator(".notch-surface").click();
-    await page.getByRole("button", { name: "Show lyrics", exact: true }).waitFor();
-    await page.locator(".notch-surface").evaluate((surface) => Promise.allSettled(
-      surface.getAnimations().filter((animation) => animation.transitionProperty === "width")
-        .map((animation) => animation.finished),
-    ));
     const baseBounds = await bounds(page);
-    await page.getByRole("button", { name: "Show lyrics", exact: true }).click();
+    await page.locator(".notch-surface").click();
     await page.locator(".notch-lyrics-panel").waitFor();
     await page.waitForTimeout(600);
     const wideBounds = await bounds(page);
@@ -2437,7 +2611,8 @@ try {
     await sampleWords(90_000);
     await page.locator(".notch-lyrics-line--active", { hasText: "Hello I am here" }).waitFor();
     assert.equal(await page.locator(".notch-lyric-word").count(), 0, "seeking back restores whole-line highlighting");
-    await page.getByRole("button", { name: "Hide lyrics", exact: true }).click();
+    await page.keyboard.press("Escape");
+    await page.locator(".notch-lyrics-panel").waitFor({ state: "detached" });
     await page.waitForTimeout(600);
     const restoredBounds = await bounds(page);
     assert(Math.abs(restoredBounds.width - baseBounds.width) <= 2, `expected notch width to restore, got ${restoredBounds.width} vs ${baseBounds.width}`);
@@ -2453,7 +2628,6 @@ try {
     await page.addInitScript(() => Object.defineProperty(navigator, "onLine", { get: () => false }));
     await page.reload();
     await page.locator(".notch-surface").click();
-    await page.getByRole("button", { name: "Show lyrics", exact: true }).click();
     await page.getByRole("button", { name: "Closing bridge", exact: true }).click();
     await page.locator(".notch-lyrics-line--active", { hasText: "Closing bridge" }).waitFor();
     assert.equal(await page.locator(".notch-lyric-word").count(), 0, "legacy offline lyrics retain their line cues");

@@ -15,7 +15,15 @@ use std::collections::HashMap;
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-static REFRESH: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
+struct RefreshState {
+    wake: bool,
+    force: bool,
+}
+
+static REFRESH: (Mutex<RefreshState>, Condvar) = (
+    Mutex::new(RefreshState { wake: false, force: false }),
+    Condvar::new(),
+);
 static FETCH_LOCK: Mutex<()> = Mutex::new(());
 
 // A WinRT media provider can delay an operation indefinitely. Only poll an
@@ -37,6 +45,9 @@ macro_rules! media_result_within {
         })
     };
 }
+
+mod playback;
+pub(crate) use playback::set_playback_stack;
 
 fn sampled_at_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64
@@ -126,9 +137,10 @@ struct ArtCacheEntry {
     retry_after: Instant,
 }
 
-static ART_CACHE: Mutex<Option<ArtCacheEntry>> = Mutex::new(None);
+const MAX_TRACK_CACHE: usize = 8;
+static ART_CACHE: Mutex<Vec<ArtCacheEntry>> = Mutex::new(Vec::new());
 static ART_FETCHING: Mutex<bool> = Mutex::new(false);
-static LAST_VALID_TRACK: Mutex<Option<MediaSessionInfo>> = Mutex::new(None);
+static LAST_VALID_TRACK: Mutex<Vec<MediaSessionInfo>> = Mutex::new(Vec::new());
 
 pub fn is_genuine_track(title: &str, artist: &str, app_id: &str) -> bool {
     let t = title.trim();
@@ -849,10 +861,13 @@ fn pinned_target() -> Option<MediaTarget> {
 fn select_best_gsmtc_session(
     mgr: &GlobalSystemMediaTransportControlsSessionManager,
 ) -> Result<Option<GlobalSystemMediaTransportControlsSession>, windows::core::Error> {
-    if let Ok(curr) = mgr.GetCurrentSession() {
+    let current = mgr.GetCurrentSession().ok();
+    if let Some(ref curr) = current {
         let status = curr.GetPlaybackInfo().ok().and_then(|info| info.PlaybackStatus().ok());
-        if status == Some(GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing) {
-            return Ok(Some(curr));
+        if status == Some(GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
+            && !playback::is_pending_pause(curr)
+        {
+            return Ok(Some(curr.clone()));
         }
     }
 
@@ -863,12 +878,13 @@ fn select_best_gsmtc_session(
         if !is_session_active_status(playback_status) {
             continue;
         }
+        let not_pending_pause = !playback::is_pending_pause(&session);
         let is_playing = playback_status == Some(GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing);
         let last_updated = session.GetTimelineProperties().ok()
             .and_then(|tl| tl.LastUpdatedTime().ok())
             .map(|t| t.UniversalTime)
             .unwrap_or(0);
-        let rank = (is_playing, last_updated);
+        let rank = (not_pending_pause, is_playing, last_updated);
         if best.as_ref().is_none_or(|(best_rank, _)| rank > *best_rank) {
             best = Some((rank, session));
         }
@@ -878,7 +894,7 @@ fn select_best_gsmtc_session(
         return Ok(Some(session));
     }
 
-    if let Ok(curr) = mgr.GetCurrentSession() {
+    if let Some(curr) = current {
         let curr_status = curr.GetPlaybackInfo().ok().and_then(|info| info.PlaybackStatus().ok());
         if is_session_active_status(curr_status) {
             return Ok(Some(curr));
@@ -1169,7 +1185,8 @@ pub fn get_current_media_session() -> Option<MediaSessionInfo> {
             let current_is_genuine = is_genuine_track(&title, &artist, &app_id);
             if !current_is_genuine {
                 if let Ok(guard) = LAST_VALID_TRACK.lock() {
-                    if let Some(last) = guard.as_ref().filter(|s| s.session_id.starts_with(&format!("gsmtc:{app_id}\n"))) {
+                    let prefix = format!("gsmtc:{app_id}\n");
+                    if let Some(last) = guard.iter().find(|s| s.session_id.starts_with(&prefix)) {
                         title = last.title.clone();
                         artist = last.artist.clone();
                         if album_title.is_none() {
@@ -1208,7 +1225,7 @@ pub fn get_current_media_session() -> Option<MediaSessionInfo> {
                 // Players can omit timing during buffering or while paused.
                 if duration_ms.is_none() || (!is_playing && position_ms.is_none()) {
                     if let Ok(guard) = LAST_VALID_TRACK.lock() {
-                        if let Some(last) = guard.as_ref().filter(|last| last.session_id == session_id) {
+                        if let Some(last) = guard.iter().find(|last| last.session_id == session_id) {
                             duration_ms = duration_ms.or(last.duration_ms);
                             if !is_playing { position_ms = position_ms.or(last.position_ms); }
                         }
@@ -1220,17 +1237,18 @@ pub fn get_current_media_session() -> Option<MediaSessionInfo> {
                 let mut fallback_art_base64 = None;
                 let mut needs_spawn = false;
 
-                if let Ok(art_guard) = ART_CACHE.lock() {
-                    if let Some(ref entry) = *art_guard {
-                        if entry.title == title && entry.artist == artist {
-                            album_art_base64 = entry.art_base64.clone();
-                            fallback_art_base64 = entry.fallback_art_base64.clone();
-                            needs_spawn = entry.art_base64.is_none()
-                                && entry.attempts < 3
-                                && Instant::now() >= entry.retry_after;
-                        } else {
-                            needs_spawn = true;
+                if let Ok(mut art_guard) = ART_CACHE.lock() {
+                    if let Some(pos) = art_guard.iter().position(|entry| entry.title == title && entry.artist == artist) {
+                        if pos > 0 {
+                            let hit = art_guard.remove(pos);
+                            art_guard.insert(0, hit);
                         }
+                        let entry = &art_guard[0];
+                        album_art_base64 = entry.art_base64.clone();
+                        fallback_art_base64 = entry.fallback_art_base64.clone();
+                        needs_spawn = entry.art_base64.is_none()
+                            && entry.attempts < 3
+                            && Instant::now() >= entry.retry_after;
                     } else {
                         needs_spawn = true;
                     }
@@ -1239,10 +1257,8 @@ pub fn get_current_media_session() -> Option<MediaSessionInfo> {
                 // If album art was not found in ART_CACHE, check LAST_VALID_TRACK for the same title
                 if album_art_base64.is_none() {
                     if let Ok(guard) = LAST_VALID_TRACK.lock() {
-                        if let Some(ref last) = *guard {
-                            if last.title == title && last.artist == artist && last.album_art_base64.is_some() {
-                                album_art_base64 = last.album_art_base64.clone();
-                            }
+                        if let Some(last) = guard.iter().find(|last| last.title == title && last.artist == artist && last.album_art_base64.is_some()) {
+                            album_art_base64 = last.album_art_base64.clone();
                         }
                     }
                 }
@@ -1259,8 +1275,8 @@ pub fn get_current_media_session() -> Option<MediaSessionInfo> {
                             let a_clone = artist.clone();
                             let attempt = ART_CACHE.lock()
                                 .ok()
-                                .and_then(|guard| guard.as_ref()
-                                    .filter(|entry| entry.title == t_clone && entry.artist == a_clone)
+                                .and_then(|guard| guard.iter()
+                                    .find(|entry| entry.title == t_clone && entry.artist == a_clone)
                                     .map(|entry| entry.attempts.saturating_add(1)))
                                 .unwrap_or(1);
                             // Small stack: art extraction is I/O-bound, not recursion-heavy
@@ -1276,8 +1292,8 @@ pub fn get_current_media_session() -> Option<MediaSessionInfo> {
                                         && image.width <= 256) => (None, Some(image.base64.into())),
                                     Some(image) => (Some(image.base64.into()), None),
                                     None => (None, ART_CACHE.lock().ok().and_then(|guard| {
-                                        guard.as_ref()
-                                            .filter(|entry| entry.title == t_clone && entry.artist == a_clone)
+                                        guard.iter()
+                                            .find(|entry| entry.title == t_clone && entry.artist == a_clone)
                                             .and_then(|entry| entry.fallback_art_base64.clone())
                                     })),
                                 };
@@ -1290,12 +1306,13 @@ pub fn get_current_media_session() -> Option<MediaSessionInfo> {
                                     };
                                 let mut artwork_changed = false;
                                 if let Ok(mut art_guard) = ART_CACHE.lock() {
-                                    artwork_changed = art_guard.as_ref()
-                                        .filter(|entry| entry.title == t_clone && entry.artist == a_clone)
-                                        .map_or(art_val.is_some() || fallback_art.is_some(), |entry| {
-                                            entry.art_base64 != art_val || entry.fallback_art_base64 != fallback_art
-                                        });
-                                    *art_guard = Some(ArtCacheEntry {
+                                    if let Some(pos) = art_guard.iter().position(|entry| entry.title == t_clone && entry.artist == a_clone) {
+                                        let existing = art_guard.remove(pos);
+                                        artwork_changed = existing.art_base64 != art_val || existing.fallback_art_base64 != fallback_art;
+                                    } else {
+                                        artwork_changed = art_val.is_some() || fallback_art.is_some();
+                                    }
+                                    art_guard.insert(0, ArtCacheEntry {
                                         title: t_clone.clone(),
                                         artist: a_clone.clone(),
                                         art_base64: art_val.clone(),
@@ -1303,13 +1320,14 @@ pub fn get_current_media_session() -> Option<MediaSessionInfo> {
                                         attempts: attempt,
                                         retry_after,
                                     });
+                                    art_guard.truncate(MAX_TRACK_CACHE);
                                 }
 
                                 if art_val.is_some() {
                                     if let Ok(mut last_guard) = LAST_VALID_TRACK.lock() {
-                                        if let Some(ref mut last) = *last_guard {
+                                        for last in last_guard.iter_mut() {
                                             if last.title == t_clone && last.artist == a_clone {
-                                                last.album_art_base64 = art_val;
+                                                last.album_art_base64 = art_val.clone();
                                             }
                                         }
                                     }
@@ -1349,18 +1367,20 @@ pub fn get_current_media_session() -> Option<MediaSessionInfo> {
                     duration_ms,
                 };
 
-                // Keep LAST_VALID_TRACK fresh whenever we have a genuine track
+                // Keep LAST_VALID_TRACK fresh across recent apps so player switches keep art/duration.
                 if is_genuine_track(&title, &artist, &app_id) {
                     if let Ok(mut guard) = LAST_VALID_TRACK.lock() {
                         let mut entry = session_info_obj.clone();
                         if entry.album_art_base64.is_none() {
-                            if let Some(ref prev) = *guard {
-                                if prev.title == entry.title && prev.artist == entry.artist {
-                                    entry.album_art_base64 = prev.album_art_base64.clone();
-                                }
+                            if let Some(prev) = guard.iter().find(|p| p.title == entry.title && p.artist == entry.artist) {
+                                entry.album_art_base64 = prev.album_art_base64.clone();
                             }
                         }
-                        *guard = Some(entry);
+                        if let Some(pos) = guard.iter().position(|p| p.session_id == entry.session_id) {
+                            guard.remove(pos);
+                        }
+                        guard.insert(0, entry);
+                        guard.truncate(MAX_TRACK_CACHE);
                     }
                 }
 
@@ -1372,7 +1392,11 @@ pub fn get_current_media_session() -> Option<MediaSessionInfo> {
     // 3. Priority Arbitration between WinRT GSMTC and Win32 Media Players
     let should_scan_win32 = session_info
         .as_ref()
-        .map(|session| !session.is_playing || session.title.is_empty())
+        .map(|session| {
+            !session.is_playing
+                || session.title.is_empty()
+                || selected_session.as_ref().is_some_and(playback::is_pending_pause)
+        })
         .unwrap_or(true);
     let win32_media = if !pinned_windows && should_scan_win32 {
         pinned_local.or_else(scan_win32_media_players)
@@ -1419,10 +1443,10 @@ pub fn get_current_media_session() -> Option<MediaSessionInfo> {
     if final_session.is_none() {
         cache.last_active_time = None;
         if let Ok(mut guard) = LAST_VALID_TRACK.lock() {
-            *guard = None;
+            guard.clear();
         }
         if let Ok(mut guard) = ART_CACHE.lock() {
-            *guard = None;
+            guard.clear();
         }
     }
     cache.target = target;
@@ -1445,7 +1469,19 @@ pub fn notify_media_changed() {
         cache.generation = cache.generation.wrapping_add(1);
     }
     if let Ok(mut pending) = REFRESH.0.lock() {
-        *pending = true;
+        pending.wake = true;
+        pending.force = true;
+        REFRESH.1.notify_one();
+    }
+}
+
+pub(super) fn wake_media_watcher() {
+    if let Ok(mut cache) = MEDIA_CACHE.lock() {
+        cache.last_fetch = None;
+        cache.generation = cache.generation.wrapping_add(1);
+    }
+    if let Ok(mut pending) = REFRESH.0.lock() {
+        pending.wake = true;
         REFRESH.1.notify_one();
     }
 }
@@ -1469,6 +1505,7 @@ fn changed(previous: &MediaSessionInfo, next: &MediaSessionInfo) -> bool {
 }
 
 pub fn start_watcher(app: tauri::AppHandle) {
+    playback::ensure_media_event_worker();
     std::thread::spawn(move || {
         use tauri::Emitter;
         let mut previous: Option<MediaSessionInfo> = None;
@@ -1486,8 +1523,9 @@ pub fn start_watcher(app: tauri::AppHandle) {
             }
             let interval = if previous.as_ref().is_some_and(|s| s.is_playing) { 1000 } else { 1500 };
             let Ok(pending) = REFRESH.0.lock() else { return };
-            let Ok((mut pending, _)) = REFRESH.1.wait_timeout_while(pending, Duration::from_millis(interval), |p| !*p) else { return };
-            force = std::mem::take(&mut *pending);
+            let Ok((mut pending, _)) = REFRESH.1.wait_timeout_while(pending, Duration::from_millis(interval), |p| !p.wake) else { return };
+            pending.wake = false;
+            force = std::mem::take(&mut pending.force);
         }
     });
 }
@@ -1700,7 +1738,7 @@ fn get_window_exe_path(hwnd: HWND) -> (String, String) {
     get_process_exe_path(pid)
 }
 
-fn get_process_exe_path(pid: u32) -> (String, String) {
+pub(super) fn get_process_exe_path(pid: u32) -> (String, String) {
     use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
     use windows::Win32::System::ProcessStatus::K32GetModuleFileNameExW;
 

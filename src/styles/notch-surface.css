@@ -5,6 +5,8 @@
   --surface-duration: 500ms;
   --notch-status-motion-ms: 440;
   --surface-max: calc((100vw - 32px) / max(1, var(--notch-scale)));
+  --media-width: min(650px, var(--surface-max));
+  --media-height: 184px;
   /* Leave room for the widest panel and the attached notch's ears. */
   --edge: min(50vw, calc(320px * var(--notch-scale)));
   left: clamp(var(--edge), var(--notch-position), calc(100vw - var(--edge)));
@@ -110,6 +112,13 @@
   transition: opacity 160ms ease;
 }
 
+/* Reveal one blurred cover as the shell grows instead of resizing the filter every frame. */
+.notch-continuous .notch-bg-cover--media .notch-media-thumbnail-bg {
+  inset: 50% auto auto 50%;
+  width: var(--media-width);
+  height: var(--media-height);
+  translate: -50% -50%;
+}
 .notch-continuous .notch-bg-cover[data-visible="false"] { opacity: 0; }
 
 .notch-continuous:is([data-style-phase="shrink"], [data-style-phase="travel"])
@@ -135,17 +144,23 @@
 }
 
 .notch-continuous .notch-surface.dynamic-notch--expanded {
-  --surface-width: 348px;
-  --surface-height: 152px;
+  --surface-width: var(--media-width);
+  --surface-height: var(--media-height);
   --surface-radius: 30px;
   --surface-ear: 18px;
   --surface-pad-x: 16px;
   --surface-pad-y: 12px;
 }
 
-.notch-continuous .notch-surface.dynamic-notch--expanded.dynamic-notch--expanded-lyrics {
-  --surface-width: 604px;
-  --surface-height: 184px;
+.notch-continuous:has(.dynamic-notch--expanded) {
+  --edge: min(50vw, calc(343px * var(--notch-scale)));
+}
+/* Use the same spring bounce as Dashboard and Calendar; give the 466px collapse
+   a slightly gentler duration so every frame step stays smooth. */
+@media (prefers-reduced-motion: no-preference) {
+  .notch-continuous[data-expanded="false"] .notch-surface:is(.dynamic-notch--activity, .notch-split-main--media) {
+    --surface-duration: 460ms;
+  }
 }
 
 .notch-continuous .notch-surface.dynamic-notch--ios-active {
@@ -342,33 +357,33 @@
 }
 
 .notch-content-current {
-  animation: notch-content-reveal 180ms var(--surface-ease) 70ms both;
+  animation: notch-content-reveal 210ms var(--surface-ease) 20ms both;
 }
 
 .notch-content-outgoing {
   pointer-events: none;
-  animation: notch-content-retire 65ms ease-out both;
+  animation: notch-content-retire 135ms var(--surface-ease) both;
 }
 
 @keyframes notch-content-reveal {
-  0% { opacity: 0; transform: translateX(-50%) translateY(-3px); }
-  100% { opacity: 1; transform: translateX(-50%) translateY(0); }
+  0% { opacity: 0; transform: translateX(-50%) translateY(3px) scale(0.975); }
+  100% { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
 }
 
 @keyframes notch-content-retire {
-  from { opacity: 1; transform: translateX(-50%) translateY(0); }
-  to { opacity: 0; transform: translateX(-50%) translateY(-2px); }
+  from { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+  to { opacity: 0; transform: translateX(-50%) translateY(-2px) scale(0.96); }
 }
 
 /* Content has one reveal. Preserve animations driven by interaction or live state. */
-.notch-continuous .notch-content-clip *:not(.notch-wave-bar, .idle-companion-motion, .idle-companion-eye, .idle-companion-dreams, .idle-companion-z, .notch-focus-celebration, .notch-focus-celebration i, .notch-dashboard-connection *) {
+.notch-continuous .notch-content-clip *:not(.notch-wave-bar, .notch-track-text-fade, .notch-track-art-fade, .idle-companion-motion, .idle-companion-eye, .idle-companion-dreams, .idle-companion-z, .notch-focus-celebration, .notch-focus-celebration i, .notch-dashboard-connection *) {
   animation: none !important;
 }
 .notch-continuous .notch-content-clip .notch-content-current {
-  animation: notch-content-reveal 180ms var(--surface-ease) 70ms both !important;
+  animation: notch-content-reveal 210ms var(--surface-ease) 20ms both !important;
 }
 .notch-continuous .notch-content-clip .notch-content-outgoing {
-  animation: notch-content-retire 65ms ease-out both !important;
+  animation: notch-content-retire 135ms var(--surface-ease) both !important;
 }
 .notch-continuous .notch-content-clip .osd-rec-dot {
   animation: notchRecordBlink 1s ease-in-out infinite !important;
@@ -483,11 +498,11 @@
   width: 100%;
   height: 100%;
   transform: none;
-  animation: notch-shared-reveal 180ms var(--surface-ease) 70ms both !important;
+  animation: notch-shared-reveal 210ms var(--surface-ease) 20ms both !important;
 }
 @keyframes notch-shared-reveal {
-  0% { opacity: 0; transform: translateY(-3px); }
-  100% { opacity: 1; transform: translateY(0); }
+  0% { opacity: 0; transform: translateY(3px) scale(0.98); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
 }
 .notch-continuous .notch-content-clip .notch-content-current--media {
   inset: 0;
@@ -498,13 +513,27 @@
   animation: none !important;
 }
 
-.notch-content-clip[data-slide-from="left"] { --notch-slide: -16px; }
-.notch-content-clip[data-slide-from="right"] { --notch-slide: 16px; }
+/* Fade in when playback takes over from idle. Opening the same player keeps this node. */
+@media (prefers-reduced-motion: no-preference) {
+  .notch-content-clip:not([data-slide-from]) .notch-content-current--media {
+    transition: opacity 210ms var(--surface-ease) 20ms, translate 220ms var(--surface-ease) 20ms, scale 220ms var(--surface-ease) 20ms;
+  }
+  @starting-style {
+    .notch-content-clip:not([data-slide-from]) .notch-content-current--media {
+      opacity: 0;
+      translate: 0 3px;
+      scale: 0.975;
+    }
+  }
+}
+
+.notch-content-clip[data-slide-from="left"] { --notch-slide: -18px; }
+.notch-content-clip[data-slide-from="right"] { --notch-slide: 18px; }
 .notch-continuous .notch-content-clip[data-slide-from] .notch-content-current {
-  animation: notch-tool-slide-in 180ms var(--surface-ease) 35ms both !important;
+  animation: notch-tool-slide-in 210ms var(--surface-ease) both !important;
 }
 .notch-continuous .notch-content-clip[data-slide-from] .notch-content-outgoing {
-  animation: notch-tool-slide-out 85ms ease-out both !important;
+  animation: notch-tool-slide-out 135ms var(--surface-ease) both !important;
 }
 @keyframes notch-tool-slide-in {
   from { opacity: 0.35; translate: var(--notch-slide) 0; }
@@ -531,6 +560,9 @@
 .notch-continuous .notch-title-measure[data-split="true"] { font-size: 9px; }
 
 .notch-media-layout {
+  /* Size the columns from the destination, never from an intermediate spring frame. */
+  --player-column: max(216px, calc(var(--media-width) / 2 + 23px));
+  --side-column: calc(var(--media-width) - var(--player-column));
   --media-art-size: 15px;
   --media-art-width: var(--media-art-size);
   --media-art-height: var(--media-art-size);
@@ -568,6 +600,7 @@
   --media-art-radius: 6px;
 }
 .notch-continuous .notch-media-layout--expanded {
+  container: media-card / inline-size;
   --media-art-size: 48px;
   --media-art-width: var(--media-art-size);
   --media-art-height: var(--media-art-size);
@@ -594,8 +627,10 @@
     right var(--surface-duration) var(--surface-spring),
     height var(--surface-duration) var(--surface-spring);
 }
-.notch-media-layout--expanded .notch-card-top-row { top: 13px; left: 16px; right: 16px; }
-.notch-media-layout--expanded.notch-media-layout--lyrics .notch-card-top-row { top: 19px; right: calc(50% + 16px); }
+.notch-media-layout--expanded .notch-card-top-row {
+  top: 19px;
+  right: calc(var(--side-column) + 16px);
+}
 .notch-media-layout .notch-card-media-left { display: contents; }
 .notch-continuous .notch-media-layout .notch-card-art {
   position: absolute;
@@ -616,7 +651,9 @@
   top: 50%;
   transform: translateY(-50%);
   gap: 0;
-  transition: left var(--surface-duration) var(--surface-spring);
+  transition: top var(--surface-duration) var(--surface-spring),
+    left var(--surface-duration) var(--surface-spring),
+    right var(--surface-duration) var(--surface-spring);
 }
 .notch-media-layout .notch-card-title {
   position: relative;
@@ -752,67 +789,57 @@
 .notch-scrubber-track[data-seekable="false"], .notch-seek-input:disabled { cursor: default; }
 .notch-scrubber-track[data-position-known="false"] .notch-scrubber-thumb { visibility: hidden; }
 .notch-media-layout .notch-card-artist {
-  max-height: 0;
-  opacity: 0;
-  transition: max-height var(--surface-duration) var(--surface-spring), opacity 160ms ease;
-}
-.notch-media-layout--expanded .notch-card-artist {
-  max-height: 17px;
-  opacity: 1;
+  position: absolute;
+  inset: calc(100% + 2px) 0 auto;
   color: #ffffffa8;
   font-size: 12px;
   line-height: 17px;
+  opacity: 0;
+  transition: opacity 75ms ease-out;
+}
+.notch-media-layout--expanded .notch-card-artist {
+  opacity: 1;
+  transition: opacity 125ms ease-out 65ms;
 }
 .notch-media-layout .notch-card-wave-right {
   position: absolute;
   top: 50%;
-  right: 0;
+  right: 4px;
   padding: 0;
   transform: translateY(-50%);
-  transition: transform var(--surface-duration) var(--surface-spring);
+  transition: right var(--surface-duration) var(--surface-spring), opacity 150ms ease;
 }
 .notch-media-details {
   position: absolute;
-  top: 78px;
+  top: 88px;
   left: 16px;
-  right: 16px;
-  bottom: 10px;
+  width: calc(var(--player-column) - 32px);
+  height: calc(var(--media-height) - 107px);
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   opacity: 0;
   visibility: hidden;
-  transform: translateY(-8px);
-  transition: opacity 100ms ease, transform 220ms var(--surface-ease), visibility 0s 100ms;
+  transform: translateY(-8px) scale(0.985);
+  transition: opacity 95ms ease, transform 220ms var(--surface-ease), visibility 0s 95ms;
 }
 .notch-media-layout--expanded .notch-media-details {
   opacity: 1;
   visibility: visible;
-  transform: translateY(0);
-  transition: opacity 180ms ease 100ms, transform var(--surface-duration) var(--surface-ease),
-    right var(--surface-duration) var(--surface-spring), visibility 0s;
-}
-.notch-media-layout--expanded.notch-media-layout--lyrics .notch-media-details {
-  top: 88px;
-  right: calc(50% + 16px);
-  bottom: 19px;
+  transform: translateY(0) scale(1);
+  transition: opacity 200ms ease 85ms, transform var(--surface-duration) var(--surface-ease), visibility 0s;
 }
 .notch-lyrics-panel {
   position: absolute;
   top: 44px;
   bottom: 9px;
-  left: calc(50% + 4px);
+  left: calc(var(--player-column) + 4px);
   right: 6px;
   display: flex;
   flex-direction: column;
   overflow: hidden;
   min-width: 0;
   contain: layout style;
-  animation: notch-lyrics-reveal 240ms var(--surface-ease) 75ms both !important;
-}
-@keyframes notch-lyrics-reveal {
-  0% { opacity: 0; transform: translateX(8px) scale(0.985); }
-  100% { opacity: 1; transform: translateX(0) scale(1); }
 }
 .notch-lyrics-pill {
   position: absolute;
@@ -1073,7 +1100,6 @@ button.notch-lyrics-line:focus-visible {
 .notch-media-volume > span { text-align: right; }
 .notch-media-volume .notch-inline-volume-bar { height: 4px; }
 .notch-media-volume .notch-inline-volume-fill { background: #e4e4e7; box-shadow: none; }
-.notch-media-layout .notch-card-wave-right { transition: transform var(--surface-duration) var(--surface-spring), opacity 180ms ease; }
 .notch-media-layout--volume .notch-card-wave-right { opacity: 0.35; }
 .notch-card-text--volume .notch-card-title { opacity: 0; }
 .notch-card-text--volume .notch-media-volume {

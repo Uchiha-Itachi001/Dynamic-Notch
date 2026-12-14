@@ -16,7 +16,7 @@ import { useMinuteClock } from "../hooks/useMinuteClock";
 import { NotchOsd } from "./NotchOsd";
 import { NotchContent, type PageSlide } from "./NotchContent";
 import { isInterludeLine, NotchLyricsPanel } from "./NotchLyricsPanel";
-import { ImmersiveLyrics, LyricsTools, MusicActions, MusicMenu, PlaybackControls, type MusicMenuPage } from "./MusicControls";
+import { ImmersiveLyrics, LyricsTools, MusicSource, MusicMenu, MusicPane, PlaybackControls, type MusicMenuPage } from "./MusicControls";
 import { MUSIC_PREFS, readMusicPreferences, songId, toggleSong, type Song } from "../services/musicPreferences";
 import { MediaTimelineWave } from "./MediaTimelineWave";
 import { useNotchRegion } from "../hooks/useNotchRegion";
@@ -289,7 +289,6 @@ export const DynamicNotch: React.FC = () => {
 
   // Core expanded-card state (persistent, user-invoked)
   const [expandedType, setExpandedType] = useState<ExpandedCard | null>(null);
-  const [lyricsOpen, setLyricsOpen] = useState(false);
   const [immersive, setImmersive] = useState(false);
   const [musicMenu, setMusicMenu] = useState<MusicMenuPage | null>(null);
   const [music, setMusic] = useState(readMusicPreferences);
@@ -558,7 +557,6 @@ export const DynamicNotch: React.FC = () => {
     setPageSlide(null);
     setIsHoverExpanded(false);
     setIsPeekActive(false);
-    setLyricsOpen(false);
     setMusicMenu(null);
     setImmersive(false);
     setExpandedType(null);
@@ -585,7 +583,6 @@ export const DynamicNotch: React.FC = () => {
 
   useEffect(() => {
     if (expandedType !== "media") {
-      setLyricsOpen(false);
       setMusicMenu(null);
       setImmersive(false);
     }
@@ -988,7 +985,7 @@ export const DynamicNotch: React.FC = () => {
       <div className={"notch-bg-cover notch-bg-cover--media notch-bg-cover--" + mediaBgMode}
         data-visible={isMedia} aria-hidden="true">
         <img
-          key={liveMedia?.album_art_base64 || activeTitle}
+          key={liveMedia?.session_id || activeTitle}
           src={liveMedia?.album_art_base64}
           alt=""
           className="notch-media-thumbnail-bg notch-track-bg-fade"
@@ -1069,7 +1066,7 @@ export const DynamicNotch: React.FC = () => {
   }, [companionDelay, companionEligible, companionHovered, isNotchHovered, companionReady]);
   const showMediaSurface = expandedType === "media" || showMediaCompact || (showMultiSplit && splitViewMode === "media_main");
   const mediaExpanded = expandedType === "media";
-  const lyricsVisible = mediaExpanded && lyricsOpen && !musicMenu;
+  const lyricsVisible = mediaExpanded && !musicMenu;
   const fullscreen = lyricsVisible && immersive;
   const song = { title: liveMedia?.title?.trim() || "", artist: liveMedia?.artist?.trim() || "" };
   const songKey = songId(song);
@@ -1083,6 +1080,10 @@ export const DynamicNotch: React.FC = () => {
   const [titleWidth, setTitleWidth] = useState(0);
   useLayoutEffect(() => {
     // Measure the compact font independently of the animated player header.
+    if (!showMediaSurface) {
+      setTitleWidth((current) => (current === 0 ? current : 0));
+      return;
+    }
     if (titleMeasureRef.current) setTitleWidth(titleMeasureRef.current.offsetWidth);
   }, [displayTitle, displayStyle, islandTheme, showMediaSurface, isMultiActivity]);
 
@@ -1104,7 +1105,7 @@ export const DynamicNotch: React.FC = () => {
 
   const surfaceKey = expandedType ?? (showingOSD ? `osd-${osd.type}` : compactTool ? `compact-${compactTool}` : showMultiSplit ? `split-${splitViewMode}` : showDualSplit ? "split-idle" : showMediaCompact ? "activity" : "compact");
   const surfaceClass = dropReceipt ? "dynamic-notch--osd dynamic-notch--notification notch-drop-active"
-    : expandedType === "media" ? (lyricsVisible ? "dynamic-notch--expanded dynamic-notch--expanded-lyrics" : "dynamic-notch--expanded")
+    : expandedType === "media" ? "dynamic-notch--expanded"
     : expandedType === "calendar" ? "dynamic-notch--ios-active dynamic-notch--calendar"
     : expandedType === "settings" ? "dynamic-notch--ios-active dynamic-notch--dashboard"
     : expandedType === "bluetooth" ? "dynamic-notch--bluetooth-expanded"
@@ -1128,11 +1129,11 @@ export const DynamicNotch: React.FC = () => {
   useAudioLevels(equalizerRef, audioReactive, handleAudioBands);
   const openMusicMenu = (page: MusicMenuPage) => {
     setIsHoverExpanded(false);
-    setMusicMenu(page);
+    setMusicMenu(open => open === page ? null : page);
   };
   const scrubber = (
     <MediaScrubber key={JSON.stringify([liveMedia?.session_id, activeTitle, activeArtist])}
-      active={mediaExpanded && !musicMenu} canSeek={liveMedia?.can_seek !== false} onSeek={seekTrack} />
+      active={mediaExpanded} canSeek={liveMedia?.can_seek !== false} onSeek={seekTrack} />
   );
   const lyricsTools = lyricsVisible && (
     <LyricsTools compact={music.compact} onCompact={() => saveMusic({ ...music, compact: !music.compact })}
@@ -1275,7 +1276,7 @@ export const DynamicNotch: React.FC = () => {
           }}
           onMouseEnter={() => scheduleHoverExpand(compactTool ?? (showMultiSplit ? (splitViewMode === "media_main" ? "media" : "bluetooth") : showMediaCompact ? "media" : "settings"))}
           style={{
-            ["--compact-title-width" as string]: `${titleWidth}px`,
+            ["--compact-title-width" as string]: `${showMediaSurface ? titleWidth : 0}px`,
           }}
         >
           <div className="notch-ear notch-ear--left" /><div className="notch-ear notch-ear--right" />
@@ -1384,11 +1385,11 @@ export const DynamicNotch: React.FC = () => {
               className={`notch-media-layout ${mediaExpanded ? "notch-media-layout--expanded" : volumeFeedbackVisible ? "notch-media-layout--volume" : ""} ${lyricsVisible ? "notch-media-layout--lyrics" : ""}`}
               aria-label={activeTitle}
             >
-              <div className="notch-card-top-row" inert={!!musicMenu}>
+              <div className="notch-card-top-row">
                 <div className="notch-card-media-left">
                   <div className="notch-card-art">
                     <img
-                      key={liveMedia?.album_art_base64 || activeTitle}
+                      key={liveMedia?.session_id || activeTitle}
                       src={liveMedia?.album_art_base64 || liveMedia?.fallback_art_base64 || ART_PLACEHOLDER}
                       alt="Album Art"
                       className="notch-track-art-fade"
@@ -1407,10 +1408,7 @@ export const DynamicNotch: React.FC = () => {
                     </div>
                   </div>
                 </div>
-                <MusicActions expanded={mediaExpanded} canSave={!!song.title}
-                  saved={mediaExpanded && music.favourites.some(item => songId(item) === songKey)}
-                  onSave={() => toggleFavourite(song)}
-                  onPlayers={() => openMusicMenu("players")}>
+                <MusicSource expanded={mediaExpanded} open={musicMenu === "players"} onPlayers={() => openMusicMenu("players")}>
                   <div className="notch-card-wave-right" data-muted={!mediaExpanded && osd.isVolumeMuted}>
                     <div ref={equalizerRef} className={`notch-equalizer-wave ${!activeIsPlaying ? "notch-equalizer-wave--paused" : ""}`}>
                       <span className="notch-wave-bar" /><span className="notch-wave-bar" /><span className="notch-wave-bar" />
@@ -1420,20 +1418,27 @@ export const DynamicNotch: React.FC = () => {
                       <VolumeX size={13} strokeWidth={2.4} />
                     </span>
                   </div>
-                </MusicActions>
+                </MusicSource>
               </div>
-              <div className="notch-media-details" inert={!mediaExpanded || !!musicMenu} aria-hidden={!mediaExpanded || !!musicMenu}>
+              <div className="notch-media-details" inert={!mediaExpanded} aria-hidden={!mediaExpanded}>
                 {!fullscreen && scrubber}
                 <PlaybackControls playing={activeIsPlaying} known={liveMedia?.playback_state_known !== false}
-                  disabled={liveMedia?.can_toggle_play_pause === false} lyrics={lyricsVisible}
+                  disabled={liveMedia?.can_toggle_play_pause === false}
                   onPrevious={handlePrevTrack} onToggle={handleTogglePlay} onNext={handleNextTrack}
-                  onOutput={() => openMusicMenu("outputs")}
-                  onLyrics={() => { setIsHoverExpanded(false); setLyricsOpen(open => !open); }} />
+                  outputOpen={musicMenu === "outputs"} onOutput={() => openMusicMenu("outputs")}
+                  canSave={!!song.title} saved={music.favourites.some(item => songId(item) === songKey)}
+                  onSave={() => toggleFavourite(song)} />
               </div>
-              {musicMenu && <MusicMenu key={musicMenu} page={musicMenu} onPage={setMusicMenu}
-                favourites={music.favourites} onRemove={toggleFavourite} onClose={() => setMusicMenu(null)} />}
-              {!fullscreen && lyricsTools}
-              {!fullscreen && lyricsPanel}
+              {!fullscreen && <div className="music-side">
+                <MusicPane kind="lyrics">
+                  {lyricsVisible && <>{lyricsTools}{lyricsPanel}</>}
+                </MusicPane>
+                <MusicPane kind="options">
+                  {mediaExpanded && musicMenu && <MusicMenu page={musicMenu} onPage={setMusicMenu}
+                    currentSong={song} artwork={liveMedia?.album_art_base64}
+                    favourites={music.favourites} onRemove={toggleFavourite} onClose={() => setMusicMenu(null)} />}
+                </MusicPane>
+              </div>}
             </div>
           </>
         )}
@@ -1599,7 +1604,7 @@ export const DynamicNotch: React.FC = () => {
               ) : (
                 <div className="notch-album-thumb notch-album-thumb--mini">
                   <img
-                    key={liveMedia?.album_art_base64 || activeTitle}
+                    key={liveMedia?.session_id || activeTitle}
                     src={liveMedia?.album_art_base64 || liveMedia?.fallback_art_base64 || ART_PLACEHOLDER}
                     alt="Album Art"
                     className="notch-track-art-fade"

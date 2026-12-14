@@ -8,9 +8,13 @@ A lightweight, standalone Windows Dynamic Island built with **Rust (Tauri 2.0)**
   - Compact pill showing live album artwork thumbnail, track title, and real-time equalizer soundwave bars with dynamic palette coloring extracted from current audio track.
   - Expand the notch to see the artist, seek on the waveform, or change tracks. Click the cover to open the playing app. Scroll over the player to adjust volume.
   - Click the equalizer to open **Players** and choose an active Windows media session, including Spotify, browser playback and supported local players such as VLC. YouTube can appear under its browser name. Choose **Automatic** to follow active playback again.
-  - The **heart** saves a song on this device. Open **Players → Favourites** to see or remove saved songs. This list stays separate from your streaming accounts.
+  - **Players**, **Output** and **Favourites** share the lyrics pane so you can keep using playback controls. Close the pane or press **Esc** to return to lyrics. On narrow screens the picker uses the full width.
+  - **Playback stack** is on by default under **Settings → Media & Island**. When a second player starts playing, Notch pauses the first. After the new player pauses, stops or closes, Notch waits half a second and resumes the most recent player it paused. More interruptions unwind in reverse order. Opening a silent window or selecting a player in the picker leaves playback alone.
+  - If two players are already playing when Notch starts, it gives priority to the current Windows media session when available. It retries briefly if the controls are busy. Only a player that Notch successfully paused can resume automatically. Music you paused yourself stays paused.
+  - The stack uses individual Windows media sessions (plus desktop VLC) and their transport controls. Tabs sharing a single session and unsupported local players may not switch automatically. Turning the feature off forgets pending resumptions and leaves the players as they are.
+  - The **heart** beside **Next** saves a song on this device. Open **Players → Favourites** to see or remove saved songs. This list stays separate from your streaming accounts.
   - The lower-left **Output** button changes the default Windows playback device. Applications pinned to their own output may continue using that device.
-  - Open **Lyrics** and select the expand icon for a full-screen view. Press **Esc** to return. Select the compact icon to show the current line in the collapsed notch when synced lyrics are available.
+  - Lyrics open automatically alongside the player. Select the expand icon for a full-screen view and press **Esc** to return. Select the compact icon to show the current line in the collapsed notch when synced lyrics are available.
   - Timed lyrics follow playback automatically. Click a line to jump to its timestamp when the player supports seeking.
 
 - **Performance View (When No Media is Playing)**:

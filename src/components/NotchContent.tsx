@@ -40,9 +40,9 @@ export function NotchContent({ stateKey, children, sharedMedia = false, sharedLa
 
   useLayoutEffect(() => {
     if (!outgoing) return;
-    const timeout = window.setTimeout(() => setOutgoing(null), direction ? 95 : 70);
+    const timeout = window.setTimeout(() => setOutgoing(null), 145);
     return () => window.clearTimeout(timeout);
-  }, [outgoing, direction]);
+  }, [outgoing]);
 
   return (
     <div className="notch-content-clip" data-slide-from={direction}
