@@ -88,7 +88,10 @@
 .music-transport button:first-child { justify-self: start; }
 .music-transport button:last-child { justify-self: end; }
 .music-transport button:is(:nth-child(2), :nth-child(4)) { color: #fff; }
-.music-transport button.music-play, .immersive-player footer button:nth-child(2) {
+.music-transport button.music-play,
+.music-transport button.music-play:hover,
+.immersive-player footer button:nth-child(2),
+.immersive-player footer button:nth-child(2):hover {
   background: #fff;
   color: #101013;
   height: 39px;
@@ -192,7 +195,11 @@
   font-weight: 600;
   letter-spacing: -.015em;
 }
-.music-tabs button[aria-pressed="true"] { color: #17171b; background: transparent; }
+.music-tabs button[aria-pressed="true"],
+.music-tabs button[aria-pressed="true"]:hover {
+  color: #17171b;
+  background: transparent;
+}
 .music-tabs button[aria-pressed="true"]:focus-visible { outline-color: #35353b; }
 .music-menu .music-close { background: #ffffff10; color: #ffffffdf; }
 .music-count {
