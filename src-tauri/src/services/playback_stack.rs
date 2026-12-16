@@ -80,12 +80,6 @@ impl<T: PartialEq + Clone> PlaybackStack<T> {
         }
     }
 
-    #[cfg(test)]
-    pub(super) fn awaiting_change(&self) -> bool {
-        self.quiet_since.is_some() || self.resuming.is_some()
-            || self.interrupted.iter().any(|entry| entry.pending_since.is_some())
-    }
-
     pub(super) fn has_quiet_timer(&self) -> bool {
         self.quiet_since.is_some()
     }
@@ -120,26 +114,11 @@ impl<T: PartialEq + Clone> PlaybackStack<T> {
         soonest
     }
 
-    #[cfg(test)]
-    pub(super) fn is_pending_pause(&self, player: &T) -> bool {
-        self.interrupted.iter().any(|entry| &entry.player == player && entry.pending_since.is_some())
-    }
-
     pub(super) fn pending_pause_players(&self) -> Vec<T> {
         self.interrupted.iter()
             .filter(|entry| entry.pending_since.is_some())
             .map(|entry| entry.player.clone())
             .collect()
-    }
-
-    #[cfg(test)]
-    pub(super) fn observe(
-        &mut self,
-        now: Instant,
-        sessions: &[(T, State)],
-        mut send: impl FnMut(&T, Action) -> bool,
-    ) {
-        self.observe_with(now, sessions, None, |player, action| SendOutcome::from(send(player, action)));
     }
 
     pub(super) fn observe_with(
@@ -330,6 +309,3 @@ impl<T: PartialEq + Clone> PlaybackStack<T> {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Airplay, AudioLines, Check, ChevronDown, Disc3, Headphones, Heart, Maximize2,
   Minimize2, Monitor, Music2, PanelTop, Pause, Play, Radio, RefreshCw, Speaker, X } from "lucide-react";
 import { albumArtService } from "../services/albumArtService";
@@ -144,6 +144,26 @@ export function MusicMenu({ page, onPage, onClose, favourites, onRemove, current
       selection.current++;
     };
   }, [page, refresh]);
+
+  useEffect(() => {
+    if (page !== "outputs") return;
+    let cancelled = false;
+    let unlisten: (() => void) | undefined;
+    void tauriBridge.setAudioOutputsWatching(true).catch(() => undefined);
+    void tauriBridge.onAudioOutputsUpdated(items => {
+      if (cancelled) return;
+      setChoices(items);
+      setError("");
+    }).then(stop => {
+      if (cancelled) stop();
+      else unlisten = stop;
+    }).catch(() => undefined);
+    return () => {
+      cancelled = true;
+      unlisten?.();
+      void tauriBridge.setAudioOutputsWatching(false).catch(() => undefined);
+    };
+  }, [page]);
 
   async function choose(id: string | number) {
     const request = ++selection.current;

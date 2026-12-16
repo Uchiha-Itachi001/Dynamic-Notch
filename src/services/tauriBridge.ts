@@ -43,6 +43,10 @@ export const tauriBridge = {
   selectPlayer: (id: number): Promise<void> => invoke("select_media_player", { id }),
   listAudioOutputs: (): Promise<AudioOutput[]> => invoke("list_audio_outputs"),
   selectAudioOutput: (id: string): Promise<void> => invoke("select_audio_output", { id }),
+  setAudioOutputsWatching: (active: boolean): Promise<void> =>
+    invoke("set_audio_outputs_watching", { active }),
+  onAudioOutputsUpdated: (callback: (outputs: AudioOutput[]) => void): Promise<UnlistenFn> =>
+    listen<AudioOutput[]>("audio-outputs-updated", (event) => callback(event.payload)),
   getMediaSessionInfo: (): Promise<MediaSessionInfo | null> =>
     invoke("get_media_session_info"),
 

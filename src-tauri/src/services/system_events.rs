@@ -2,9 +2,15 @@
 /// Polls Windows audio volume, mic mute state, and emits Tauri events.
 /// Runs in a background thread every 300ms and only emits events on change.
 
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter};
+
+static REBIND_AUDIO: AtomicBool = AtomicBool::new(false);
+
+pub fn request_rebind() {
+    REBIND_AUDIO.store(true, Ordering::Release);
+}
 
 #[derive(Clone, serde::Serialize)]
 pub struct VolumeChangedPayload {
@@ -154,7 +160,9 @@ pub fn start(app: AppHandle) {
             #[cfg(target_os = "windows")]
             {
                 // Windows Audio can become available after sign-in or restart during the session.
-                if ticks_since_rebind >= 10 {
+                if ticks_since_rebind >= 10
+                    || (REBIND_AUDIO.load(Ordering::Acquire) && REBIND_AUDIO.swap(false, Ordering::AcqRel))
+                {
                     enumerator = unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_INPROC_SERVER) }.ok();
                     speaker_ep = enumerator.as_ref().and_then(|e| open_endpoint_volume(e, eRender));
                     mic_ep = enumerator.as_ref().and_then(|e| open_endpoint_volume(e, eCapture));

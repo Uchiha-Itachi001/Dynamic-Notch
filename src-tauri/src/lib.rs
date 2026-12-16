@@ -64,6 +64,7 @@ pub fn run() {
             commands::media::select_media_player,
             services::audio_outputs::list_audio_outputs,
             services::audio_outputs::select_audio_output,
+            services::audio_outputs::set_audio_outputs_watching,
             commands::media::fetch_ytm_lyrics,
             commands::metrics::get_system_metrics,
             commands::metrics::get_power_status,
@@ -155,6 +156,7 @@ pub fn run() {
             services::window_manager::start_hover_watcher(app.handle().clone());
             services::media_host::start_watcher(app.handle().clone());
             services::audio_levels::start(app.handle().clone());
+            services::audio_outputs::start(app.handle().clone());
             services::bluetooth::start(app.handle().clone());
             services::system_events::start(app.handle().clone());
             services::fullscreen::start(app.handle().clone());
