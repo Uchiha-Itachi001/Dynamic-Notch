@@ -1,9 +1,8 @@
 /// System Events Service
 /// Polls Windows audio volume, mic mute state, and emits Tauri events.
-/// Runs in a background thread every 300ms and only emits events on change.
+/// Runs in a background thread every 500ms and only emits events on change.
 
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Emitter};
 
 static REBIND_AUDIO: AtomicBool = AtomicBool::new(false);
@@ -24,16 +23,29 @@ pub struct MicStatusPayload {
 }
 
 #[cfg(target_os = "windows")]
+struct BoundVolume {
+    id: Option<String>,
+    volume: windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume,
+}
+
+#[cfg(target_os = "windows")]
 fn open_endpoint_volume(
     enumerator: &windows::Win32::Media::Audio::IMMDeviceEnumerator,
     flow: windows::Win32::Media::Audio::EDataFlow,
-) -> Option<windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume> {
+    previous: Option<BoundVolume>,
+) -> Option<BoundVolume> {
     use windows::Win32::Media::Audio::eConsole;
     use windows::Win32::System::Com::CLSCTX_INPROC_SERVER;
 
     unsafe {
         let device = enumerator.GetDefaultAudioEndpoint(flow, eConsole).ok()?;
-        device.Activate(CLSCTX_INPROC_SERVER, None).ok()
+        let id = super::audio_levels::endpoint_id(&device).ok();
+        // Periodic default-device checks need not activate the same endpoint again.
+        if id.is_some() && previous.as_ref().is_some_and(|ep| ep.id == id) {
+            return previous;
+        }
+        let volume = device.Activate(CLSCTX_INPROC_SERVER, None).ok()?;
+        Some(BoundVolume { id, volume })
     }
 }
 
@@ -133,78 +145,51 @@ pub fn set_microphone_muted(_muted: bool) -> Result<(), String> {
 }
 
 pub fn start(app: AppHandle) {
-    let last_vol = Arc::new(AtomicU8::new(255)); // sentinel: uninitialized
-    let last_muted = Arc::new(AtomicU8::new(255)); // sentinel: uninitialized
-    let last_mic_muted = Arc::new(AtomicU8::new(255)); // sentinel: uninitialized
-
+    #[cfg(target_os = "windows")]
     std::thread::spawn(move || {
-        #[cfg(target_os = "windows")]
         use windows::Win32::{
             Media::Audio::{eCapture, eRender, IMMDeviceEnumerator, MMDeviceEnumerator},
             System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED},
         };
-        #[cfg(target_os = "windows")]
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-        #[cfg(target_os = "windows")]
         let mut enumerator: Option<IMMDeviceEnumerator> = None;
-        #[cfg(target_os = "windows")]
-        let mut speaker_ep: Option<windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume> = None;
-        #[cfg(target_os = "windows")]
-        let mut mic_ep: Option<windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume> = None;
-        #[cfg(target_os = "windows")]
+        let mut speaker_ep = None;
+        let mut mic_ep = None;
+        let mut last_speaker = None;
+        let mut last_mic = None;
         let mut ticks_since_rebind: u8 = 10;
 
         loop {
             std::thread::sleep(std::time::Duration::from_millis(500));
 
-            #[cfg(target_os = "windows")]
-            {
-                // Windows Audio can become available after sign-in or restart during the session.
-                if ticks_since_rebind >= 10
-                    || (REBIND_AUDIO.load(Ordering::Acquire) && REBIND_AUDIO.swap(false, Ordering::AcqRel))
-                {
-                    enumerator = unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_INPROC_SERVER) }.ok();
-                    speaker_ep = enumerator.as_ref().and_then(|e| open_endpoint_volume(e, eRender));
-                    mic_ep = enumerator.as_ref().and_then(|e| open_endpoint_volume(e, eCapture));
-                    ticks_since_rebind = 0;
+            // Windows Audio can become available after sign-in or restart during the session.
+            let requested = REBIND_AUDIO.load(Ordering::Acquire) && REBIND_AUDIO.swap(false, Ordering::AcqRel);
+            if requested || ticks_since_rebind >= 10 {
+                enumerator = unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_INPROC_SERVER) }.ok();
+                speaker_ep = enumerator.as_ref().and_then(|e| open_endpoint_volume(e, eRender, speaker_ep));
+                mic_ep = enumerator.as_ref().and_then(|e| open_endpoint_volume(e, eCapture, mic_ep));
+                ticks_since_rebind = 0;
+            }
+            ticks_since_rebind += 1;
+            let Some(ref enum_ref) = enumerator else { continue };
+
+            let speaker = speaker_ep.as_ref().and_then(|ep| read_speaker_volume(&ep.volume)).or_else(|| {
+                speaker_ep = open_endpoint_volume(enum_ref, eRender, None);
+                read_speaker_volume(&speaker_ep.as_ref()?.volume)
+            });
+            if let Some((pct, muted)) = speaker {
+                if last_speaker.replace((pct, muted)).is_some_and(|prev| prev != (pct, muted)) {
+                    let _ = app.emit("volume-changed", VolumeChangedPayload { volume_pct: pct, muted });
                 }
-                ticks_since_rebind += 1;
-                let Some(ref enum_ref) = enumerator else { continue };
+            }
 
-                let speaker_val = speaker_ep.as_ref().and_then(read_speaker_volume).or_else(|| {
-                    speaker_ep = open_endpoint_volume(enum_ref, eRender);
-                    speaker_ep.as_ref().and_then(read_speaker_volume)
-                });
-                if let Some((pct, muted)) = speaker_val {
-                    let prev_vol = last_vol.load(Ordering::Relaxed);
-                    let prev_muted = last_muted.load(Ordering::Relaxed);
-
-                    if prev_vol == 255 {
-                        last_vol.store(pct, Ordering::Relaxed);
-                        last_muted.store(u8::from(muted), Ordering::Relaxed);
-                    } else if prev_vol != pct || prev_muted != u8::from(muted) {
-                        last_vol.store(pct, Ordering::Relaxed);
-                        last_muted.store(u8::from(muted), Ordering::Relaxed);
-
-                        let _ = app.emit("volume-changed", VolumeChangedPayload {
-                            volume_pct: pct,
-                            muted,
-                        });
-                    }
-                }
-
-                let mic_val = mic_ep.as_ref().and_then(read_mic_muted).or_else(|| {
-                    mic_ep = open_endpoint_volume(enum_ref, eCapture);
-                    mic_ep.as_ref().and_then(read_mic_muted)
-                });
-                if let Some(mic_muted) = mic_val {
-                    let prev = last_mic_muted.load(Ordering::Relaxed);
-                    if prev == 255 {
-                        last_mic_muted.store(u8::from(mic_muted), Ordering::Relaxed);
-                    } else if prev != u8::from(mic_muted) {
-                        last_mic_muted.store(u8::from(mic_muted), Ordering::Relaxed);
-                        let _ = app.emit("mic-status-changed", MicStatusPayload { muted: mic_muted });
-                    }
+            let mic = mic_ep.as_ref().and_then(|ep| read_mic_muted(&ep.volume)).or_else(|| {
+                mic_ep = open_endpoint_volume(enum_ref, eCapture, None);
+                read_mic_muted(&mic_ep.as_ref()?.volume)
+            });
+            if let Some(muted) = mic {
+                if last_mic.replace(muted).is_some_and(|prev| prev != muted) {
+                    let _ = app.emit("mic-status-changed", MicStatusPayload { muted });
                 }
             }
         }

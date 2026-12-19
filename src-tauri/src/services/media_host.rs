@@ -342,9 +342,18 @@ fn inspect_image_dimensions(bytes: &[u8]) -> (u32, u32, bool) {
     (width, height, is_app_icon)
 }
 
-fn extract_thumbnail_base64(thumb_ref: &windows::Storage::Streams::IRandomAccessStreamReference) -> Option<ExtractedThumbnail> {
-    use base64::engine::general_purpose::STANDARD as BASE64;
+fn thumbnail_data_url(mime: &str, bytes: &[u8]) -> String {
     use base64::Engine;
+
+    let mut url = String::with_capacity("data:;base64,".len() + mime.len() + bytes.len().div_ceil(3) * 4);
+    url.push_str("data:");
+    url.push_str(mime);
+    url.push_str(";base64,");
+    base64::engine::general_purpose::STANDARD.encode_string(bytes, &mut url);
+    url
+}
+
+fn extract_thumbnail_base64(thumb_ref: &windows::Storage::Streams::IRandomAccessStreamReference) -> Option<ExtractedThumbnail> {
     use windows::Storage::Streams::DataReader;
 
     let stream = media_result_within!(thumb_ref.OpenReadAsync(), Duration::from_secs(2))?;
@@ -361,6 +370,8 @@ fn extract_thumbnail_base64(thumb_ref: &windows::Storage::Streams::IRandomAccess
 
     let mut bytes = vec![0u8; size];
     reader.ReadBytes(&mut bytes).ok()?;
+    drop(reader);
+    drop(stream);
 
     let mime = if bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) {
         "image/png"
@@ -375,7 +386,7 @@ fn extract_thumbnail_base64(thumb_ref: &windows::Storage::Streams::IRandomAccess
     let (width, height, is_app_icon) = inspect_image_dimensions(&bytes);
 
     Some(ExtractedThumbnail {
-        base64: format!("data:{};base64,{}", mime, BASE64.encode(&bytes)),
+        base64: thumbnail_data_url(mime, &bytes),
         is_app_icon,
         width,
         height,
@@ -1105,14 +1116,13 @@ pub fn get_current_media_session() -> Option<MediaSessionInfo> {
             let app_id = session.SourceAppUserModelId().map(|s| s.to_string()).unwrap_or_default();
             let props = media_result_within!(session.TryGetMediaPropertiesAsync(), Duration::from_secs(2));
 
-            let (raw_title, raw_artist, mut album_title, send_thumb_opt) = if let Some(ref p) = props {
+            let (raw_title, raw_artist, mut album_title) = if let Some(ref p) = props {
                 let t = p.Title().map(|s| s.to_string()).unwrap_or_default();
                 let a = p.Artist().map(|s| s.to_string()).unwrap_or_default();
                 let alb = p.AlbumTitle().map(|s| s.to_string()).ok();
-                let thumb = p.Thumbnail().ok().and_then(SendThumb::from);
-                (t, a, alb, thumb)
+                (t, a, alb)
             } else {
-                (String::new(), String::new(), None, None)
+                (String::new(), String::new(), None)
             };
 
             // Extract clean title with local path/extension filtering
@@ -1265,7 +1275,7 @@ pub fn get_current_media_session() -> Option<MediaSessionInfo> {
 
                 // Keep only one extraction in flight. A subsequent snapshot will pick up the latest track.
                 if needs_spawn {
-                    if let Some(send_thumb) = send_thumb_opt {
+                    if let Some(send_thumb) = props.as_ref().and_then(|p| p.Thumbnail().ok()).and_then(SendThumb::from) {
                         let should_spawn = ART_FETCHING.lock().is_ok_and(|mut fetching| {
                             !std::mem::replace(&mut *fetching, true)
                         });

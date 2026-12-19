@@ -223,13 +223,16 @@ export function MusicMenu({ page, onPage, onClose, favourites, onRemove, current
           const detail = "title" in item
             ? item.id === 0 ? "Follow active playback" :
               [item.playing ? "Playing" : "Paused", item.title].filter(Boolean).join(" · ")
-            : item.selected ? "Windows default" : "Set as Windows default";
+            : item.selected ? "Default audio output" : "Set as default audio output";
           return (
             <button type="button" className={singleOutput && !error ? "music-choice music-choice--solo" : "music-choice"}
               key={item.id} disabled={busy} aria-pressed={item.selected} onClick={() => choose(item.id)}
-              aria-label={item.name} aria-description={detail}>
+              aria-label={item.name} aria-description={detail} title={"title" in item ? undefined : detail}>
               <span className="music-thumbnail" aria-hidden="true"><Icon size={16} /></span>
-              <div><strong title={item.name}>{item.name}</strong><small title={detail}>{detail}</small></div>
+              <div>
+                <strong title={item.name}>{item.name}</strong>
+                {"title" in item && <small title={detail}>{detail}</small>}
+              </div>
               {item.selected && <span className="music-check"><Check size={11} strokeWidth={3} /></span>}
             </button>
           );
