@@ -4,15 +4,18 @@
   --dock-btn-size: 26px;
   --dock-btn-gap: 2px;
   --dock-pad: 2px;
+  --dock-close-gap: 6px;
+  --dock-delay: 240ms;
   position: absolute;
   top: calc(100% + var(--dock-gap));
   left: 50%;
   transform: translateX(-50%);
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--dock-close-gap);
   z-index: 5;
   pointer-events: none;
+  animation: notch-dock-center 360ms var(--surface-ease) calc(var(--dock-delay) + 110ms) both;
 }
 
 .notch-dock-pill,
@@ -24,24 +27,42 @@
   backdrop-filter: blur(18px) saturate(160%);
   border: 1px solid rgb(255 255 255 / 0.14);
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.16);
-  animation: notch-dock-in 240ms var(--surface-spring) both;
 }
 
 .notch-dock-pill {
+  --dock-pill-width: calc(
+    var(--dock-count, 6) * var(--dock-btn-size) +
+    (var(--dock-count, 6) - 1) * var(--dock-btn-gap) +
+    2 * var(--dock-pad) + 2px
+  );
   position: relative;
   display: flex;
   align-items: center;
-  gap: var(--dock-btn-gap);
+  justify-content: center;
+  flex: none;
+  width: var(--dock-pill-width);
   height: var(--dock-height);
   padding: var(--dock-pad);
+  overflow: clip;
   border-radius: 999px;
   color: rgb(255 255 255 / 0.62);
+  transition: width 260ms var(--surface-spring);
+  animation: notch-dock-pill-expand 480ms var(--surface-spring) var(--dock-delay) both;
+}
+
+.notch-dock-track {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: var(--dock-btn-gap);
+  animation: notch-dock-track-in 260ms var(--surface-ease) calc(var(--dock-delay) + 110ms) both;
 }
 
 .notch-dock-indicator {
   position: absolute;
-  top: var(--dock-pad);
-  left: var(--dock-pad);
+  top: 0;
+  left: 0;
   width: var(--dock-btn-size);
   height: var(--dock-btn-size);
   border-radius: 999px;
@@ -92,6 +113,7 @@
   color: rgb(255 255 255 / 0.8);
   cursor: pointer;
   transition: color 150ms ease, background 150ms ease, border-color 150ms ease, transform 120ms ease-out;
+  animation: notch-dock-close-pop 340ms var(--surface-spring) calc(var(--dock-delay) + 130ms) both;
 }
 
 .notch-dock-close:hover {
@@ -117,14 +139,76 @@
   border-radius: 11px;
 }
 
-@keyframes notch-dock-in {
+/* Shift the pair so the initial 32px circle emerges dead-center beneath the notch. */
+@keyframes notch-dock-center {
+  from {
+    translate: calc((var(--dock-height) + var(--dock-close-gap)) / 2) 0;
+  }
+  to {
+    translate: 0 0;
+  }
+}
+
+@keyframes notch-dock-pill-expand {
+  0% {
+    opacity: 0;
+    visibility: hidden;
+    width: var(--dock-height);
+    translate: 0 -8px;
+    scale: 0.62;
+  }
+  1% {
+    opacity: 0;
+    visibility: visible;
+    width: var(--dock-height);
+    translate: 0 -8px;
+    scale: 0.62;
+    animation-timing-function: var(--surface-ease);
+  }
+  24% {
+    opacity: 1;
+    visibility: visible;
+    width: var(--dock-height);
+    translate: 0 0;
+    scale: 1;
+    animation-timing-function: var(--surface-spring);
+  }
+  100% {
+    opacity: 1;
+    visibility: visible;
+    width: var(--dock-pill-width);
+    translate: 0 0;
+    scale: 1;
+  }
+}
+
+@keyframes notch-dock-track-in {
   from {
     opacity: 0;
-    translate: 0 -6px;
-    scale: 0.94;
+    scale: 0.88;
   }
   to {
     opacity: 1;
+    scale: 1;
+  }
+}
+
+@keyframes notch-dock-close-pop {
+  0% {
+    opacity: 0;
+    visibility: hidden;
+    translate: -14px 0;
+    scale: 0.5;
+  }
+  1% {
+    opacity: 0;
+    visibility: visible;
+    translate: -14px 0;
+    scale: 0.5;
+  }
+  100% {
+    opacity: 1;
+    visibility: visible;
     translate: 0 0;
     scale: 1;
   }
@@ -136,9 +220,14 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .notch-bottom-dock,
+  .notch-dock-track {
+    animation: none;
+  }
   .notch-dock-pill,
   .notch-dock-close {
     animation: notch-dock-indicator-in 140ms ease both;
+    transition: none;
   }
   .notch-dock-indicator {
     transition: none;

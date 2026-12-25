@@ -26,7 +26,10 @@ export function NotchDock({
   onClose: (event?: MouseEvent<HTMLButtonElement>) => void;
   onMouseEnter?: () => void;
 }) {
-  const pillStyle = { "--dock-active-index": Math.max(0, activeIndex) } as CSSProperties;
+  const pillStyle = {
+    "--dock-count": items.length,
+    "--dock-active-index": Math.max(0, activeIndex),
+  } as CSSProperties;
 
   return (
     <div
@@ -42,24 +45,26 @@ export function NotchDock({
         style={pillStyle}
         onMouseEnter={onMouseEnter}
       >
-        {activeIndex >= 0 && <span className="notch-dock-indicator" aria-hidden="true" />}
-        {items.map((item, index) => {
-          const Icon = DOCK_ICONS[item.id];
-          const active = index === activeIndex;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              className="notch-dock-button"
-              aria-label={item.label}
-              aria-current={active ? "page" : undefined}
-              data-tooltip={item.label}
-              onClick={() => onSelect(item.id)}
-            >
-              <Icon size={14} strokeWidth={active ? 2.2 : 1.95} aria-hidden="true" />
-            </button>
-          );
-        })}
+        <div className="notch-dock-track">
+          {activeIndex >= 0 && <span className="notch-dock-indicator" aria-hidden="true" />}
+          {items.map((item, index) => {
+            const Icon = DOCK_ICONS[item.id];
+            const active = index === activeIndex;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className="notch-dock-button"
+                aria-label={item.label}
+                aria-current={active ? "page" : undefined}
+                data-tooltip={item.label}
+                onClick={() => onSelect(item.id)}
+              >
+                <Icon size={14} strokeWidth={active ? 2.2 : 1.95} aria-hidden="true" />
+              </button>
+            );
+          })}
+        </div>
       </nav>
       <button
         type="button"
