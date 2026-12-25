@@ -4,22 +4,24 @@ const REGION = "[data-notch-surface]";
 const DRAG_CONTROLS = "input, select, [draggable=true], [contenteditable], .notch-scrubber-track, .notch-focus-ruler, .notch-bottom-dock";
 const THRESHOLD = 40;
 
-export type CompactSwipePage = "home" | "idle" | "calendar" | "focus" | "capture" | "files";
-export type ExpandedSwipeCard = "media" | "settings" | "calendar" | "bluetooth" | "privacy" | "focus" | "capture" | "files";
+export type CompactSwipePage = "home" | "idle" | "calendar" | "focus" | "capture" | "clipboard" | "files";
+export type ExpandedSwipeCard = "media" | "settings" | "calendar" | "bluetooth" | "privacy" | "focus" | "capture" | "clipboard" | "files";
 
-const EXPANDED_MEDIA_SWIPE_PAGES: readonly ("media" | "settings" | "calendar" | "focus" | "capture" | "files")[] = [
+const EXPANDED_MEDIA_SWIPE_PAGES: readonly ("media" | "settings" | "calendar" | "focus" | "capture" | "clipboard" | "files")[] = [
   "media",
   "settings",
   "calendar",
   "focus",
   "capture",
+  "clipboard",
   "files",
 ];
-const EXPANDED_DEFAULT_SWIPE_PAGES: readonly ("home" | "calendar" | "focus" | "capture" | "files")[] = [
+const EXPANDED_DEFAULT_SWIPE_PAGES: readonly ("home" | "calendar" | "focus" | "capture" | "clipboard" | "files")[] = [
   "home",
   "calendar",
   "focus",
   "capture",
+  "clipboard",
   "files",
 ];
 const COMPACT_MEDIA_SWIPE_PAGES: readonly CompactSwipePage[] = [
@@ -28,6 +30,7 @@ const COMPACT_MEDIA_SWIPE_PAGES: readonly CompactSwipePage[] = [
   "calendar",
   "focus",
   "capture",
+  "clipboard",
   "files",
 ];
 const COMPACT_DEFAULT_SWIPE_PAGES: readonly CompactSwipePage[] = [
@@ -35,6 +38,7 @@ const COMPACT_DEFAULT_SWIPE_PAGES: readonly CompactSwipePage[] = [
   "calendar",
   "focus",
   "capture",
+  "clipboard",
   "files",
 ];
 
@@ -42,7 +46,7 @@ export function stepExpandedSwipePage(
   current: ExpandedSwipeCard,
   direction: -1 | 1,
   hasMediaSession: boolean,
-): "home" | "media" | "settings" | "calendar" | "focus" | "capture" | "files" {
+): "home" | "media" | "settings" | "calendar" | "focus" | "capture" | "clipboard" | "files" {
   if (hasMediaSession) {
     const rawIdx = EXPANDED_MEDIA_SWIPE_PAGES.indexOf(
       current as (typeof EXPANDED_MEDIA_SWIPE_PAGES)[number],
@@ -51,8 +55,8 @@ export function stepExpandedSwipePage(
     const nextIdx = (idx + direction + EXPANDED_MEDIA_SWIPE_PAGES.length) % EXPANDED_MEDIA_SWIPE_PAGES.length;
     return EXPANDED_MEDIA_SWIPE_PAGES[nextIdx];
   }
-  const slot: "home" | "calendar" | "focus" | "capture" | "files" =
-    current === "calendar" || current === "focus" || current === "capture" || current === "files" ? current : "home";
+  const slot: "home" | "calendar" | "focus" | "capture" | "clipboard" | "files" =
+    current === "calendar" || current === "focus" || current === "capture" || current === "clipboard" || current === "files" ? current : "home";
   const idx = EXPANDED_DEFAULT_SWIPE_PAGES.indexOf(slot);
   const nextIdx = (idx + direction + EXPANDED_DEFAULT_SWIPE_PAGES.length) % EXPANDED_DEFAULT_SWIPE_PAGES.length;
   return EXPANDED_DEFAULT_SWIPE_PAGES[nextIdx];

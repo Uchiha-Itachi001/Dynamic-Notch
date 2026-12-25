@@ -74,7 +74,7 @@
   transition: transform .15s ease, background-color .15s ease;
 }
 .clip-card:hover { background: #222226; }
-.notch-capture-card .clip-gallery .clip-card:focus-visible { outline-offset: -2px; }
+:is(.notch-capture-card, .notch-clipboard-card) .clip-gallery .clip-card:focus-visible { outline-offset: -2px; }
 .clip-visual {
   position: relative;
   display: block;
@@ -205,7 +205,7 @@
 .clip-actions button[aria-pressed=true] svg { color: #ffce69; }
 .clip-gallery .clip-navigation .clip-actions { gap: 2px; }
 .clip-gallery .clip-navigation .clip-actions button { padding: 0; height: 24px; min-width: 24px; background: #1b1b1f; }
-.notch-capture-card .clip-delete:hover:not(:disabled) { background: #57292b; color: #ff9394; }
+:is(.notch-capture-card, .notch-clipboard-card) .clip-delete:hover:not(:disabled) { background: #57292b; color: #ff9394; }
 .clip-detail-bar { justify-content: space-between; }
 .clip-detail {
   flex: 1;

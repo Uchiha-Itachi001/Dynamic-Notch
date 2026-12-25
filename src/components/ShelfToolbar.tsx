@@ -20,7 +20,10 @@ export interface ShelfNavigation {
   onHome?: () => void;
 }
 
-interface ShelfToolbarProps extends ShelfNavigation {
+interface ShelfToolbarProps {
+  view?: ShelfView;
+  onView?: (view: ShelfView) => void;
+  onHome?: () => void;
   query: string;
   onSearch: (query: string) => void;
   placeholder: string;
@@ -30,6 +33,7 @@ interface ShelfToolbarProps extends ShelfNavigation {
 
 export function ShelfToolbar({ view, onView, query, onSearch, placeholder, searchLabel, children }: ShelfToolbarProps) {
   const search = useRef<HTMLInputElement>(null);
+  const showViews = Boolean(view && onView);
   const isCapture = view === "notes" || view === "clipboard";
   const destinations = isCapture ? viewGroups.capture : viewGroups.files;
   useEffect(() => {
@@ -45,12 +49,14 @@ export function ShelfToolbar({ view, onView, query, onSearch, placeholder, searc
   }, []);
 
   return <div className="shelf-toolbar" data-volume-gesture-ignore>
-    <nav aria-label={isCapture ? "Capture views" : "File Hub views"} className="shelf-pages">
-      {destinations.map(({ id, label, icon: Icon }) => (
-        <button className="shelf-action" key={id} aria-label={label} data-tooltip={label} aria-pressed={id === view}
-          onClick={() => onView(id)}><Icon size={14}/></button>
-      ))}
-    </nav>
+    {showViews && (
+      <nav aria-label={isCapture ? "Capture views" : "File Hub views"} className="shelf-pages">
+        {destinations.map(({ id, label, icon: Icon }) => (
+          <button className="shelf-action" key={id} aria-label={label} data-tooltip={label} aria-pressed={id === view}
+            onClick={() => onView?.(id)}><Icon size={14}/></button>
+        ))}
+      </nav>
+    )}
     <div className="shelf-search">
       <Search size={13} aria-hidden="true"/>
       <input ref={search} type="search" placeholder={placeholder} aria-label={searchLabel} aria-keyshortcuts="Control+f"

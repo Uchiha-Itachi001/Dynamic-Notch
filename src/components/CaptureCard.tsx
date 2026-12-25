@@ -3,16 +3,18 @@ import { ArrowLeft, Check, Pencil, Plus } from "lucide-react";
 import { CAPTURE_MAX_LENGTH, type Capture, type QuickCaptureState } from "../hooks/useQuickCapture";
 import type { ClipboardHistory } from "../hooks/useClipboardHistory";
 import { SharedToolShell } from "./NotchTools";
-import { ShelfToolbar, type ShelfNavigation } from "./ShelfToolbar";
+import { ShelfToolbar } from "./ShelfToolbar";
 import { ClipGallery, ClipTools } from "./ClipGallery";
 import "../styles/capture.css";
 
-interface CaptureProps extends ShelfNavigation {
-  view: "notes" | "clipboard";
+interface CaptureProps {
   capture: QuickCaptureState;
-  clipboard: ClipboardHistory;
   expanded: boolean;
   volume: number | null;
+}
+
+interface ClipboardProps extends CaptureProps {
+  clipboard: ClipboardHistory;
 }
 
 function CaptureEditor({ capture, note, onClose, onSave }: {
@@ -58,17 +60,17 @@ function CaptureEditor({ capture, note, onClose, onSave }: {
   </div>;
 }
 
-function CaptureShelf({ capture, clipboard, view, onView, onHome }: CaptureProps) {
+function CaptureShelf({ capture, clipboard }: { capture: QuickCaptureState; clipboard: ClipboardHistory | null }) {
   const [editor, setEditor] = useState<{ note: Capture | null } | null>(null);
   const [query, setQuery] = useState("");
   const [savedId, setSavedId] = useState("");
-  const history = view === "clipboard";
+  const history = clipboard !== null;
 
   if (editor) return <CaptureEditor capture={capture} note={editor.note} onClose={() => setEditor(null)}
     onSave={id => { setQuery(""); setSavedId(id); setEditor(null); }} />;
 
   return <>
-    <ShelfToolbar view={view} onView={onView} onHome={onHome} query={query} onSearch={setQuery}
+    <ShelfToolbar query={query} onSearch={setQuery}
       placeholder={history ? "Search clipboard" : "Search notes"} searchLabel={history ? "Search clipboard" : "Search captures"}>
       {history ? <ClipTools clipboard={clipboard}/> :
         <button className="shelf-action capture-primary" aria-label="New capture" onClick={() => setEditor({ note: null })}>
@@ -76,12 +78,18 @@ function CaptureShelf({ capture, clipboard, view, onView, onHome }: CaptureProps
         </button>}
     </ShelfToolbar>
     <ClipGallery query={query} savedId={savedId} capture={capture}
-      clipboard={history ? clipboard : null} onEdit={note => setEditor({ note })} />
+      clipboard={clipboard} onEdit={note => setEditor({ note })} />
   </>;
 }
 
-export function CaptureCard(props: CaptureProps) {
-  return <SharedToolShell page="capture" expanded={props.expanded} volume={props.volume} compactText="Quick capture">
-    {props.expanded && <CaptureShelf key={props.view} {...props}/>}
+export function CaptureCard({ capture, expanded, volume }: CaptureProps) {
+  return <SharedToolShell page="capture" expanded={expanded} volume={volume} compactText="Quick capture">
+    {expanded && <CaptureShelf capture={capture} clipboard={null} />}
+  </SharedToolShell>;
+}
+
+export function ClipboardCard({ capture, clipboard, expanded, volume }: ClipboardProps) {
+  return <SharedToolShell page="clipboard" expanded={expanded} volume={volume} compactText="Clipboard">
+    {expanded && <CaptureShelf capture={capture} clipboard={clipboard} />}
   </SharedToolShell>;
 }

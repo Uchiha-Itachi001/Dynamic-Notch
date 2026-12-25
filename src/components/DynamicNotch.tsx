@@ -34,7 +34,7 @@ import {
   type DockPage,
 } from "../services/notchDockModel";
 import type { ShelfView } from "./ShelfToolbar";
-import { CaptureCard } from "./CaptureCard";
+import { CaptureCard, ClipboardCard } from "./CaptureCard";
 import { PrivacyBadgeStack, PrivacyExpandedCard } from "./PrivacyBadge";
 import { resolveDetachedFocusSlot, useFocusTimer } from "../hooks/useFocusTimer";
 import { useAgenda } from "../hooks/useAgenda";
@@ -689,8 +689,8 @@ export const DynamicNotch: React.FC = () => {
   const lastWheelTimeRef = useRef<number>(0);
   const finishingPreview = focusTimer.showCompletion && compactPage === "home" && expandedType === null && !volumeFeedbackVisible;
   const activeCompactPage: CompactSwipePage = finishingPreview ? "focus" : compactPage;
-  const activeToolPage: ToolPage = expandedType === "focus" || expandedType === "capture" || expandedType === "files" ? expandedType
-    : expandedType === null && (activeCompactPage === "focus" || activeCompactPage === "capture" || activeCompactPage === "files") ? activeCompactPage : "home";
+  const activeToolPage: ToolPage = expandedType === "focus" || expandedType === "capture" || expandedType === "clipboard" || expandedType === "files" ? expandedType
+    : expandedType === null && (activeCompactPage === "focus" || activeCompactPage === "capture" || activeCompactPage === "clipboard" || activeCompactPage === "files") ? activeCompactPage : "home";
 
   // Clear compact idle override when the active media session ends.
   useEffect(() => {
@@ -743,7 +743,7 @@ export const DynamicNotch: React.FC = () => {
     clearSurfaceTimers();
     if (expandedType === null) return;
     setIsHoverExpanded(false);
-    if (expandedType !== "focus" && expandedType !== "files" && expandedType !== "capture" && expandedType !== "calendar") {
+    if (expandedType !== "focus" && expandedType !== "files" && expandedType !== "capture" && expandedType !== "clipboard" && expandedType !== "calendar") {
       previousHomeCard.current = expandedType;
     }
     setExpandedType(page === "home" ? resolveHomeCard() : page);
@@ -751,10 +751,7 @@ export const DynamicNotch: React.FC = () => {
 
   const handleDockNavigate = (page: DockPage) => {
     const target = resolveDockTarget(page, hasMediaSession);
-    if (page === "clipboard") {
-      if (expandedType === "capture" && shelfView === "clipboard") return;
-      setShelfView("clipboard");
-    } else if (page === "files") {
+    if (page === "files") {
       if (expandedType === "files" && shelfView === "library") return;
       setShelfView("library");
     } else if (target === expandedType) {
@@ -765,7 +762,7 @@ export const DynamicNotch: React.FC = () => {
     const dockList = getDockItems(hasMediaSession);
     const slideFrom = resolveDockSlideFrom(expandedType, target, dockList);
     setPageSlide(slideFrom ? { from: slideFrom } : null);
-    setCompactPage(target === "calendar" || target === "focus" || target === "capture" || target === "files" ? target : "home");
+    setCompactPage(target === "calendar" || target === "focus" || target === "capture" || target === "clipboard" || target === "files" ? target : "home");
     focusTimer.dismissCompletion();
     clearSurfaceTimers();
     setIsHoverExpanded(false);
@@ -775,7 +772,7 @@ export const DynamicNotch: React.FC = () => {
 
   const showShelf = (view: ShelfView) => {
     setShelfView(view);
-    navigatePage(view === "notes" || view === "clipboard" ? "capture" : "files");
+    navigatePage(view === "notes" ? "capture" : view === "clipboard" ? "clipboard" : "files");
   };
 
   const pageSwipe = useNotchPageSwipe(!immersive && !musicMenu && !isPeekActive && stylePhase === "idle" && (expandedType !== null || osd.type === null || osd.type === "notification"), (direction) => {
@@ -795,10 +792,10 @@ export const DynamicNotch: React.FC = () => {
     setShelfView("notes");
     clearSurfaceTimers();
     setPageSlide({ from: slideFrom });
-    setCompactPage(next === "calendar" || next === "focus" || next === "capture" || next === "files" ? next : "home");
+    setCompactPage(next === "calendar" || next === "focus" || next === "capture" || next === "clipboard" || next === "files" ? next : "home");
     focusTimer.dismissCompletion();
     setIsHoverExpanded(false);
-    if (expandedType !== "focus" && expandedType !== "files" && expandedType !== "capture" && expandedType !== "calendar") {
+    if (expandedType !== "focus" && expandedType !== "files" && expandedType !== "capture" && expandedType !== "clipboard" && expandedType !== "calendar") {
       previousHomeCard.current = expandedType;
     }
     setExpandedType(next === "home" ? resolveHomeCard() : next);
@@ -1042,7 +1039,7 @@ export const DynamicNotch: React.FC = () => {
 
   // ── Determine base idle state ─────────────────────────────────────────────
   const compactTool: CompactTool | null = expandedType === null && !showingOSD
-    && (activeCompactPage === "calendar" || activeCompactPage === "focus" || activeCompactPage === "capture" || activeCompactPage === "files")
+    && (activeCompactPage === "calendar" || activeCompactPage === "focus" || activeCompactPage === "capture" || activeCompactPage === "clipboard" || activeCompactPage === "files")
     ? activeCompactPage
     : null;
   const openCompactTool = (tool: CompactTool) => {
@@ -1140,10 +1137,10 @@ export const DynamicNotch: React.FC = () => {
       return () => window.clearTimeout(timer);
     }
   }, [showMediaBackdrop, retainMediaBackdrop]);
-  const sharedTool: CompactTool | null = expandedType === "calendar" || expandedType === "focus" || expandedType === "capture" || expandedType === "files"
+  const sharedTool: CompactTool | null = expandedType === "calendar" || expandedType === "focus" || expandedType === "capture" || expandedType === "clipboard" || expandedType === "files"
     ? expandedType
     : compactTool;
-  const toolExpanded = expandedType === "calendar" || expandedType === "focus" || expandedType === "capture" || expandedType === "files";
+  const toolExpanded = expandedType === "calendar" || expandedType === "focus" || expandedType === "capture" || expandedType === "clipboard" || expandedType === "files";
 
   const surfaceKey = expandedType ?? (showingOSD ? `osd-${osd.type}` : compactTool ? `compact-${compactTool}` : showMultiSplit ? `split-${splitViewMode}` : showDualSplit ? "split-idle" : showMediaCompact ? "activity" : "compact");
   const surfaceClass = dropReceipt ? "dynamic-notch--osd dynamic-notch--notification notch-drop-active"
@@ -1154,6 +1151,7 @@ export const DynamicNotch: React.FC = () => {
     : expandedType === "privacy" ? `dynamic-notch--ios-active dynamic-notch--privacy-expanded dynamic-notch--privacy-${privacyCount >= 3 ? "triple" : privacyCount === 2 ? "dual" : "single"}`
     : expandedType === "files" ? "dynamic-notch--ios-active dynamic-notch--tool dynamic-notch--files"
     : expandedType === "capture" ? "dynamic-notch--ios-active dynamic-notch--tool dynamic-notch--capture"
+    : expandedType === "clipboard" ? "dynamic-notch--ios-active dynamic-notch--tool dynamic-notch--clipboard"
     : expandedType === "focus" ? "dynamic-notch--ios-active dynamic-notch--tool dynamic-notch--focus"
     : showingOSD ? `dynamic-notch--osd dynamic-notch--${osd.type === "call_incoming" ? "call" : osd.type === "mic_muted" ? "mic" : osd.type}`
     : showMultiSplit ? `notch-split-main notch-split-main--${splitViewMode === "media_main" ? "media" : "bluetooth"}`
@@ -1283,7 +1281,7 @@ export const DynamicNotch: React.FC = () => {
           inert={fullscreen}
           role={compactTool ? "button" : undefined}
           tabIndex={compactTool ? 0 : undefined}
-          aria-label={compactTool === "focus" ? "Open focus timer" : compactTool === "capture" ? "Open quick capture" : compactTool === "files" ? "Open File Hub" : compactTool === "calendar" ? "Open calendar" : undefined}
+          aria-label={compactTool === "focus" ? "Open focus timer" : compactTool === "capture" ? "Open quick capture" : compactTool === "clipboard" ? "Open clipboard" : compactTool === "files" ? "Open File Hub" : compactTool === "calendar" ? "Open calendar" : undefined}
           className={`dynamic-notch notch-surface ${surfaceClass}`}
           onKeyDown={(event) => {
             if (!compactTool || event.target !== event.currentTarget || isPeekActive
@@ -1330,7 +1328,7 @@ export const DynamicNotch: React.FC = () => {
           }}
         >
           <div className="notch-ear notch-ear--left" /><div className="notch-ear notch-ear--right" />
-          {expandedType !== "files" && expandedType !== "capture" && renderLightBorder()}
+          {expandedType !== "files" && expandedType !== "capture" && expandedType !== "clipboard" && renderLightBorder()}
           {renderNotchBgCover(showMediaBackdrop, retainMediaBackdrop)}
           {showMediaSurface && (
             <span ref={titleMeasureRef} className="notch-title-measure" aria-hidden="true"
@@ -1388,10 +1386,14 @@ export const DynamicNotch: React.FC = () => {
         {sharedTool === "capture" && (
           <CaptureCard
             capture={capture}
+            expanded={toolExpanded}
+            volume={!toolExpanded && volumeFeedbackVisible ? inlineVolumePct : null}
+          />
+        )}
+        {sharedTool === "clipboard" && (
+          <ClipboardCard
+            capture={capture}
             clipboard={clipboard}
-            view={shelfView === "clipboard" ? "clipboard" : "notes"}
-            onView={showShelf}
-            onHome={() => navigatePage("home")}
             expanded={toolExpanded}
             volume={!toolExpanded && volumeFeedbackVisible ? inlineVolumePct : null}
           />

@@ -55,6 +55,9 @@
 .notch-tool-badge--capture {
   background: linear-gradient(145deg, #34d399 0%, #059669 100%);
 }
+.notch-tool-badge--clipboard {
+  background: linear-gradient(145deg, #38bdf8 0%, #0284c7 100%);
+}
 .notch-tool-badge--calendar {
   background: linear-gradient(145deg, #fb7185 0%, #e11d48 100%);
 }

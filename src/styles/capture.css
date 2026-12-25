@@ -1,11 +1,12 @@
-.notch-capture-card .capture-primary, .notch-capture-card .capture-edit-bar button {
+:is(.notch-capture-card, .notch-clipboard-card) .capture-primary,
+:is(.notch-capture-card, .notch-clipboard-card) .capture-edit-bar button {
   padding-inline: 12px;
 }
-.notch-capture-card .capture-primary {
+:is(.notch-capture-card, .notch-clipboard-card) .capture-primary {
   background: #f3f3f6;
   color: #101012;
 }
-.notch-capture-card .capture-primary:hover:not(:disabled) { background: #dddde2; color: #000; }
+:is(.notch-capture-card, .notch-clipboard-card) .capture-primary:hover:not(:disabled) { background: #dddde2; color: #000; }
 .capture-editor {
   display: flex;
   flex: 1;
@@ -43,7 +44,7 @@
   color: var(--shelf-subtle);
 }
 @media (prefers-reduced-motion: no-preference) {
-  .notch-continuous .notch-content-clip .notch-capture-card :is(.clip-strip,.clip-detail,.capture-composer) {
+  .notch-continuous .notch-content-clip :is(.notch-capture-card, .notch-clipboard-card) :is(.clip-strip,.clip-detail,.capture-composer) {
     animation: capture-reveal 165ms var(--surface-ease) both !important;
   }
 }

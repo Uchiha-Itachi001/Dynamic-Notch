@@ -200,11 +200,12 @@
 .notch-continuous.dynamic-notch-wrapper--island.dynamic-notch-wrapper--oneui .notch-surface.dynamic-notch--compact-tool {
   --surface-width: 164px;
 }
-.notch-continuous:has(.dynamic-notch--files, .dynamic-notch--capture) {
+.notch-continuous:has(.dynamic-notch--files, .dynamic-notch--capture, .dynamic-notch--clipboard) {
   --edge: min(50vw, calc(368px * var(--notch-scale)));
 }
 .notch-continuous .notch-surface.dynamic-notch--files,
-.notch-continuous .notch-surface.dynamic-notch--capture {
+.notch-continuous .notch-surface.dynamic-notch--capture,
+.notch-continuous .notch-surface.dynamic-notch--clipboard {
   --surface-width: 700px;
   --surface-height: 236px;
 }

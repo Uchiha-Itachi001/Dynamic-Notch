@@ -1,5 +1,5 @@
 import { useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type WheelEvent as ReactWheelEvent } from "react";
-import { Folder, House, CalendarDays, LayoutDashboard, NotebookPen, Repeat, RotateCcw, Timer, Volume2 } from "lucide-react";
+import { ClipboardList, Folder, House, CalendarDays, LayoutDashboard, NotebookPen, Repeat, RotateCcw, Timer, Volume2 } from "lucide-react";
 import {
   FOCUS_PRESETS,
   formatFocusRulerLabel,
@@ -14,7 +14,7 @@ import type { Agenda } from "../hooks/useAgenda";
 import { CalendarPanel } from "./CalendarPanel";
 import "../styles/notch-tools.css";
 
-export const TOOL_PAGES = ["home", "focus", "capture", "files"] as const;
+export const TOOL_PAGES = ["home", "focus", "capture", "clipboard", "files"] as const;
 export type ToolPage = typeof TOOL_PAGES[number];
 export type Tool = Exclude<ToolPage, "home">;
 export type CompactTool = "calendar" | Tool;
@@ -25,6 +25,7 @@ const PAGE_LABELS: Record<ToolPage | "calendar", string> = {
   calendar: "Calendar",
   focus: "Focus timer",
   capture: "Quick capture",
+  clipboard: "Clipboard",
   files: "File Hub",
 };
 
@@ -90,6 +91,8 @@ export function ToolBadge({
         <CalendarDays size={iconSize} strokeWidth={2.4} color="#ffffff" />
       ) : page === "dashboard" ? (
         <LayoutDashboard size={iconSize} strokeWidth={2.4} color="#ffffff" />
+      ) : page === "clipboard" ? (
+        <ClipboardList size={iconSize} strokeWidth={2.4} color="#ffffff" />
       ) : (
         <NotebookPen size={iconSize} strokeWidth={2.4} color="#ffffff" />
       )}
@@ -98,7 +101,7 @@ export function ToolBadge({
 }
 
 export function ToolNav({ page, onNavigate }: { page: Tool; onNavigate: (page: ToolPage) => void }) {
-  const icons = { home: House, focus: Timer, capture: NotebookPen, files: Folder };
+  const icons = { home: House, focus: Timer, capture: NotebookPen, clipboard: ClipboardList, files: Folder };
   return <nav className="notch-tool-nav" aria-label="Notch pages">
     {TOOL_PAGES.filter(destination => destination !== page).map(destination => {
       const Icon = icons[destination];
@@ -136,7 +139,7 @@ export function SharedToolShell({
   const compactCelebrate = !expanded && complete && volume === null;
   const hideBadge = compactVolume || compactCelebrate;
   const glideTitle = centerTitle || compactText === label;
-  const hasToolbar = page === "files" || page === "capture";
+  const hasToolbar = page === "files" || page === "capture" || page === "clipboard";
   const focusRowHidden = expanded && page === "focus";
 
   return (
