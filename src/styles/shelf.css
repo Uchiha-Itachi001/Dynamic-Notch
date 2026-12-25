@@ -13,7 +13,7 @@
 
 .shelf-toolbar {
   display: grid;
-  grid-template-columns: minmax(max-content, 1fr) minmax(86px, 28%) minmax(max-content, 1fr);
+  grid-template-columns: auto minmax(110px, 1fr) auto;
   flex: 0 0 26px;
   height: 26px;
   gap: 8px;
@@ -50,6 +50,9 @@
 .shelf-toolbar .shelf-action:active:not(:disabled) { transform: scale(.94); }
 .shelf-search {
   min-width: 0;
+  width: 100%;
+  max-width: 360px;
+  justify-self: center;
   align-self: stretch;
   padding: 0 10px;
   border-radius: 24px;

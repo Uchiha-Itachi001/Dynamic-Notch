@@ -389,12 +389,10 @@ export function FocusCard({
   timer,
   expanded = true,
   volume = null,
-  onNavigate,
 }: {
   timer: FocusTimerState;
   expanded?: boolean;
   volume?: number | null;
-  onNavigate: (page: ToolPage) => void;
 }) {
   const active = timer.phase === "running" || timer.phase === "paused";
   const complete = timer.phase === "complete";
@@ -431,24 +429,8 @@ export function FocusCard({
           focusComplete={complete}
         />
       }
-      headerNav={<ToolNav page="focus" onNavigate={onNavigate} />}
     >
       <div className="notch-focus-topbar">
-        <nav className="notch-focus-nav" aria-label="Notch pages">
-          <button type="button" className="notch-focus-nav-pill" data-tooltip="Home" aria-label="Home" onClick={() => onNavigate("home")}>
-            <House size={13} />
-          </button>
-          <button type="button" className="notch-focus-nav-pill" data-tooltip="Quick capture" aria-label="Quick capture" onClick={() => onNavigate("capture")}>
-            <NotebookPen size={13} />
-          </button>
-          <button type="button" className="notch-focus-nav-pill" data-tooltip="File Hub" aria-label="File Hub" onClick={() => onNavigate("files")}>
-            <Folder size={13} />
-          </button>
-          <span className="notch-focus-nav-pill notch-focus-nav-pill--current" aria-current="page" title="Focus timer">
-            <Timer size={13} />
-          </span>
-        </nav>
-
         <div className="notch-focus-status" data-phase={timer.phase}>
           {showStatusPill && (
             <span className="notch-focus-status-pill">

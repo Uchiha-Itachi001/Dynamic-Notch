@@ -1,0 +1,163 @@
+.notch-bottom-dock {
+  --dock-gap: 7px;
+  --dock-height: 32px;
+  --dock-btn-size: 26px;
+  --dock-btn-gap: 2px;
+  --dock-pad: 2px;
+  position: absolute;
+  top: calc(100% + var(--dock-gap));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  z-index: 5;
+  pointer-events: none;
+}
+
+.notch-dock-pill,
+.notch-dock-close {
+  box-sizing: border-box;
+  pointer-events: auto;
+  background: linear-gradient(180deg, rgb(44 46 54 / 0.8) 0%, rgb(22 23 28 / 0.86) 100%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  backdrop-filter: blur(18px) saturate(160%);
+  border: 1px solid rgb(255 255 255 / 0.14);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.16);
+  animation: notch-dock-in 240ms var(--surface-spring) both;
+}
+
+.notch-dock-pill {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--dock-btn-gap);
+  height: var(--dock-height);
+  padding: var(--dock-pad);
+  border-radius: 999px;
+  color: rgb(255 255 255 / 0.62);
+}
+
+.notch-dock-indicator {
+  position: absolute;
+  top: var(--dock-pad);
+  left: var(--dock-pad);
+  width: var(--dock-btn-size);
+  height: var(--dock-btn-size);
+  border-radius: 999px;
+  pointer-events: none;
+  z-index: 0;
+  background: rgb(255 255 255 / 0.24);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.26);
+  transform: translate3d(calc(var(--dock-active-index, 0) * (var(--dock-btn-size) + var(--dock-btn-gap))), 0, 0);
+  transition: transform 320ms var(--surface-spring);
+  will-change: transform;
+  animation: notch-dock-indicator-in 160ms ease both;
+}
+
+.notch-dock-button {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--dock-btn-size);
+  height: var(--dock-btn-size);
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  transition: color 150ms ease, background-color 150ms ease, transform 120ms ease-out;
+}
+
+.notch-dock-button:hover:not([aria-current="page"]) {
+  color: rgb(255 255 255 / 0.94);
+  background: rgb(255 255 255 / 0.08);
+}
+
+.notch-dock-button[aria-current="page"] {
+  color: #ffffff;
+}
+
+.notch-dock-close {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--dock-height);
+  height: var(--dock-height);
+  padding: 0;
+  border-radius: 50%;
+  color: rgb(255 255 255 / 0.8);
+  cursor: pointer;
+  transition: color 150ms ease, background 150ms ease, border-color 150ms ease, transform 120ms ease-out;
+}
+
+.notch-dock-close:hover {
+  background: linear-gradient(180deg, rgb(64 66 76 / 0.86) 0%, rgb(36 38 46 / 0.9) 100%);
+  border-color: rgb(255 255 255 / 0.22);
+  color: #ffffff;
+}
+
+.notch-dock-button:active,
+.notch-dock-close:active {
+  transform: scale(0.91);
+  transition-duration: 80ms;
+}
+
+.notch-dock-button:focus-visible,
+.notch-dock-close:focus-visible {
+  outline: 1.5px solid rgb(255 255 255 / 0.72);
+  outline-offset: 1px;
+}
+
+.dynamic-notch-wrapper--island.dynamic-notch-wrapper--oneui .notch-bottom-dock
+  :is(.notch-dock-pill, .notch-dock-indicator, .notch-dock-button, .notch-dock-close) {
+  border-radius: 11px;
+}
+
+@keyframes notch-dock-in {
+  from {
+    opacity: 0;
+    translate: 0 -6px;
+    scale: 0.94;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+    scale: 1;
+  }
+}
+
+@keyframes notch-dock-indicator-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .notch-dock-pill,
+  .notch-dock-close {
+    animation: notch-dock-indicator-in 140ms ease both;
+  }
+  .notch-dock-indicator {
+    transition: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .notch-dock-pill,
+  .notch-dock-close {
+    background: #1a1b21;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .notch-dock-pill,
+  .notch-dock-close {
+    background: #111216;
+    border-color: rgb(255 255 255 / 0.45);
+  }
+}

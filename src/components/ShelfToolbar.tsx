@@ -1,19 +1,23 @@
 import { useEffect, useRef, type ReactNode } from "react";
-import { ClipboardList, FolderClosed, House, Inbox, NotebookPen, Search, X } from "lucide-react";
+import { ClipboardList, FolderClosed, Inbox, NotebookPen, Search, X } from "lucide-react";
 import "../styles/shelf.css";
 
-const destinations = [
-  { id: "notes", label: "Notes", icon: NotebookPen },
-  { id: "clipboard", label: "Clipboard history", icon: ClipboardList },
-  { id: "library", label: "File Hub", icon: FolderClosed },
-  { id: "pocket", label: "Pocket", icon: Inbox },
-] as const;
-export type ShelfView = typeof destinations[number]["id"];
+const viewGroups = {
+  capture: [
+    { id: "notes", label: "Notes", icon: NotebookPen },
+    { id: "clipboard", label: "Clipboard history", icon: ClipboardList },
+  ],
+  files: [
+    { id: "library", label: "File Hub", icon: FolderClosed },
+    { id: "pocket", label: "Pocket", icon: Inbox },
+  ],
+} as const;
+export type ShelfView = typeof viewGroups[keyof typeof viewGroups][number]["id"];
 
 export interface ShelfNavigation {
   view: ShelfView;
   onView: (view: ShelfView) => void;
-  onHome: () => void;
+  onHome?: () => void;
 }
 
 interface ShelfToolbarProps extends ShelfNavigation {
@@ -24,8 +28,10 @@ interface ShelfToolbarProps extends ShelfNavigation {
   children?: ReactNode;
 }
 
-export function ShelfToolbar({ view, onView, onHome, query, onSearch, placeholder, searchLabel, children }: ShelfToolbarProps) {
+export function ShelfToolbar({ view, onView, query, onSearch, placeholder, searchLabel, children }: ShelfToolbarProps) {
   const search = useRef<HTMLInputElement>(null);
+  const isCapture = view === "notes" || view === "clipboard";
+  const destinations = isCapture ? viewGroups.capture : viewGroups.files;
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
       if (!event.ctrlKey || event.altKey || event.shiftKey || event.key.toLowerCase() !== "f") return;
@@ -39,8 +45,7 @@ export function ShelfToolbar({ view, onView, onHome, query, onSearch, placeholde
   }, []);
 
   return <div className="shelf-toolbar" data-volume-gesture-ignore>
-    <nav aria-label="Notch pages" className="shelf-pages">
-      <button className="shelf-action" aria-label="Home" data-tooltip="Home" onClick={onHome}><House size={14}/></button>
+    <nav aria-label={isCapture ? "Capture views" : "File Hub views"} className="shelf-pages">
       {destinations.map(({ id, label, icon: Icon }) => (
         <button className="shelf-action" key={id} aria-label={label} data-tooltip={label} aria-pressed={id === view}
           onClick={() => onView(id)}><Icon size={14}/></button>

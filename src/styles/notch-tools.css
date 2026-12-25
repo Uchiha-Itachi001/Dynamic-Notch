@@ -129,18 +129,16 @@
 }
 
 .notch-focus-topbar {
-  display: grid;
-  grid-template-columns: auto 1fr auto;
+  display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 10px;
 }
-.notch-focus-nav,
 .notch-focus-actions {
   display: flex;
   align-items: center;
   gap: 6px;
 }
-.notch-focus-nav-pill,
 .notch-focus-icon-btn {
   display: inline-flex;
   align-items: center;
@@ -156,25 +154,12 @@
   transition: background 150ms ease, color 150ms ease, border-color 150ms ease,
     transform 150ms cubic-bezier(0.22, 1.38, 0.36, 1);
 }
-.notch-focus-nav-pill:hover,
 .notch-focus-icon-btn:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.16);
   color: #ffffff;
 }
-.notch-focus-nav-pill:active,
 .notch-focus-icon-btn:active:not(:disabled) {
   transform: scale(0.93);
-}
-.notch-focus-nav-pill--current {
-  background: rgba(255, 255, 255, 0.24);
-  border-color: rgba(255, 255, 255, 0.18);
-  color: #ffffff;
-  cursor: default;
-}
-.notch-focus-nav-pill--current:hover,
-.notch-focus-nav-pill--current:active {
-  background: rgba(255, 255, 255, 0.24);
-  transform: none;
 }
 .notch-focus-icon-btn--active {
   background: rgba(234, 138, 51, 0.22);
@@ -188,7 +173,7 @@
 
 .notch-focus-status {
   display: flex;
-  justify-content: center;
+  justify-content: flex-start;
   min-width: 0;
 }
 .notch-focus-status-pill {

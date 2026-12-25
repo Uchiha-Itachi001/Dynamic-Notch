@@ -24,6 +24,15 @@ import { useAudioLevels } from "../hooks/useAudioLevels";
 import { VocalSyncEngine } from "../services/vocalSyncEngine";
 import { IdleCompanion } from "./IdleCompanion";
 import { SharedToolShell, CalendarCard, FocusCard, FocusDialGlyph, TOOL_PAGES, type CompactTool, type ToolPage } from "./NotchTools";
+import { NotchDock } from "./NotchDock";
+import {
+  getDockItems,
+  resolveActiveDockIndex,
+  resolveDockSlideFrom,
+  resolveDockTarget,
+  shouldShowNotchDock,
+  type DockPage,
+} from "../services/notchDockModel";
 import type { ShelfView } from "./ShelfToolbar";
 import { CaptureCard } from "./CaptureCard";
 import { PrivacyBadgeStack, PrivacyExpandedCard } from "./PrivacyBadge";
@@ -740,6 +749,21 @@ export const DynamicNotch: React.FC = () => {
     setExpandedType(page === "home" ? resolveHomeCard() : page);
   };
 
+  const handleDockNavigate = (page: DockPage) => {
+    const target = resolveDockTarget(page, hasMediaSession);
+    if (target === expandedType) return;
+    const dockList = getDockItems(hasMediaSession);
+    const slideFrom = resolveDockSlideFrom(expandedType, target, dockList);
+    if (target !== "capture" && target !== "files") setShelfView("notes");
+    setPageSlide(slideFrom ? { from: slideFrom } : null);
+    setCompactPage(target === "calendar" || target === "focus" || target === "capture" || target === "files" ? target : "home");
+    focusTimer.dismissCompletion();
+    clearSurfaceTimers();
+    setIsHoverExpanded(false);
+    if (target === "media" || target === "settings") previousHomeCard.current = target;
+    setExpandedType(target);
+  };
+
   const showShelf = (view: ShelfView) => {
     setShelfView(view);
     navigatePage(view === "notes" || view === "clipboard" ? "capture" : "files");
@@ -1154,7 +1178,15 @@ export const DynamicNotch: React.FC = () => {
       canSeek={liveMedia?.can_seek !== false} trackKey={mediaSyncKey} vocalSync={vocalSync}
       audioEnabled={audioEnabled} onSeek={seekTrack} onRetry={lyricsState.retry} />
   );
-  const geometryKey = `${appearance.position}-${appearance.size}-${appearance.corners}-${titleWidth}-${fullscreen}-${!!musicMenu}-${!!compactLyric}`;
+  const showDock = shouldShowNotchDock({
+    expanded: expandedType !== null,
+    fullscreen,
+    styleIdle: stylePhase === "idle",
+    peekActive: isPeekActive,
+  });
+  const dockItems = getDockItems(hasMediaSession);
+  const activeDockIndex = resolveActiveDockIndex(expandedType, dockItems);
+  const geometryKey = `${appearance.position}-${appearance.size}-${appearance.corners}-${titleWidth}-${fullscreen}-${!!musicMenu}-${!!compactLyric}-${showDock}-${dockItems.length}`;
   useNotchRegion(wrapperRef, `${surfaceKey}-${displayStyle}-${islandTheme}-${volumeFeedbackVisible}-${stylePhase}-${showDetachedBluetooth}-${showPrivacyPill}-${privacyCount}-${detachedFocusSlot.visible}-${detachedFocusSlot.side}-${lyricsVisible}-${geometryKey}`);
 
   return (
@@ -1342,7 +1374,6 @@ export const DynamicNotch: React.FC = () => {
             timer={focusTimer}
             expanded={toolExpanded}
             volume={!toolExpanded && volumeFeedbackVisible ? inlineVolumePct : null}
-            onNavigate={navigatePage}
           />
         )}
         {sharedTool === "capture" && (
@@ -1665,6 +1696,15 @@ export const DynamicNotch: React.FC = () => {
                 </div>
               )}
             </div>)}
+        {showDock && (
+          <NotchDock
+            items={dockItems}
+            activeIndex={activeDockIndex}
+            onSelect={handleDockNavigate}
+            onClose={handleCollapse}
+            onMouseEnter={() => scheduleHoverExpand(expandedType ?? undefined)}
+          />
+        )}
       </div>
     </>
   );
