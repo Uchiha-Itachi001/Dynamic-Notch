@@ -31,6 +31,117 @@
 .notch-continuous .dynamic-notch[data-notch-surface] {
   background: rgb(0 0 0 / var(--notch-alpha)) !important;
 }
+.notch-continuous[data-surface="glass"] {
+  --glass-top: rgb(44 46 54 / calc(0.8 * var(--notch-alpha)));
+  --glass-bottom: rgb(22 23 28 / calc(0.86 * var(--notch-alpha)));
+  --glass-fill: linear-gradient(180deg, var(--glass-top) 0%, var(--glass-bottom) 100%);
+  --glass-border: rgb(255 255 255 / 0.14);
+  --glass-rim: inset 0 1px 0 rgb(255 255 255 / 0.16);
+}
+.notch-continuous[data-surface="glass"] .dynamic-notch[data-notch-surface] {
+  background: var(--glass-fill) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  backdrop-filter: blur(18px) saturate(160%);
+  box-shadow: inset 1px 0 0 var(--glass-border), inset -1px 0 0 var(--glass-border), inset 0 -1px 0 var(--glass-border) !important;
+}
+.notch-continuous[data-surface="glass"].dynamic-notch-wrapper--island .dynamic-notch[data-notch-surface] {
+  box-shadow: inset 0 0 0 1px var(--glass-border), var(--glass-rim) !important;
+}
+.notch-continuous[data-surface="glass"] .notch-ear {
+  opacity: calc(0.8 * var(--notch-alpha));
+  overflow: clip;
+}
+.notch-continuous[data-surface="glass"] .notch-ear::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 112.5 100' preserveAspectRatio='none'%3E%3Cpath fill='%232c2e36' d='M0 0 A100 100 0 0 1 100 100 H112.5 V0 Z'/%3E%3C/svg%3E");
+}
+.notch-continuous[data-surface="liquid"] {
+  --liquid-tint: rgb(14 17 24 / calc(0.62 * var(--notch-alpha)));
+  --liquid-sheen:
+    radial-gradient(ellipse 84% 108% at 14% 0%, rgb(255 255 255 / 0.12) 0%, transparent 60%),
+    radial-gradient(ellipse 72% 96% at 88% 100%, rgb(255 255 255 / 0.07) 0%, transparent 60%);
+  --liquid-rim: linear-gradient(
+    160deg,
+    rgb(255 255 255 / 0.44) 0%,
+    rgb(255 255 255 / 0.08) 26%,
+    rgb(255 255 255 / 0.04) 60%,
+    rgb(255 255 255 / 0.28) 100%
+  );
+}
+.notch-continuous[data-surface="liquid"] .dynamic-notch[data-notch-surface] {
+  background: var(--liquid-tint) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(180%) brightness(0.88);
+  backdrop-filter: blur(18px) saturate(180%) brightness(0.88);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.12),
+    inset 0 -1px 0 rgb(255 255 255 / 0.07),
+    inset 0 0 20px rgb(255 255 255 / 0.03) !important;
+}
+.notch-continuous[data-surface="liquid"] .dynamic-notch[data-notch-surface]::before,
+.notch-continuous[data-surface="liquid"] .dynamic-notch[data-notch-surface]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 1;
+}
+.notch-continuous[data-surface="liquid"] .dynamic-notch[data-notch-surface]::before {
+  background: var(--liquid-sheen);
+  mix-blend-mode: screen;
+}
+.notch-continuous[data-surface="liquid"] .dynamic-notch[data-notch-surface]::after {
+  box-sizing: border-box;
+  padding: 1px;
+  background: var(--liquid-rim);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+.notch-continuous[data-surface="liquid"]:not(.dynamic-notch-wrapper--island) .dynamic-notch[data-notch-surface]::after {
+  clip-path: inset(var(--surface-ear) 0 0);
+}
+.notch-continuous[data-surface="liquid"] .notch-ear {
+  opacity: calc(0.62 * var(--notch-alpha));
+  overflow: clip;
+}
+.notch-continuous[data-surface="liquid"] .notch-ear::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 112.5 100' preserveAspectRatio='none'%3E%3Cpath fill='%230e1118' d='M0 0 A100 100 0 0 1 100 100 H112.5 V0 Z'/%3E%3C/svg%3E");
+}
+@media (prefers-reduced-transparency: reduce) {
+  .notch-continuous[data-surface="glass"] .dynamic-notch[data-notch-surface] {
+    background: #1a1b21 !important;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .notch-continuous[data-surface="glass"] .notch-ear { opacity: 1; }
+  .notch-continuous[data-surface="glass"] .notch-ear::before {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 112.5 100' preserveAspectRatio='none'%3E%3Cpath fill='%231a1b21' d='M0 0 A100 100 0 0 1 100 100 H112.5 V0 Z'/%3E%3C/svg%3E");
+  }
+  .notch-continuous[data-surface="liquid"] .dynamic-notch[data-notch-surface] {
+    background: #14161c !important;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .notch-continuous[data-surface="liquid"] .dynamic-notch[data-notch-surface]::before {
+    display: none;
+  }
+  .notch-continuous[data-surface="liquid"] .notch-ear { opacity: 1; }
+  .notch-continuous[data-surface="liquid"] .notch-ear::before {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 112.5 100' preserveAspectRatio='none'%3E%3Cpath fill='%2314161c' d='M0 0 A100 100 0 0 1 100 100 H112.5 V0 Z'/%3E%3C/svg%3E");
+  }
+}
+@media (prefers-contrast: more) {
+  .notch-continuous[data-surface="glass"] .dynamic-notch[data-notch-surface],
+  .notch-continuous[data-surface="liquid"] .dynamic-notch[data-notch-surface] {
+    background: #111216 !important;
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.45) !important;
+  }
+  .notch-continuous[data-surface="liquid"] .dynamic-notch[data-notch-surface]::before,
+  .notch-continuous[data-surface="liquid"] .dynamic-notch[data-notch-surface]::after {
+    display: none;
+  }
+}
 .notch-continuous .notch-ear,
 .notch-continuous .notch-bg-cover[data-visible="true"] {
   opacity: var(--notch-alpha);

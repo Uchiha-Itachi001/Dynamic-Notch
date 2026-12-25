@@ -474,23 +474,27 @@ export const DynamicNotch: React.FC = () => {
     };
   }, []);
 
-  // Sync settings when modified from the dedicated Settings window
+  // Sync settings when modified from the dedicated Settings window.
+  // Keep latest parsers/setters in a ref so Vite HMR never leaves a stale listener closure.
+  const onSettingUpdateRef = useRef<(key: string, value: unknown) => void>(() => {});
+  onSettingUpdateRef.current = (key, value) => {
+    if (key === "appearance") setAppearance(parseAppearance(value));
+    if (key === "companionDelay") {
+      const delay = parseCompanionDelay(value);
+      if (delay !== undefined && typeof value === "number") setCompanionDelay(delay);
+    }
+    if (key === "expandOnHover" && typeof value === "boolean") setExpandOnHover(value);
+    if (key === "peekKey" && (value === "Shift" || value === "Control")) setPeekKey(value);
+    if (key === "mediaBgMode" && (value === "cover" || value === "tint" || value === "plain")) setMediaBgMode(value);
+    if (key === "displayStyle" && (value === "notch" || value === "island")) transitionToStyle(value);
+    if (key === "islandTheme" && (value === "ios" || value === "oneui")) setIslandTheme(value);
+  };
   useEffect(() => {
     let disposed = false;
     let unlistenSettings: (() => void) | null = null;
     listen<{ key: string; value: unknown }>("notch-settings-updated", (event) => {
       if (disposed) return;
-      const { key, value } = event.payload;
-      if (key === "appearance") setAppearance(parseAppearance(value));
-      if (key === "companionDelay") {
-        const delay = parseCompanionDelay(value);
-        if (delay !== undefined && typeof value === "number") setCompanionDelay(delay);
-      }
-      if (key === "expandOnHover" && typeof value === "boolean") setExpandOnHover(value);
-      if (key === "peekKey" && (value === "Shift" || value === "Control")) setPeekKey(value);
-      if (key === "mediaBgMode" && (value === "cover" || value === "tint" || value === "plain")) setMediaBgMode(value);
-      if (key === "displayStyle" && (value === "notch" || value === "island")) transitionToStyle(value);
-      if (key === "islandTheme" && (value === "ios" || value === "oneui")) setIslandTheme(value);
+      onSettingUpdateRef.current(event.payload.key, event.payload.value);
     }).then((un) => {
       if (disposed) un(); else unlistenSettings = un;
     }).catch(console.error);
@@ -1213,6 +1217,8 @@ export const DynamicNotch: React.FC = () => {
         data-immersive={fullscreen}
         data-music-menu={!!musicMenu}
         data-translucent={appearance.opacity < 100}
+        data-surface={appearance.surface ?? "classic"}
+        data-dock-surface={appearance.dockSurface ?? "classic"}
         inert={stylePhase !== "idle"}
         className={`dynamic-notch-wrapper notch-continuous ${displayStyle === "island" ? "dynamic-notch-wrapper--island" : ""} ${displayStyle === "island" && islandTheme === "oneui" ? "dynamic-notch-wrapper--oneui" : ""} ${isPeekActive ? "dynamic-notch-wrapper--peek-through" : ""} ${isNotchHovered ? "dynamic-notch-wrapper--hovered" : ""} ${isTextDragOver ? "dynamic-notch-wrapper--drop-target" : ""}`}
         onMouseEnter={() => {

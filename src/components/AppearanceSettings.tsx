@@ -82,7 +82,7 @@ export function AppearanceSettings({ displayStyle, islandTheme, onStyle, onTheme
         }}><RotateCcw size={13} />Reset appearance</button>
       </div>
 
-      <div className="appearance-preview" style={appearanceStyle(appearance)} data-shape={shape}>
+      <div className="appearance-preview" style={appearanceStyle(appearance)} data-shape={shape} data-surface={appearance.surface}>
         <div className="appearance-sample" data-media={mediaPreview} aria-hidden="true">
           {mediaPreview ? (
             <><span className="appearance-art" />Afterglow
@@ -110,6 +110,12 @@ export function AppearanceSettings({ displayStyle, islandTheme, onStyle, onTheme
         <Choices label="Screen position" selected={appearance.position}
           options={POSITIONS.map(value => [value, value[0].toUpperCase() + value.slice(1)] as const)}
           onSelect={position => apply({ ...appearance, position })} />
+        <Choices label="Notch surface" selected={appearance.surface}
+          options={[["classic", "Classic"], ["glass", "Frosted"], ["liquid", "Liquid"]]}
+          onSelect={surface => apply({ ...appearance, surface })} />
+        <Choices label="Bottom dock" selected={appearance.dockSurface}
+          options={[["classic", "Classic"], ["glass", "Frosted"], ["liquid", "Liquid"]]}
+          onSelect={dockSurface => apply({ ...appearance, dockSurface })} />
       </div>
       <div className="settings-card">
         {sliders.map(key => {
