@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { BatteryCharging, Palette, RotateCcw } from "lucide-react";
 import {
   APPEARANCE_KEY, APPEARANCE_RANGES, DEFAULT_APPEARANCE, POSITIONS, appearanceStyle,
   readAppearance, type Appearance,
 } from "../services/appearance";
+import { buildLiquidLensDataUrl } from "../services/liquidGlassLens";
 import { notchStorage } from "../services/notchStorage";
 import { tauriBridge } from "../services/tauriBridge";
 import "../styles/appearance.css";
@@ -40,6 +41,7 @@ const sliders = Object.keys(APPEARANCE_RANGES) as Array<keyof typeof APPEARANCE_
 export function AppearanceSettings({ displayStyle, islandTheme, onStyle, onTheme }: Props) {
   const [appearance, setAppearance] = useState(() => readAppearance());
   const [mediaPreview, setMediaPreview] = useState(true);
+  const lensMap = useMemo(() => buildLiquidLensDataUrl(148, 34, 17, 12), []);
   const pending = useRef<Appearance | null>(null);
   const saveTimer = useRef<number>(undefined);
   const shape = displayStyle === "notch" ? "notch" : islandTheme;
@@ -83,6 +85,23 @@ export function AppearanceSettings({ displayStyle, islandTheme, onStyle, onTheme
       </div>
 
       <div className="appearance-preview" style={appearanceStyle(appearance)} data-shape={shape} data-surface={appearance.surface}>
+        {appearance.surface === "liquid" && lensMap && (
+          <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden="true">
+            <defs>
+              <filter id="notch-liquid-lens" x="0%" y="0%" width="100%" height="100%" colorInterpolationFilters="sRGB">
+                <feImage href={lensMap} x="0" y="0" width="100%" height="100%" preserveAspectRatio="none" result="map" />
+                <feDisplacementMap in="SourceGraphic" in2="map" scale="18" xChannelSelector="R" yChannelSelector="G" result="dispR" />
+                <feDisplacementMap in="SourceGraphic" in2="map" scale="20" xChannelSelector="R" yChannelSelector="G" result="dispG" />
+                <feDisplacementMap in="SourceGraphic" in2="map" scale="22" xChannelSelector="R" yChannelSelector="G" result="dispB" />
+                <feColorMatrix in="dispR" type="matrix" values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0" result="r" />
+                <feColorMatrix in="dispG" type="matrix" values="0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0" result="g" />
+                <feColorMatrix in="dispB" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0" result="b" />
+                <feBlend in="r" in2="g" mode="screen" result="rg" />
+                <feBlend in="rg" in2="b" mode="screen" />
+              </filter>
+            </defs>
+          </svg>
+        )}
         <div className="appearance-sample" data-media={mediaPreview} aria-hidden="true">
           {mediaPreview ? (
             <><span className="appearance-art" />Afterglow
