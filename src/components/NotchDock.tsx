@@ -1,14 +1,14 @@
 import type { CSSProperties, MouseEvent } from "react";
-import { CalendarDays, FolderClosed, House, LayoutDashboard, NotebookPen, Timer, X } from "lucide-react";
+import { CalendarDays, ClipboardList, FolderClosed, LayoutDashboard, Music, Timer, X } from "lucide-react";
 import type { DockItem, DockPage } from "../services/notchDockModel";
 import "../styles/notch-dock.css";
 
-const DOCK_ICONS: Record<DockPage, typeof House> = {
-  home: House,
+const DOCK_ICONS: Record<DockPage, typeof Music> = {
+  media: Music,
   settings: LayoutDashboard,
   calendar: CalendarDays,
   focus: Timer,
-  capture: NotebookPen,
+  clipboard: ClipboardList,
   files: FolderClosed,
 };
 

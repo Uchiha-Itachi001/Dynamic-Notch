@@ -1,4 +1,4 @@
-export type DockPage = "home" | "settings" | "calendar" | "focus" | "capture" | "files";
+export type DockPage = "media" | "settings" | "calendar" | "focus" | "clipboard" | "files";
 export type DockExpandedCard = "media" | "settings" | "calendar" | "bluetooth" | "privacy" | "focus" | "capture" | "files";
 
 export interface DockItem {
@@ -6,21 +6,17 @@ export interface DockItem {
   label: string;
 }
 
-const WITH_MEDIA_ITEMS: readonly DockItem[] = [
-  { id: "home", label: "Home" },
+const NO_MEDIA_ITEMS: readonly DockItem[] = [
   { id: "settings", label: "Dashboard" },
   { id: "calendar", label: "Calendar" },
   { id: "focus", label: "Focus timer" },
-  { id: "capture", label: "Quick capture" },
+  { id: "clipboard", label: "Clipboard" },
   { id: "files", label: "File Hub" },
 ];
 
-const NO_MEDIA_ITEMS: readonly DockItem[] = [
-  { id: "home", label: "Home" },
-  { id: "calendar", label: "Calendar" },
-  { id: "focus", label: "Focus timer" },
-  { id: "capture", label: "Quick capture" },
-  { id: "files", label: "File Hub" },
+const WITH_MEDIA_ITEMS: readonly DockItem[] = [
+  { id: "media", label: "Music" },
+  ...NO_MEDIA_ITEMS,
 ];
 
 export function getDockItems(hasMediaSession: boolean): readonly DockItem[] {
@@ -28,7 +24,8 @@ export function getDockItems(hasMediaSession: boolean): readonly DockItem[] {
 }
 
 export function resolveDockTarget(page: DockPage, hasMediaSession: boolean): DockExpandedCard {
-  if (page === "home") return hasMediaSession ? "media" : "settings";
+  if (page === "media") return hasMediaSession ? "media" : "settings";
+  if (page === "clipboard") return "capture";
   return page;
 }
 
@@ -37,12 +34,8 @@ export function resolveActiveDockIndex(
   items: readonly DockItem[],
 ): number {
   if (!expandedType || expandedType === "bluetooth" || expandedType === "privacy") return -1;
-  if (expandedType === "media") return items.findIndex((item) => item.id === "home");
-  if (expandedType === "settings") {
-    const dashboardIndex = items.findIndex((item) => item.id === "settings");
-    return dashboardIndex >= 0 ? dashboardIndex : items.findIndex((item) => item.id === "home");
-  }
-  return items.findIndex((item) => item.id === expandedType);
+  const dockId: DockPage = expandedType === "capture" ? "clipboard" : expandedType;
+  return items.findIndex((item) => item.id === dockId);
 }
 
 export function resolveDockSlideFrom(

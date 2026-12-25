@@ -751,10 +751,19 @@ export const DynamicNotch: React.FC = () => {
 
   const handleDockNavigate = (page: DockPage) => {
     const target = resolveDockTarget(page, hasMediaSession);
-    if (target === expandedType) return;
+    if (page === "clipboard") {
+      if (expandedType === "capture" && shelfView === "clipboard") return;
+      setShelfView("clipboard");
+    } else if (page === "files") {
+      if (expandedType === "files" && shelfView === "library") return;
+      setShelfView("library");
+    } else if (target === expandedType) {
+      return;
+    } else {
+      setShelfView("notes");
+    }
     const dockList = getDockItems(hasMediaSession);
     const slideFrom = resolveDockSlideFrom(expandedType, target, dockList);
-    if (target !== "capture" && target !== "files") setShelfView("notes");
     setPageSlide(slideFrom ? { from: slideFrom } : null);
     setCompactPage(target === "calendar" || target === "focus" || target === "capture" || target === "files" ? target : "home");
     focusTimer.dismissCompletion();
