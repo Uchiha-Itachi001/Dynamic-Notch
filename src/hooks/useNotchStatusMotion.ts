@@ -6,12 +6,10 @@ type Part = typeof parts[number];
 type Bounds = { x: number; y: number; width: number; height: number };
 type StatusMotion = { copies: Map<Part, HTMLElement>; finish: () => void };
 
-function isIdlePanel(key: string) {
-  return key === "compact" || key === "split-idle";
-}
-
-export function isNotchStatusTransition(from: string, to: string) {
-  return (to === "settings" && isIdlePanel(from)) || (from === "settings" && isIdlePanel(to));
+// Dashboard now renders a dot-matrix SVG clock and segmented battery bar, so
+// cross-fade cleanly instead of FLIP-scaling compact plain text into SVG glyphs.
+export function isNotchStatusTransition(_from: string, _to: string) {
+  return false;
 }
 
 // Ignore the panel's reveal offset. The copy is anchored to the same center

@@ -180,6 +180,7 @@
   position: absolute;
   bottom: 6px;
   left: 50%;
+  max-width: calc(100% - 8px);
   transform: translate(-50%, 5px);
   opacity: 0;
   pointer-events: none;

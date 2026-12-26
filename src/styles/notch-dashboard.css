@@ -1,15 +1,15 @@
 .notch-dashboard {
-  --nd-panel: #141416;
-  --nd-border: rgba(255, 255, 255, 0.075);
-  --nd-rule: rgba(255, 255, 255, 0.11);
+  --nd-panel: rgba(255, 255, 255, 0.045);
+  --nd-border: rgba(255, 255, 255, 0.06);
+  --nd-rule: rgba(255, 255, 255, 0.09);
   --nd-ink: #ffffff;
   --nd-muted: #9a9aa2;
   --nd-dim: #686870;
-  --nd-off: rgba(255, 255, 255, 0.085);
+  --nd-off: rgba(255, 255, 255, 0.065);
   --nd-red: #ff2f2f;
   --nd-warn: #f59e0b;
-  --nd-ctrl: #1b1b1e;
-  --nd-ctrl-hover: #2e2e33;
+  --nd-ctrl: rgba(255, 255, 255, 0.065);
+  --nd-ctrl-hover: rgba(255, 255, 255, 0.13);
   --nd-mono: "Cascadia Mono", "SF Mono", "Consolas", ui-monospace, monospace;
   display: flex;
   flex-direction: column;
@@ -145,6 +145,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-width: 0;
   font-size: 9.5px;
   font-weight: 600;
   letter-spacing: 0.1em;
@@ -355,6 +356,9 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 9px;
   font-weight: 700;
   letter-spacing: 0.08em;
@@ -483,6 +487,10 @@
 
 .nd-matrix-meta {
   align-self: flex-end;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 8px;
   font-weight: 600;
   letter-spacing: 0.1em;

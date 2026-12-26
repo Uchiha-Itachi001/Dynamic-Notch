@@ -2,7 +2,7 @@ import { notchStorage } from "../services/notchStorage.ts";
 import { APPEARANCE_KEY, appearanceStyle, parseAppearance, readAppearance } from "../services/appearance";
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { ArrowUpRight, Volume2, VolumeX } from "lucide-react";
+import { Check, Coffee, Pause, Timer, ArrowUpRight, Volume2, VolumeX } from "lucide-react";
 import { usePowerStatus, useSystemMetrics } from "../hooks/useSystemMetrics";
 import { getMediaPlaybackPosition, useMediaProgress, useMediaSession } from "../hooks/useMediaSession";
 import { useLyrics } from "../hooks/useLyrics";
@@ -23,7 +23,7 @@ import { useNotchRegion } from "../hooks/useNotchRegion";
 import { useAudioLevels } from "../hooks/useAudioLevels";
 import { VocalSyncEngine } from "../services/vocalSyncEngine";
 import { IdleCompanion } from "./IdleCompanion";
-import { SharedToolShell, CalendarCard, FocusCard, FocusDialGlyph, TOOL_PAGES, type CompactTool, type ToolPage } from "./NotchTools";
+import { SharedToolShell, CalendarCard, FocusCard, TOOL_PAGES, type CompactTool, type ToolPage } from "./NotchTools";
 import { NotchDock } from "./NotchDock";
 import {
   getDockItems,
@@ -1640,25 +1640,62 @@ export const DynamicNotch: React.FC = () => {
             <PrivacyBadgeStack privacy={privacy} micMuted={osd.isMicMuted} size="pill" />
           </button>
         )}
-        {detachedFocusSlot.visible && (
-          <button
-            type="button"
-            data-notch-surface
-            className={`dynamic-notch notch-split-secondary--focus ${detachedFocusSlot.side === "right" ? "notch-split-secondary--focus-right" : ""}`}
-            data-phase={focusTimer.phase}
-            onClick={() => openCompactTool("focus")}
-            onMouseEnter={() => scheduleHoverExpand("focus")}
-            aria-label="Open focus timer"
-          >
-            <span className="notch-ear notch-ear--left" /><span className="notch-ear notch-ear--right" />
-            <FocusDialGlyph
-              progress={focusTimer.progress}
-              active={focusTimer.phase === "running" || focusTimer.phase === "paused"}
-              complete={focusTimer.phase === "complete"}
-              size={22}
-            />
-          </button>
-        )}
+        {detachedFocusSlot.visible && (() => {
+          const isComplete = focusTimer.phase === "complete";
+          const isPaused = focusTimer.phase === "paused";
+          const elapsed = isComplete ? 1 : Math.min(1, Math.max(0, 1 - focusTimer.progress));
+          const ringOffset = 100 * (1 - elapsed);
+          return (
+            <button
+              type="button"
+              data-notch-surface
+              className={`dynamic-notch notch-split-secondary--focus ${detachedFocusSlot.side === "right" ? "notch-split-secondary--focus-right" : ""}`}
+              data-phase={focusTimer.phase}
+              data-break={focusTimer.breakMinutes ? "true" : undefined}
+              data-tooltip={
+                isComplete
+                  ? (focusTimer.breakMinutes ? "Break over" : "Focus complete")
+                  : `${focusTimer.breakMinutes ? "Break" : isPaused ? "Paused" : "Focus"} ${formatTime(focusTimer.remaining)}`
+              }
+              onClick={() => openCompactTool("focus")}
+              onMouseEnter={() => scheduleHoverExpand("focus")}
+              aria-label={
+                isComplete
+                  ? "Focus complete, open focus timer"
+                  : `${focusTimer.breakMinutes ? "Break" : isPaused ? "Focus paused" : "Focus"} ${formatTime(focusTimer.remaining)} remaining`
+              }
+            >
+              <span className="notch-ear notch-ear--left" /><span className="notch-ear notch-ear--right" />
+              <span className="notch-focus-pill-ring" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="21" height="21">
+                  <circle cx="12" cy="12" r="9.5" fill="none" stroke="rgba(255, 255, 255, 0.16)" strokeWidth="2" />
+                  <circle
+                    cx="12"
+                    cy="12"
+                    r="9.5"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    pathLength="100"
+                    strokeDasharray="100"
+                    strokeDashoffset={ringOffset}
+                    transform="rotate(-90 12 12)"
+                  />
+                </svg>
+                {isPaused ? (
+                  <Pause size={9} fill="currentColor" strokeWidth={0} />
+                ) : isComplete ? (
+                  <Check size={10} strokeWidth={2.7} />
+                ) : focusTimer.breakMinutes ? (
+                  <Coffee size={9.5} strokeWidth={2.4} />
+                ) : (
+                  <Timer size={9.5} strokeWidth={2.4} />
+                )}
+              </span>
+            </button>
+          );
+        })()}
         {showMultiSplit && (<div data-notch-surface className="dynamic-notch notch-split-secondary" onClick={handleSecondaryPillClick}
               onMouseEnter={() => scheduleHoverExpand(splitViewMode === "media_main" ? "bluetooth" : "media")}
               style={{

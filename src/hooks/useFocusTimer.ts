@@ -20,11 +20,8 @@ export function normalizeFocusMinutes(value: unknown): number | null {
 export type FocusPhase = "idle" | "running" | "paused" | "complete";
 
 export function formatFocusRulerLabel(tick: number): string {
-  // Show cyclic 120-min wrap labels to the left of 0 so idle dials keep symmetrical markings.
-  if (tick < 0) {
-    const wrapped = ((tick % 125) + 125) % 125;
-    return String(wrapped);
-  }
+  // Keep ghost ticks beyond the selectable range unlabeled so end-stops stay clean.
+  if (tick < 0 || tick > MAX_FOCUS_MINUTES) return "";
   const totalSec = Math.round(tick * 60);
   if (totalSec % 60 === 0) return String(totalSec / 60);
   const mins = Math.floor(totalSec / 60);
@@ -48,10 +45,9 @@ export type FocusRulerScale = {
 
 export function resolveFocusRulerScale(totalMinutes: number, active: boolean): FocusRulerScale {
   if (!active) {
-    return { minMinute: -20, maxMinute: MAX_FOCUS_MINUTES, minutePx: 8, subdivisions: 1, labelSeconds: 300 };
+    return { minMinute: -28, maxMinute: MAX_FOCUS_MINUTES + 28, minutePx: 8, subdivisions: 1, labelSeconds: 300 };
   }
   const maxMinute = Math.min(MAX_FOCUS_MINUTES, Math.max(MIN_FOCUS_MINUTES, Math.round(totalMinutes)));
-  // Zoom to 1-second ticks (6px/s) bounded strictly to [0..maxMinute] so ticks visibly advance each second.
   return { minMinute: 0, maxMinute, minutePx: 360, subdivisions: 60, labelSeconds: 10 };
 }
 

@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef } from "react";
+import { computeTooltipPlacement, resolveTooltipBounds } from "../services/tooltipLayout";
 import "../styles/app-tooltip.css";
 
 function anchorFor(node: EventTarget | null) {
@@ -43,13 +44,26 @@ export function AppTooltip() {
       }
 
       if (tooltip.textContent !== text) tooltip.textContent = text;
-      const { left, top, bottom, width } = anchor.getBoundingClientRect();
-      const { offsetWidth, offsetHeight } = tooltip;
-      const margin = 8;
-      const above = top - offsetHeight - margin;
-      const y = above >= margin ? above : bottom + margin;
-      tooltip.style.left = `${Math.max(margin, Math.min(left + (width - offsetWidth) / 2, window.innerWidth - offsetWidth - margin))}px`;
-      tooltip.style.top = `${Math.max(margin, Math.min(y, window.innerHeight - offsetHeight - margin))}px`;
+      const anchorRect = anchor.getBoundingClientRect();
+      const containingSurface = anchor.closest("[data-notch-surface]")?.getBoundingClientRect() ?? null;
+      const mainSurface = document.querySelector(".dynamic-notch.notch-surface[data-notch-surface]")?.getBoundingClientRect() ?? null;
+      const bounds = resolveTooltipBounds(containingSurface, mainSurface, {
+        width: window.innerWidth,
+        height: window.innerHeight,
+      });
+
+      // Reset position before measuring so a stale right-edge offset never shrinks max-content width.
+      tooltip.style.left = "0px";
+      tooltip.style.top = "0px";
+      tooltip.style.maxWidth = `${Math.max(80, Math.min(280, bounds.right - bounds.left))}px`;
+      const tipRect = tooltip.getBoundingClientRect();
+      const { left, top } = computeTooltipPlacement(
+        anchorRect,
+        { width: tipRect.width, height: tipRect.height },
+        bounds,
+      );
+      tooltip.style.left = `${left}px`;
+      tooltip.style.top = `${top}px`;
     }
 
     function schedule() {
