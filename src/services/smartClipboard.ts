@@ -19,6 +19,12 @@ export interface ClipSnapshot {
   warning?: string;
 }
 
+export function clipboardImageBlob(data: ArrayBuffer | number[]): Blob {
+  // Tauri's postMessage fallback sends a JSON array, which Blob would turn into text.
+  const bytes = Array.isArray(data) ? new Uint8Array(data) : data;
+  return new Blob([bytes], { type: "image/png" });
+}
+
 export function fromSnapshot(snapshot: ClipSnapshot, rich: boolean, id: string, copiedAt: number): Clip | null {
   const { text, imageKey, paths, screenshot } = snapshot;
   if (imageKey) return rich ? { id, text: text ?? "Image", imageKey, screenshot, copiedAt } : null;

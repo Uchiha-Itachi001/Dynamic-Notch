@@ -4,7 +4,7 @@ import { ArrowLeft, Check, ChevronLeft, ChevronRight, ClipboardList, Images, Pau
 import type { QuickCaptureState } from "../hooks/useQuickCapture";
 import type { ClipboardHistory } from "../hooks/useClipboardHistory";
 import "../styles/clip-gallery.css";
-import { clipFilters, clipType, filterClips, linkInfo, parseColor, timeAgo, type Clip, type ClipFilter } from "../services/smartClipboard";
+import { clipboardImageBlob, clipFilters, clipType, filterClips, linkInfo, parseColor, timeAgo, type Clip, type ClipFilter } from "../services/smartClipboard";
 
 const icons = { Files: File, Colors: Palette, Screenshots: Scan, Text: Type, Code: Code2, Links: Globe, Images: Image, Recent: Copy, Pinned: Pin };
 
@@ -21,9 +21,9 @@ function ClipImage({ imageKey, detail = false }: { imageKey: string; detail?: bo
     let disposed = false;
     let url = "";
     const load = () => {
-      void invoke<ArrayBuffer>("clipboard_image", { key: imageKey, thumbnail: !detail }).then(data => {
+      void invoke<ArrayBuffer | number[]>("clipboard_image", { key: imageKey, thumbnail: !detail }).then(data => {
         if (disposed) return;
-        url = URL.createObjectURL(new Blob([data], { type: "image/png" }));
+        url = URL.createObjectURL(clipboardImageBlob(data));
         setSrc(url);
       }).catch(() => { if (!disposed) setSrc("missing"); });
     };
@@ -39,8 +39,8 @@ function ClipImage({ imageKey, detail = false }: { imageKey: string; detail?: bo
     if (ref.current) observer.observe(ref.current);
     return () => { disposed = true; observer.disconnect(); if (url) URL.revokeObjectURL(url); };
   }, [imageKey, detail]);
-  return <span className="clip-image" ref={ref}>{src === "missing" ? "Image missing" :
-    src ? <img src={src} alt="" draggable={false} /> : <Image size={20} />}</span>;
+  return <span className="clip-image" ref={ref}>{src === "missing" ? "Image unavailable" :
+    src ? <img src={src} alt="" draggable={false} onError={() => setSrc("missing")} /> : <Image size={20} />}</span>;
 }
 
 function Visual({ item, detail = false }: { item: Clip; detail?: boolean }) {
