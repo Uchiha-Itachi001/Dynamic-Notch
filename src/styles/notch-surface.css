@@ -241,22 +241,14 @@
   backdrop-filter: blur(18px);
   box-shadow: inset 0 0 0 1px var(--glass-line), 0 8px 24px #0006;
 }
-.notch-continuous:is([data-surface="glass"], [data-surface="liquid"]) .notch-dashboard-dial {
-  background: radial-gradient(circle, rgb(255 255 255 / 0.06) 0%, transparent 69%);
+.notch-continuous:is([data-surface="glass"], [data-surface="liquid"]) .nd-tile {
+  background-color: var(--glass-well);
+  box-shadow: inset 0 0 0 1px var(--glass-line);
 }
-.notch-continuous:is([data-surface="glass"], [data-surface="liquid"]) .notch-dashboard-ring-track {
-  stroke: color-mix(in srgb, var(--metric-color) 22%, rgb(255 255 255 / 0.08));
+.notch-continuous:is([data-surface="glass"], [data-surface="liquid"]) .nd-actions :is(.nd-hover-btn, .nd-icon-btn):not([aria-pressed="true"]):not(:hover) {
+  background: var(--glass-ctrl);
 }
-.notch-continuous:is([data-surface="glass"], [data-surface="liquid"]) .notch-dashboard-connection {
-  background: rgb(255 255 255 / 0.07);
-}
-.notch-continuous:is([data-surface="glass"], [data-surface="liquid"]) .notch-dashboard-connection[data-connection="wifi"] {
-  background: rgb(30 90 66 / 0.34);
-}
-.notch-continuous:is([data-surface="glass"], [data-surface="liquid"]) .notch-dashboard-connection[data-connection="offline"] {
-  background: rgb(110 38 48 / 0.36);
-}
-.notch-continuous:is([data-surface="glass"], [data-surface="liquid"]) .notch-dashboard-actions button:hover {
+.notch-continuous:is([data-surface="glass"], [data-surface="liquid"]) .nd-actions :is(.nd-hover-btn, .nd-icon-btn):not([aria-pressed="true"]):hover:not(.nd-exit-btn) {
   background: var(--glass-ctrl-hover);
 }
 .notch-continuous:is([data-surface="glass"], [data-surface="liquid"]) :is(.productivity-input, .agenda select) {
@@ -446,9 +438,14 @@
   --surface-pad-y: 10px;
 }
 
+.notch-continuous:has(.dynamic-notch--dashboard) {
+  --edge: min(50vw, calc(358px * var(--notch-scale)));
+}
 .notch-continuous .notch-surface.dynamic-notch--dashboard {
-  --surface-width: 404px;
-  --surface-height: 208px;
+  --surface-width: 680px;
+  --surface-height: 220px;
+  --surface-pad-x: 16px;
+  --surface-pad-y: 12px;
 }
 
 .notch-continuous .notch-surface.dynamic-notch--calendar {
@@ -661,7 +658,7 @@
 }
 
 /* Content has one reveal. Preserve animations driven by interaction or live state. */
-.notch-continuous .notch-content-clip *:not(.notch-wave-bar, .notch-track-text-fade, .notch-track-art-fade, .idle-companion-motion, .idle-companion-eye, .idle-companion-dreams, .idle-companion-z, .notch-focus-celebration, .notch-focus-celebration i, .notch-dashboard-connection *) {
+.notch-continuous .notch-content-clip *:not(.notch-wave-bar, .notch-track-text-fade, .notch-track-art-fade, .idle-companion-motion, .idle-companion-eye, .idle-companion-dreams, .idle-companion-z, .notch-focus-celebration, .notch-focus-celebration i) {
   animation: none !important;
 }
 .notch-continuous .notch-content-clip .notch-content-current {
